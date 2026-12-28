@@ -21,9 +21,9 @@
 % my $seen = begin
     % my $told = page_state($name);
     % if ( $told->{state} eq 'attention' ) {
-<strong>Has a problem.</strong> <%= $is_open ? "$told->{visitors_see}." : $closed->() %>
+<strong>Has a problem.</strong> <%= $is_open ? said_of_page( $page, "$told->{visitors_see}." ) : $closed->() %>
     % } else {
-<%= $is_open ? 'Visitors see this version now.' : $closed->() %>
+<%= $is_open ? said_of_page( $page, 'Visitors see this version now.' ) : $closed->() %>
     % }
 % end
 %# A form that goes back. It knows the newest version that its reader has seen, so that nobody's save is replaced unseen.
@@ -36,7 +36,7 @@
     <input type="hidden" name="revision" value="<%= $id %>">
     % }
     % if ( $version && !$screen->{is_own} ) {
-    %= include 'page-editor/_make_own'
+    %= include 'page-editor/_make_own', not_done => 'Nothing is put back yet.'
     % }
     <button type="submit" name="do" value="<%= $do %>" class="btn btn-outline"<% if ($number) { %> aria-label="<%= $label %>: version <%= $number %>"<% } %>><%= $label %></button>
 </form>
@@ -44,10 +44,10 @@
 % if ( defined $screen->{failed} ) {
     % app->log->error("The page $name did not go back: $screen->{failed}");
 <div class="alert alert-error" role="alert" tabindex="-1" autofocus>Something went wrong, and nothing was changed. Try again.</div>
+% } elsif ( $screen->{must_wait} ) {
+<div class="alert alert-error" role="alert" tabindex="-1" autofocus>Your pages were saved or put back too often within a minute, so nothing was changed. Wait a minute, and press the button again.</div>
 % } elsif ( $screen->{is_missing} ) {
 <div class="alert alert-error" role="alert" tabindex="-1" autofocus>That version is not in the history of this page, so nothing was changed.</div>
-% } elsif ( $screen->{asks} ) {
-<div class="alert alert-error" role="alert" tabindex="-1" autofocus>Tick the box to use your own pages. Nothing is put back yet.</div>
 % } elsif ( my $newer = $screen->{newer} ) {
 <div class="alert alert-error" role="alert" tabindex="-1" autofocus>
     % if ( $newer->{is_yours} ) {
@@ -64,13 +64,13 @@
 % } elsif ( my $done = $screen->{done} ) {
 <div class="alert alert-success" role="status" tabindex="-1" autofocus>
     % if ( $done eq 'original already' || $done eq 'original' && !$screen->{is_own} ) {
-    <p><%= $is_open ? 'Visitors already see the original page.' : 'This page has its original text already. ' . $closed->() %></p>
+    <p><%= $is_open ? said_of_page( $page, 'Visitors already see the original page.' ) : 'This page has its original text already. ' . $closed->() %></p>
     % } elsif ( $done eq 'same' ) {
     <p>Nothing was changed: version <%= $screen->{now} %>, the newest, has the same text.</p>
     % } elsif ( !$screen->{is_own} ) {
-    <p>Version <%= $screen->{chosen} %> is put back as version <%= $screen->{now} %>, but <%= $is_open ? 'visitors see the original page' : 'your own pages are not in use' %>: somebody went back to the original pages meanwhile.<%= $is_open ? '' : ' ' . $closed->() %></p>
+    <p>Version <%= $screen->{chosen} %> is put back as version <%= $screen->{now} %>, but <%= $is_open ? said_of_page( $page, 'visitors see the original page' ) : 'your own pages are not in use' %>: somebody went back to the original pages meanwhile.<%= $is_open ? '' : ' ' . $closed->() %></p>
     % } else {
-    <p><%= $done eq 'original' ? 'The original page is back.' : "Version $screen->{chosen} is put back as version $screen->{now}." %> <%= $is_open ? 'Everyone sees this now.' : $closed->() %></p>
+    <p><%= $done eq 'original' ? 'The original page is back.' : "Version $screen->{chosen} is put back as version $screen->{now}." %> <%= $is_open ? said_of_page( $page, 'Everyone sees this now.' ) : $closed->() %></p>
     % }
     % if ($is_open) {
     <p><a href="<%= $page->{address} %>">See the page</a></p>
@@ -78,7 +78,7 @@
 </div>
 % }
 % if ( !$screen->{is_own} && $screen->{newest} && !$screen->{asks} ) {
-<p class="panel-muted"><%= $is_open ? 'Visitors see the original page now.' : $closed->() %> When you put a version back, you are asked before your own pages are shown.<% if ( $screen->{versions} && $screen->{versions}->@* && !$screen->{versions}[0]{is_original} ) { %> To show them as they are, go to <a href="/page-editor">the list of pages</a>.<% } %></p>
+<p class="panel-muted"><%= $is_open ? said_of_page( $page, 'Visitors see the original page now.' ) : $closed->() %> When you put a version back, you are asked before your own pages are shown.<% if ( $screen->{versions} && $screen->{versions}->@* && !$screen->{versions}[0]{is_original} ) { %> To show them as they are, go to <a href="/page-editor">the list of pages</a>.<% } %></p>
 % }
 % if ($version) {
 <section class="stack">
@@ -99,7 +99,7 @@
 % } else {
     % if ( $screen->{has_original} ) {
 <div class="stack">
-    <p>The original page can always come back. <%= $is_open ? 'Everyone sees it at once, and your' : 'Your' %> versions stay in this list.</p>
+    <p>The original page can always come back. <%= $is_open ? said_of_page( $page, 'Everyone sees it at once, and your' ) : 'Your' %> versions stay in this list.</p>
     <%= $form->( 'start-again', 'Go back to the original page' ) %>
 </div>
     % }
@@ -107,7 +107,7 @@
 <p>You have not changed this page yet.</p>
     % }
     % if ( $is_open && $screen->{is_own} && $screen->{versions}->@* > 1 ) {
-<p>Everyone sees an earlier version as soon as you put it back.</p>
+<p><%= said_of_page( $page, 'Everyone sees an earlier version as soon as you put it back.' ) %></p>
     % }
 <div class="item-list">
     % for my $one ( $screen->{versions}->@* ) {

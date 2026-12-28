@@ -147,8 +147,8 @@ subtest 'the limits are right' => sub {
     my %limit = ( $part // '' ) =~ /^\| ([^|]+?) \| ([\d,]+) \|$/gm;
     tr/,//d for values %limit;
     is_deeply [ sort keys %limit ],
-        [ 'Characters in one page', 'Previews in one minute, all admins together', 'Ready-made parts in one page', 'Saves in one hour, all pages together' ],
-        'the table has the four limits';
+        [ 'Characters in one page', 'Previews in one minute, all admins together', 'Ready-made parts in one page', 'Saves and pages put back in one minute, all admins together', 'Saves in one hour, all pages together' ],
+        'the table has the five limits';
 
     my $characters = $limit{'Characters in one page'} // 0;
     ok !Registry::PageFormat->too_long( 'a' x $characters ),     'so many characters are not too long';
@@ -161,6 +161,10 @@ subtest 'the limits are right' => sub {
 
     my ($saves) = $HOME->child('lib/Registry/DAO/ThemePage.pm')->slurp =~ /^\s*my \$MOST_SAVED\s*= (\d+);$/m;
     is $limit{'Saves in one hour, all pages together'}, $saves, 'the saves in an hour are those of the code';
+
+    my ($pressed) = $HOME->child('lib/Registry/DAO/WorkflowSteps/PageEditor.pm')->slurp =~ /^\s*my \$MOST_PRESSED = (\d+);$/m;
+    is $limit{'Saves and pages put back in one minute, all admins together'}, $pressed, '... and the presses of Save';
+    like $TEXT, qr/put one back $pressed times in a minute/, '... also where the saves of an hour are told';
 
     my ($previews) = $HOME->child('lib/Registry/Controller/PagePreview.pm')->slurp =~ /^\s*my \$MOST_IN_A_MINUTE = (\d+);$/m;
     is $limit{'Previews in one minute, all admins together'}, $previews, 'and so are the previews in a minute';

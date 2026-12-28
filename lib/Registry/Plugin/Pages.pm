@@ -71,6 +71,9 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         $app->helper( pages_needing_attention => sub ($c) { return $self->needing_attention($c) } );
         $app->helper( own_pages_told          => sub ( $c, $pages, $when ) { return $self->own_told( $c, $pages, $when ) } );
 
+        # Words on what everyone or visitors see, as they are right for this page of the editor's.
+        $app->helper( said_of_page => sub ( $c, $page, $words ) { return Registry::DAO::WorkflowSteps::PageEditor->said_of( $page, $words ) } );
+
         # The message of a mistake as HTML. What it has between backticks, which may be typed, is code, and all is escaped.
         $app->helper( mistake_told => sub ( $c, $message ) {
             return Mojo::ByteStream->new( xml_escape($message) =~ s{(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)}{'<code>' . trim($2) . '</code>'}gser );
@@ -174,13 +177,17 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
         for my $page (@$pages) {
             next if !$c->may_start_workflow( $page->{workflow} );
             my $is_original = $self->state_of( $c, $page->{page}, 1 )->{is_original};
-            push @{ $is_original ? \@original : \@seen }, $page->{title};
+            push @{ $is_original ? \@original : \@seen }, $page;
         }
         my ( $start, $none ) = $OWN_TOLD{$when}->@*;
         my $see = $when eq 'now' ? 'see' : 'will see';
+
+        # Of several pages in one sentence, one that everyone can open decides.
+        my $about  = 'Registry::DAO::WorkflowSteps::PageEditor';
+        my ($widest) = ( ( grep { !defined $_->{seen_only_by} } @seen ), @seen );
         return join ' ',
-            ( @seen ? "$start: " . join( ', ', @seen ) . '.' : $none // () ),
-            map {qq{Your version of "$_" has a problem, so visitors $see the original.}} @original;
+            ( @seen ? $about->said_of( $widest, "$start: " ) . join( ', ', map { $_->{title} } @seen ) . '.' : $none // () ),
+            map { qq{Your version of "$_->{title}" has a problem, so } . $about->said_of( $_, "visitors $see the original." ) } @original;
     }
 
     # The pages of the request's tenant in the state attention, as the page editor lists them, each with what state_of says.

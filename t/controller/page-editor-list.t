@@ -145,7 +145,7 @@ subtest 'the state of each page' => sub {
 
     plant( 'clayhouse', $DETAILS, $CHANGED );
     is states_at('clayhouse')->{$DETAILS}, 'kept', 'one that is changed, while the original pages are shown';
-    like words_of( entry_of( 'clayhouse', $DETAILS ) ), qr/You have your own version\. Visitors see the original/, 'in words';
+    like words_of( entry_of( 'clayhouse', $DETAILS ) ), qr/You have your own version\. Staff and admins see the original/, 'in words';
     others_ok('kept');
 
     set_own( $_, 1 ) for qw( clayhouse kilnyard );

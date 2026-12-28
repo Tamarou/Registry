@@ -29,6 +29,13 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
     # may hold sixteen million. What is longer is still in the browser, one step back.
     my $MOST_SHOWN = 500_000;
 
+    # How often all admins of a tenant may save a page or put one back in a minute, together. A text that is refused is read
+    # like any other.
+    my $MOST_PRESSED = 20;
+
+    # What the controller limits for this form, or undef. It says _must_wait when there were more.
+    sub most_in_a_minute ( $self, $form ) { return ( $form->{do} // '' ) =~ /\A(?:save|put-back|start-again)\z/ ? $MOST_PRESSED : undef }
+
     # How many versions of a page its history lists.
     my $MOST_LISTED = 50;
 
@@ -55,10 +62,26 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
     # Every kind of person who may open a page, in the order in which the preview offers them.
     my @ANYONE = qw(visitor parent student staff admin);
 
+    # Who sees a page that not everyone can open, as these of @ANYONE, in words: Staff and admins.
+    my %MANY = ( parent => 'parents', student => 'students', staff => 'staff', admin => 'admins' );
+    my sub in_words (@roles) {
+        my @who  = map { $MANY{$_} } @roles;
+        my $last = pop @who // return undef;
+        return ucfirst( @who ? join( ', ', @who ) . " and $last" : $last );
+    }
+
+    # said_of( $page, $words ) -> these words, which say what everyone or visitors see, with those who can open the page in
+    # their place. $page is as pages_of gives it.
+    sub said_of ( $class, $page, $words ) {
+        my $who = $page->{seen_only_by} // return $words;
+        return $words =~ s{\b(everyone|visitors)( (?:will |also |already )*)sees?\b}{ ( $1 eq lc $1 ? lcfirst $who : $who ) . "$2see" }egir;
+    }
+
     # pages_of( $db, $theme ) -> the pages of this version whose workflow the tenant has, each { page, title, workflow,
-    # address, has_other_front, seen_by }: first the one at /, then by the workflow's slug and in the order of its steps. address
+    # address, has_other_front, seen_by, seen_only_by }: first the one at /, then by the workflow's slug and in the order of its steps. address
     # is where it is seen, or where the way to it starts. has_other_front says that / shows another page than this one,
-    # which is made to be the front page. seen_by has each kind of person who can open it, of @ANYONE.
+    # which is made to be the front page. seen_by has each kind of person who can open it, of @ANYONE, and seen_only_by says
+    # it in words, or is undef when visitors can.
     sub pages_of ( $class, $db, $theme ) {
         $db = $db->db if $db isa Registry::DAO;
         my $tenant = Registry::DAO::Tenant->find( $db, { slug => Registry::DAO::Tenant->schema_slug($db) } );
@@ -85,6 +108,7 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
                     address         => $slug eq $front ? '/' : "/$slug",
                     has_other_front => $has_other ? 1 : 0,
                     seen_by         => [ grep { $may_open{$_} } @ANYONE ],
+                    seen_only_by    => $workflow->public ? undef : in_words( grep { $may_open{$_} } @ANYONE ),
                 };
             }
         }
@@ -160,7 +184,7 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
             $records{$kind} = [ map { { name => $_->name, slug => $_->slug } } Registry::DAO::ThemePage->records( $db, $kind )->@* ];
             push @named, grep { defined $_->{typed} } map { { name => $_->{name}, typed => scalar Registry::Theme::Help->typed( $_->{slug} ) } } $records{$kind}->@*;
         }
-        return { Registry::Theme::Help->of( $theme, $name, \%records )->%*, records => \@named };
+        return { Registry::Theme::Help->of( $theme, $name, \%records )->%*, records => \@named, writing => Registry::Theme::Help->writing };
     }
 
     # The screen of the page $name, or undef when the tenant has none of that name. %form is what stands in its form, text
@@ -259,8 +283,15 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
         # An id that names no revision of this page says that none was seen.
         my $seen = Registry::DAO::ThemePage->revision( $db, $name, ref $form->{opened} ? undef : $form->{opened} );
         $opened = $seen->id if $seen;
-        return $told->( asks => 1 ) if !$was_own && !$is_ticked;
-        return $told->( errors => [ { message => $too_long->{message} } ] ) if $too_long;
+        return $told->( must_wait => 1 ) if $form->{_must_wait};
+
+        # The question, and what is wrong with the text besides, so that nobody ticks the box only to be refused again.
+        my $asks = !$was_own && !$is_ticked;
+        return $told->( asks => $asks, errors => [ { message => $too_long->{message} } ] ) if $too_long;
+        my $quoted = sub ($found) { return Registry::PageFormat::Mistakes->with_quotes( $found // [], $text ) };
+        my $failed = sub ($death) { return $told->( failed => reason_of($death) ) };
+        return Registry::DAO::ThemePage->read_p( $db, { page => $name, source => $text, base_version => $theme->number } )
+            ->then( sub ($read) { return $told->( asks => 1, errors => $quoted->( $read->{errors} ) ) }, $failed ) if $asks;
 
         return Registry::DAO::ThemePage->save_p( $db, {
             page         => $name,
@@ -273,14 +304,14 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
             make_own => !$was_own,
         } )->then(
             sub ($result) {
-                return $told->( errors => Registry::PageFormat::Mistakes->with_quotes( $result->{errors}, $text ) ) if $result->{errors};
+                return $told->( errors => $quoted->( $result->{errors} ) ) if $result->{errors};
                 if ( my $newer = $result->{newer} ) {
                     return $told->( opened => $newer->id, newer => { version_of( $db, $newer )->%*, text => $newer->source, is_yours => $newer->saved_by eq $form->{user}{id} } );
                 }
                 my $page = $result->{page};
-                return $told->( opened => $page ? $page->id : '', is_unsaved => 0, is_ticked => 0, done => $page ? 'saved' : $was_own ? 'nothing' : 'shown' );
+                return $told->( opened => $page ? $page->id : '', is_unsaved => 0, is_ticked => 0, done => $page ? 'saved' : $was_own ? 'nothing' : 'shown', hints => $quoted->( $result->{hints} ) );
             },
-            sub ($death) { return $told->( failed => reason_of($death) ) },
+            $failed,
         );
     }
 
@@ -291,6 +322,8 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
         my ( $theme, $was_own ) = theme_of($db);
         my $told = sub (%more) { return answer( history_screen( $class, $db, $name, undef, %more ) // { list_screen( $class, $db )->%*, is_gone => 1 } ) };
         return $told->() if !any { $_->{page} eq $name } $class->pages_of( $db, $theme )->@*;
+
+        return $told->( must_wait => 1 ) if $form->{_must_wait};
 
         # An id that names no revision of this page says that none was seen.
         my $seen   = Registry::DAO::ThemePage->revision( $db, $name, $form->{opened} );

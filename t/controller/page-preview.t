@@ -71,6 +71,7 @@ my $app = Test::Mojo->new('Registry')->app;
         $c->session( user_id => $user{ $c->stash('who') }->id );
         $c->render( text => 'signed in' );
     } );
+    $routes->get('/offer-probe')->to( cb => sub ($c) { $c->session( offer_passkey => 1 ); $c->render( text => 'offered' ) } );
     $routes->get('/dies-probe')->to( cb => sub ($c) { die "as it should\n" } );
     unshift $routes->children->@*, splice $routes->children->@*, $before;    # ahead of the /:workflow catch-alls
 }
@@ -197,12 +198,12 @@ subtest 'only the roles that can open the page are offered' => sub {
     my $dom = dom($admin);
     is_deeply [ map { $_->text } $dom->find('select[name=as] option')->each ], [ 'Visitor', 'Parent', 'Student', 'Staff member', 'Admin' ], 'by the words that people use';
     ok $dom->at('label[for=as]'), 'and the list has a label';
-    is_deeply { $dom->at('button[formaction]')->%* }, { type => 'submit', class => 'btn btn-outline', form => 'page-form', formaction => '/page-editor/preview', formtarget => 'preview', formnovalidate => undef },
+    is_deeply { $dom->at('button[formaction]')->%* }, { type => 'submit', class => 'btn btn-outline', formaction => '/page-editor/preview', formtarget => 'preview', formnovalidate => undef },
         'the button sends the form into the frame, and says nothing of a save';
-    is_deeply [ $dom->at('select[name=as]')->{form}, $dom->at('form[data-page-form]')->{id} ], [ ('page-form') x 2 ], '... which is the one with the text';
-    is $dom->at('main [type=submit]')->text, 'Save', 'the first button, which Enter presses, is still Save';
+    ok $dom->at("form[data-page-form] $_"), "$_ is in the form with the text" for 'textarea[name=source]', 'select[name=as]', 'button[formaction]', 'button[value=save].btn-primary';
+    is_deeply $dom->find('main [type=submit]')->map('text')->to_array, [ 'Preview', 'Save' ], 'Preview comes first, so Enter in a field saves nothing';
     is_deeply { $dom->at('iframe')->%* }, { name => 'preview', title => 'Preview', sandbox => '', class => 'page-preview' }, 'the frame allows nothing';
-    like words_of( $dom->at('section[aria-label=Preview]') ), qr/Preview Nobody else sees this yet\. The people in it are invented\. It is always shown in light colours\.\z/, 'and what it shows is said beside it';
+    like words_of( $dom->at('section[aria-label=Preview]') ), qr/Preview Nobody else sees this yet\. The people in it are invented\. It is always shown in light colours\. It is narrower than the page, so menus may look as they do on a phone\.\z/, 'and what it shows is said beside it';
 
     is_deeply offered($DETAILS), [qw( staff admin )], 'only the staff and an admin can open the form of a location';
     for my $case ( map( { [ $DETAILS, $_ ] } qw( visitor parent student ) ), map { [ $FRONT, $_ ] } 'operator', '', 'Admin', 'everyone', 'x<b>' ) {
@@ -277,6 +278,26 @@ subtest 'a page with mistakes shows them in the frame' => sub {
         framed_ok( $admin, 'in the frame' );
     }
     preview($admin)->status_is(200)->text_is( h1 => "$MARK words" );
+};
+
+subtest 'text that may show otherwise has a hint above the page' => sub {
+    preview( $admin, source => "\x{2022} $MARK\n\x{2022} <b\n\n$TEXT{$FRONT}" )->status_is(200);
+    is_deeply dom($admin)->find('body > [data-hints]:first-child li')->map( \&words_of )->to_array,
+        [qq{Lines 1 to 2, "\x{2022} $MARK": These lines begin with \x{2022}. Begin each with - and a space to make a list.}], 'with its lines';
+    ok dom($admin)->at('main program-list'), 'and the page is there';
+    preview($admin)->status_is(200);
+    ok !dom($admin)->at('[data-hints]'), 'other text has none';
+};
+
+subtest "the admin's offer of a passkey waits" => sub {
+    my $t = browser('admin');
+    form_of($t);
+    $t->get_ok('/offer-probe')->content_is('offered');
+    for my $role (@ROLES) {
+        preview( $t, as => $role )->status_is(200)->element_exists_not( '#passkey-offer', "a preview as $role shows no offer" );
+    }
+    $t->get_ok('/page-editor')->element_exists( '#passkey-offer', 'the next real page does' );
+    $t->get_ok('/page-editor')->element_exists_not( '#passkey-offer', '... once' );
 };
 
 subtest 'only an admin may ask' => sub {
@@ -540,6 +561,30 @@ subtest 'a tenant may ask for ten previews in a minute' => sub {
 };
 
 # Everybody waits while the server writes the page, and it is never read there.
+subtest "a tenant's presses of Save hold up no other" => sub {
+    local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 0;
+    local $Registry::Middleware::RateLimit::WINDOW_SECONDS = 600;    # no minute ends in the middle, however slow the machine
+    my sub save ( $t, $slug = 'clayhouse' ) {
+        my $form = dom( $t->get_ok( Mojo::URL->new('/page-editor')->query( page => $FRONT ) )->status_is(200) )->at('form[data-page-form]');
+        my %fields = map { $_->{name} => $_->{value} } $form->find('input[type=hidden]')->each;
+        $t->post_ok( $form->{action} => headers($slug) => form => { %fields, source => "# $MARK\n", do => 'save', make_own => 1 } )->status_is(200);
+        return said($t);
+    }
+    my $t = browser('admin');
+    like save($t), qr/\ANothing is saved\./, "press $_ is read" for 1 .. 20;
+    like save($t), qr/\AYour pages were saved or put back too often within a minute, so nothing is saved\./, 'the next is not';
+
+    # Going back is read like a save, so it counts too.
+    for my $do (qw( put-back start-again )) {
+        my $form = dom( $t->get_ok( Mojo::URL->new('/page-editor')->query( page => $FRONT ) )->status_is(200) )->at('form[data-page-form]');
+        my $token = $form->at('input[name=csrf_token]')->{value};
+        $t->post_ok( $form->{action} => headers() => form => { csrf_token => $token, page => $FRONT, do => $do, opened => '', make_own => 1 } )->status_is(200);
+        is said($t), 'Your pages were saved or put back too often within a minute, so nothing was changed. Wait a minute, and press the button again.', "nor is $do";
+    }
+    like save( browser('admin') ), qr/\AYour pages were saved or put back too often/, 'wherever it is pressed';
+    like save( browser( 'kilnyard admin', 'kilnyard' ), 'kilnyard' ), qr/\ANothing is saved\./, 'another tenant is not held up';
+};
+
 subtest 'the longest text does not hold the server for long' => sub {
     my $parses = 0;
     my $parse  = CommonMark->can('parse_document');

@@ -131,12 +131,17 @@ What is different from the real page:
 - **It is always shown in light colours.**
 - What only a **Parent** or a **Student** has, such as bookings, stands above the programs.
   Scroll down in the frame to see your sentence.
+- The frame is narrower than the page, so menus may look as they do on a phone.
 - You may see a button beside a list or below a form that a visitor does not see. It is for
   people whose browser has JavaScript turned off, and nothing in the frame uses
   JavaScript.
 
 If there is a mistake, you see **There is no preview yet.** and what is wrong. See [There
 is a mistake](#there-is-a-mistake).
+
+If you see **Does this look as you meant it?**, look at the lines that it names. Text that
+you paste from a word processor often needs a `-` and a space before each line of a list.
+You can save the page all the same.
 
 To look again after another change, press **Preview** again. When you like what you see,
 save it, as in the next task.
@@ -154,7 +159,7 @@ The first time you save, you are asked whether to use your own pages. If you say
 yes, later improvements to the original pages will not change them. Everything
 else still updates, and you can go back at any time.
 
-1. Tick **Use my own pages.** It is below the box.
+1. Tick **Use my own pages.** It is above **Save**.
 2. Press **Save**.
 
 At the top you see **Saved.** and **Everyone sees this now.** The question is
@@ -223,7 +228,8 @@ Our spring classes are open. Choose one below and register online.
 Visitors see two headings, and no `#`. If they do see a `#`, the space after it is
 missing.
 
-For lists, links, bold words and more, see
+How to write a list, a link or bold words stands under **How to write**, beside the box or
+below it. For more, see
 [Writing a page](../architecture/pages.md#writing-a-page).
 
 ## 7. Show the programs of one place
@@ -233,7 +239,7 @@ only, if you give it that short name.
 
 1. After a save you are still on the page. If you have left it, choose **Pages** in
    the menu and press **Edit** below the page.
-2. Find **What this page may use**. It is beside the box, or below it on a small
+2. Find **How to write, and what this page may use**. It is beside the box, or below it on a small
    screen. If you see only that line, press it.
 3. Find **Your places and kinds of program**. It gives the short name of each
    place. For a place called Main Hall it may be `main-hall`. If this heading is not
@@ -413,12 +419,12 @@ number-input capacity "Capacity" min=1
 ```
 ````
 
-You see **Saved.** To see the form, press **See the page** and then "Create New
+You see **Saved.** and that staff and admins see it now. To see the form, press **See the page** and then "Create New
 Location". If you see the form at once, you are already there: it is one that you began
 earlier.
 
 If you take a question out, the answers you already have are kept. To ask it again,
-copy its line from **What this page may use**. For other kinds of question, see
+copy its line from **How to write, and what this page may use**. For other kinds of question, see
 [Every kind of field](../architecture/pages.md#every-kind-of-field).
 
 ## 10. When it is not saved
@@ -428,7 +434,8 @@ do not leave the page before it is saved.
 
 ### The box is not ticked
 
-You see **Tick the box to use your own pages.**
+You see **Tick the box to use your own pages.** right above the box. If the text has a
+mistake too, it is at the top of the page.
 
 1. Tick **Use my own pages.**
 2. Press **Save**.
@@ -456,8 +463,9 @@ For example, one letter is missing in the first line of this page:
 ```
 ````
 
-1. Look in the box for the words between the first quotation marks. You do not have
-   to count lines.
+1. After **Save**, press the line, such as **Line** 1, to go there in the box. If it is no
+   button, as in the frame, look in the box for the words between the first quotation marks. You do not have to count
+   lines.
 2. Mend what the message says. Here, type the missing `e`.
 3. Do the same for the other mistakes in the list.
 4. Press **Preview**. If you see a new list, mend that too. Some mistakes only show when
@@ -541,6 +549,9 @@ The count is for all pages and all admins together.
 2. Wait as many minutes as the message says.
 3. Press **Save**.
 
+You can save a page or put one back 20 times in a minute, also when nothing comes of it.
+If you read **Your pages were saved or put back too often within a minute**, wait a minute.
+
 While you wait, you can still press **Preview**, and you can go back to an earlier version
 or to the original page.
 
@@ -562,7 +573,8 @@ and one that you rename keeps its short name. It can happen in two ways:
 Your home page then has the heading **Pages with a problem**, and the page is marked
 **Has a problem** in the list.
 
-Both tell you what visitors see until you mend it:
+Both tell you what visitors see until you mend it. For a page that only staff and admins
+can open, they say "Staff and admins" in place of "Visitors":
 
 | It says | What it means |
 |---|---|
@@ -578,7 +590,7 @@ You can mend the page on a phone too:
 4. If the line names a location that is gone, type the short name of another one, or
    delete the line. A list without a `location` line shows the programs of every
    place.
-5. Press **Preview**, which is below **Save**, and look.
+5. Press **Preview** and look.
 6. Press **Save**.
 
 You see **Saved.** On your home page, the page is no longer listed.
@@ -593,6 +605,7 @@ page](#go-back-to-the-original-page).
 | Characters in one page | 102,400 |
 | Ready-made parts in one page | 20 |
 | Saves in one hour, all pages together | 60 |
+| Saves and pages put back in one minute, all admins together | 20 |
 | Previews in one minute, all admins together | 10 |
 
 A ready-made part, such as the list of programs, is called a platform web component.

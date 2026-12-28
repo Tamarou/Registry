@@ -58,12 +58,12 @@ class Registry::Controller::PagePreview :isa(Registry::Controller) {
     }
 
     # The page $page, which is at $address, as $role sees it. While it is written this request is that person's: what was
-    # remembered of the admin is put away, and comes back whatever happens. The tenant is held, because it may hang on who asks.
+    # remembered of the admin is put away, and comes back whatever happens. An offer that waits for the admin stays in the session. The tenant is held, because it may hang on who asks.
     method _written ( $page, $address, $role ) {
         my $stash = $self->stash;
         my $here  = [ $self->tenant, 'preview' ];
-        local @$stash{qw( current_user registry.made_up_role registry.may_start_workflow registry.pages registry.host_tenant )}
-            = ( made_up($role), $role, undef, { $page->{name} => $page }, $here );
+        local @$stash{qw( current_user registry.made_up_role registry.may_start_workflow registry.pages registry.host_tenant no_offers )}
+            = ( made_up($role), $role, undef, { $page->{name} => $page }, $here, 1 );
 
         # The menu marks where one is, and lists send their filters there.
         local $self->req->url->{path} = Mojo::Path->new($address);
@@ -102,7 +102,7 @@ class Registry::Controller::PagePreview :isa(Registry::Controller) {
             [ { version => $theme->number, name => $name, source => $source } ],
             { tenant => Registry::DAO::Tenant->schema_slug($db), tree => 1 },
         )->then( sub ($answers) {
-            my ( $errors, $tree ) = $answers->[0]->@{qw(errors tree)};
+            my ( $errors, $tree, $hints ) = $answers->[0]->@{qw(errors tree hints)};
             my $read = $tree && $theme->page_of( $name, $tree );
             $errors = Registry::DAO::ThemePage->missing_records( $db, $read ) if $read;
             return tell( $self, 200, errors => Registry::PageFormat::Mistakes->with_quotes( $errors, $source ) ) if @$errors;
@@ -111,7 +111,12 @@ class Registry::Controller::PagePreview :isa(Registry::Controller) {
 
             # Set here and not rendered, so that no hook puts a token into its forms.
             $self->res->headers->content_type('text/html;charset=UTF-8');
-            $self->res->body( encode 'UTF-8', without_addresses($html) );
+            $html = without_addresses($html);
+            if ($hints) {
+                my $told = $self->render_to_string( 'page-editor/_hints', format => 'html', hints => Registry::PageFormat::Mistakes->with_quotes( $hints, $source ) );
+                $html =~ s/<body[^>]*>\K/$told/;
+            }
+            $self->res->body( encode 'UTF-8', $html );
             $self->rendered(200);
         } )->catch( sub ($death) {
 

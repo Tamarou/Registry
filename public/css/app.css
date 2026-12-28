@@ -777,7 +777,8 @@ program-list {
 
 /* ----------------------------------------------------------------------------
    What an admin writes in a page of full width stands right in .landing-page:
-   a column that can be read, in the middle, with room at the sides on a phone
+   a column that can be read, which begins where the cards of a program-list do
+   (.landing-features-container), with room at the sides on a phone
    ---------------------------------------------------------------------------- */
 .landing-page > :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote, pre, hr, img, form) {
   --page-column: 45rem;
@@ -785,7 +786,8 @@ program-list {
   display: block;
   inline-size: calc(100% - 2 * var(--space-4));
   max-inline-size: var(--page-column);
-  margin: var(--space-4) auto;
+  margin-block: var(--space-4);
+  margin-inline: max(var(--space-4), (100% - 1200px) / 2) auto;
   overflow-wrap: anywhere;
 }
 
@@ -2022,6 +2024,14 @@ pre {
 
 .page-errors {
   overflow-wrap: anywhere;
+}
+
+/* The line of a mistake, which goes there in the box: it stands in a sentence */
+.page-errors .btn-link {
+  padding-block: 0;
+  font: inherit;
+  color: inherit;
+  text-decoration-color: currentColor;
 }
 
 /* ----------------------------------------------------------------------------

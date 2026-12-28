@@ -173,7 +173,7 @@ test.describe('the preview of a page', () => {
     }
     await expect(page, 'the editor stays where it is').toHaveURL(`${tenant.base}${ADDRESS}`);
     await expect(box(page), 'with the text in its box').toHaveValue(TEXT);
-    await expect(page.getByText('Nobody else sees this yet. The people in it are invented. It is always shown in light colours.')).toBeVisible();
+    await expect(page.getByText('Nobody else sees this yet. The people in it are invented. It is always shown in light colours. It is narrower than the page, so menus may look as they do on a phone.')).toBeVisible();
     expect(await horizontalOverflow(page), 'nothing is wider than a phone').toBeLessThanOrEqual(0);
     expect(runs(testDB)).toBe(before);
     expect(queryJson(testDB, tenant.slug, 'SELECT id FROM theme_pages')).toEqual([]);
