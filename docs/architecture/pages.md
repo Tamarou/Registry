@@ -1351,18 +1351,18 @@ typed, and every value, is escaped.
 | `run` | The workflow run. The forms then carry [the note](#the-note) |
 | `refused` | Only for [a refused form](#a-refused-form) |
 
-`Registry::Controller::Workflows` gives all of these. Any other controller must
+`Registry::WorkflowScreen` gives all of these for the page of a step. Any other caller must
 pass `action` itself, and `step_data` if the contract's `data` reads it.
 
 **What a step's data can do to a page.** The step's `prepare_template_data`
-returns a hash. The controller gives it to a page in one of two ways:
+returns a hash. `Registry::WorkflowScreen` gives it to a page in one of two ways:
 
 - **A page of the theme** gets all of it under one key, `step_data`. Only the
   contract's `data` and the platform web components read it. Nothing in it becomes
   a variable or a setting of the page.
 - **An `.ep` page** gets each entry as a variable of its own, and nothing more.
-  `_as_variables` leaves out an entry whose name is no name for a variable, one
-  whose name the renderer or the controller keeps for itself, such as `layout`,
+  `Registry::WorkflowScreen` leaves out an entry whose name is no name for a variable, one
+  whose name the renderer or the screen keeps for itself, such as `layout`,
   `action` or `current_user`, and one whose name is in the stash already.
 
 For both, `Registry::WorkflowRunner->page_data` first takes out `_not_found`,

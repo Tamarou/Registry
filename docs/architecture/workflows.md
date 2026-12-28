@@ -747,6 +747,25 @@ The Perl codebase implements workflows using the following classes:
 - `Registry::DAO::WorkflowStep` - Base class for all workflow steps
 - `Registry::DAO::WorkflowRun` - Tracks workflow execution and data
 - Specialized step classes (e.g., `Registry::DAO::WorkflowSteps::CreateUser`) - Implement custom logic
+- `Registry::WorkflowRunner` - Runs a step for every caller (see [Running a Step](#running-a-step))
+- `Registry::WorkflowScreen` - Says what a page is given
+- `Registry::Controller::Workflows` - The browser's caller. It keeps the session, the flash, HTMX and the redirects
+
+A new caller goes through the runner and the screen, so that no check is missing and the page is the one a person
+would see. The functions of `Registry::WorkflowScreen` take the controller:
+
+| Function | Gives |
+|---|---|
+| `of_step( $c, $runner, $run, $step, %opt )` | A hash of arguments for `render`, for the page of the step. It is undef when the step has nothing for what was asked, such as an unknown section. `%opt` may have `errors`, `params`, `template_data` and `also` |
+| `of_landing( $c, $workflow, $first_step )` | The same for the page `<slug>/index`, which is shown before there is a run, or a `Registry::Refusal` |
+| `progress( $c, $run, $step )` | Where the step stands in its workflow, for the progress bar |
+| `step_name( $slug )` | A slug as a name |
+
+None of them writes anything itself, but `of_step` has the step prepare its page, and a step may write then. The queue of
+`entitlement-decision` marks the requests moot whose booking has ended, and names the runs that waited for them once, in
+`resume_run_ids`. So a caller must ask the runner for `page_data`, give it to `of_step` as `template_data`, and call the
+runner's `drive_waiting` with the same data, or those runs wait for ever. A caller that must change nothing gives a
+database handle that cannot write.
 
 ## Development Guidelines
 
