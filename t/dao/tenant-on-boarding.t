@@ -58,8 +58,8 @@ for my $file (@files) {
         $run->next_step( $dao->db ),
         {
             users => [
-                { username => 'Alice' },
-                { username => 'Bob' },
+                { username => 'Alice', name => 'Alice', email => 'alice@cups.example' },
+                { username => 'Bob', name => 'Bob', email => 'bob@cups.example' },
             ]
         }
     );

@@ -1180,7 +1180,7 @@ subtest 'two tabs on one step' => sub {
     $t->post_ok( $address => form => { %$tab, name => 'Second tab', capacity => '1e2' } )->status_is( 200, 'after the end, too, it is no error' )->content_unlike(qr/Second tab/);
 
     # A step that does not is replayed: back to where the run is.
-    make_workflow( 'tabbed', { two => 'agree' } );
+    make_workflow( 'tabbed', { two => 'agree', three => 'more' } );    # the last one is answered too
     use_theme( forms_theme( 'tabbed', ['first'] ) );
     $address = at_two('tabbed');
     $tab     = as_sent('two');
