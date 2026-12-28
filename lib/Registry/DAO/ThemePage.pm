@@ -292,15 +292,21 @@ class Registry::DAO::ThemePage {
         return raw($db)->query( "SELECT $COLUMNS FROM theme_pages WHERE page = ? $NEWEST LIMIT ?", $page, $most )->hashes->map( sub { $class->new(%$_) } )->to_array;
     }
 
-    # The $most newest revisions of $page in the same order, each { id, saved_by, saved_at, is_original, number }:
-    # whether it has the text $original, and its place among all of the page, of which the oldest is 1. A list needs no
-    # text, and fifty of them may hold five million characters.
+    # The $most newest revisions of $page in the same order, each { id, saved_by, saved_at, is_original, number,
+    # same_as }: whether it has the text $original, its place among all of the page, of which the oldest is 1, and the
+    # number of the first of these revisions that has the same text, or undef when that is itself. A list needs no text,
+    # and fifty of them may hold five million characters, so the database gives a hash of each.
     sub saves ( $class, $db, $page, $most, $original ) {
         my $saves = raw($db)->query( <<~"SQL", $original, $page, $page, $most )->hashes->to_array;
-            SELECT id, saved_by, saved_at, source = ? AS is_original, ( SELECT count(*) FROM theme_pages WHERE page = ? ) AS number
+            SELECT id, saved_by, saved_at, source = ? AS is_original, md5(source) AS hash, ( SELECT count(*) FROM theme_pages WHERE page = ? ) AS number
             FROM theme_pages WHERE page = ? $NEWEST LIMIT ?
             SQL
         $saves->[$_]{number} -= $_ for keys @$saves;
+        my %first;
+        for my $save ( reverse @$saves ) {
+            my $first = $first{ delete $save->{hash} } //= $save->{number};
+            $save->{same_as} = $first == $save->{number} ? undef : $first;
+        }
         return $saves;
     }
 

@@ -194,7 +194,7 @@ subtest 'the versions are listed newest first' => sub {
     # Fifty texts are not fetched to show a line about each.
     my $saves = Registry::DAO::ThemePage->saves( $in{clayhouse}, $FRONT, 2, front(50) );
     is_deeply [ map { $_->{id} } @$saves ], [ ( sort { $b cmp $a } @ids )[ 0, 1 ] ], 'the database gives as many as are asked for';
-    is_deeply [ sort keys $saves->[0]->%* ], [qw( id is_original number saved_at saved_by )], 'and none of the texts';
+    is_deeply [ sort keys $saves->[0]->%* ], [qw( id is_original number same_as saved_at saved_by )], 'and none of the texts';
 
     # The version that has the original text, wherever it stands.
     start_over();
@@ -202,6 +202,7 @@ subtest 'the versions are listed newest first' => sub {
     history();
     is_deeply [ map { words_of($_) =~ /This is the original page\./ ? 1 : 0 } entries()->@* ], [ 1, 0, 1, 0 ], 'the original page is marked';
     like words_of( entries()->[0] ), qr/Visitors see this version now\./, 'and still said to be seen';
+    unlike words_of($_), qr/The same text as/, 'which says enough' for entries()->@*;
     for ( [ $ids[1], 1 ], [ $ids[2], 0 ] ) {
         history( $FRONT, revision => $_->[0] );
         is words_of( dom()->at('[data-page-editor]') ) =~ /This is the original page\./ ? 1 : 0, $_->[1], 'also where a version is looked at';
@@ -245,6 +246,7 @@ subtest 'an earlier version is put back' => sub {
     is rows()->[2]{saved_by}, $me->id, 'by the one who pressed';
     is scalar entries()->@*, 3, 'the history has one more';
     is entries()->[0]{'data-revision'}, rows()->[2]{id}, 'which is the newest';
+    is_deeply [ map { words_of($_) =~ /The same text as version (\d+)\./ ? $1 : 0 } entries()->@* ], [ 1, 0, 0 ], '... and says which one it repeats';
     like visit(), qr/$MARK Spring/, 'a visitor sees it';
     is scalar rows('kilnyard')->@*, 0, 'and the other tenant has none';
 
