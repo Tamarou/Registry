@@ -136,9 +136,10 @@ class Registry::Job::ContinueWorkflowRun {
         return _stopped( $db, $run, $run->latest_step($db)->slug, 'completed' );
     }
 
-    # A drive that ended without dying clears any failure an earlier one recorded.
+    # A drive that ended without dying clears any failure an earlier one recorded. A halt is this drive's own: a step
+    # that finds that only an admin can go on halts the run itself.
     sub _stopped ( $db, $run, $stopped_at, $reason ) {
-        $run->update_data( $db, { __driver => undef } ) if $run->data->{__driver};
+        $run->update_data( $db, { __driver => undef } ) if $run->data->{__driver} && !$run->data->{__driver}{state};
         return { run_id => $run->id, stopped_at => $stopped_at, reason => $reason };
     }
 

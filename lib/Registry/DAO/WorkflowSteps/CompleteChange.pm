@@ -316,7 +316,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
     # Asks Stripe for each refund recorded on the run, one after another, under its key, so the
     # driver's retries and the person's return ask it once. A failure is recorded on its
     # payment and handed to the driver to retry; its last attempt puts the run before the admins.
-    # Stripe forgets a key after a day, so one asked $again is first looked for among the refunds Stripe has.
+    # Stripe forgets a key after a day, so one asked $again is first looked for among the refunds Stripe has. One that an admin seems to have made stops the run.
     method _refund ( $db, $run, $refund, $again = 0 ) {
         my $plan = $refund;
         my $done = $refund->{made} ? {} : $self->_stay( _told($refund) );
@@ -328,7 +328,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
                 $failed_key = $ask->{idempotency_key};
                 my $e = Registry::DAO::Entitlement->find( $db, { id => $ask->{entitlement_id} } );
                 my $made = $again && !$current->refund_sent( $db, $ask->{idempotency_key} )
-                    ? $current->find_refund_made( $db, $ask->{idempotency_key} ) : Mojo::Promise->resolve;
+                    ? $current->look_before_asking_again( $db, $ask->{idempotency_key}, $plan->{decided_at} // 0, $plan->{not_this} // [] ) : Mojo::Promise->resolve;
                 # Cut to what Stripe still holds of the charge, as a refund policy refund is.
                 return $made->then( sub (@) { Registry::DAO::WorkflowSteps::ApplyRefundPolicy->stripe_headroom( $db, $e,
                     { payment => $current, amount_cents => $ask->{amount_cents}, idempotency_key => $ask->{idempotency_key} } ) } )
@@ -362,6 +362,11 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         return $chain->then(
             sub (@) { $done },
             sub ($error) {
+                # An admin may have made it already: asking later changes nothing, so they are asked now.
+                if ( "$error" =~ Registry::DAO::Payment::MADE_BY_HAND ) {
+                    Registry::DAO::UnfinishedChange->halt( $db, $run, $self->slug, "$error" );
+                    return $self->_stopped( $run->data );
+                }
                 $current->record_refund_failure( $db, $error, $failed_key ) if $current;
                 return { %$done, retry => sprintf( "change refund on run %s failed: %s\n", $run->id, "$error" =~ s/\s+\z//r ) };
             },

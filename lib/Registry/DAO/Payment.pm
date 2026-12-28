@@ -10,6 +10,7 @@ use Registry::PriceOps::RevenueShare;
 use Registry::PriceOps::PlatformTerms ();
 use Registry::PriceOps::Instalments ();
 use Mojo::JSON qw(encode_json from_json);
+use Mojo::Date;
 use Mojo::Promise ();
 use experimental 'keyword_any';
 
@@ -2928,39 +2929,69 @@ SQL
             ->then( sub ($list) { $list->{data} // [] } );
     }
 
-    # Looks at Stripe for the refund that was asked under $key and whose answer was lost, and records it if it is
-    # there. Stripe forgets a key after a day, and the same ask would then be a second refund.
-    method find_refund_made ( $db, $key ) {
-        return Mojo::Promise->resolve->then( sub { $self->refunds_at_stripe($db) } )->then( sub ($refunds) {
-            my ($made) = grep { ( ( $_->{metadata} // {} )->{asked_as} // '' ) eq $key && ( $_->{status} // '' ) !~ /\A(?:failed|canceled)\z/ } @$refunds;
-            $self->_apply_refund_result( $db, $made, $made->{amount}, 'requested_by_customer', 0, $key ) if $made;
-        }, sub ($error) { die REFUND_NOT_SENT . ": Stripe's refunds of payment $id could not be read: $error" } );
+    # Among $shown (what refunds_at_stripe gave), the refund that Registry itself asked for under $key and that did not fail, or undef.
+    sub made_under ( $class, $shown, $key ) {
+        return ( grep { ( ( $_->{metadata} // {} )->{asked_as} // '' ) eq $key && ( $_->{status} // '' ) !~ /\A(?:failed|canceled)\z/ } @$shown )[0];
     }
 
-    # The Stripe id of a refund of $cents of this payment that Registry did not ask for and that was made since $since
-    # (epoch), or undef: from Stripe's reports, or among $shown, what refunds_at_stripe gave.
-    method refund_by_hand ( $db, $cents, $since, $shown = undef ) {
+    # Records $made, the refund asked under $key whose answer was lost, as if Stripe answered now.
+    method take_answer ( $db, $made, $key ) {
+        $self->_apply_refund_result( $db, $made, $made->{amount}, 'requested_by_customer', 0, $key );
+    }
+
+    # What the error of a refund that an admin seems to have made already begins with; the rest of it is for the admins.
+    use constant MADE_BY_HAND => 'MADE_BY_HAND';
+
+    # Looks at Stripe before a refund is asked under $key again. Stripe forgets a key after a day, and the same ask would
+    # then be a second refund: one that is there is recorded. When there is another that Registry did not make,
+    # since $since and not among the ids @$known, it rejects, because that may be the same money.
+    method look_before_asking_again ( $db, $key, $since, $known ) {
+        my $class = __CLASS__;    # in the callbacks below it would be read off their first argument
+        return Mojo::Promise->resolve->then( sub { $self->refunds_at_stripe($db) } )->catch( sub ($error) {
+            die REFUND_NOT_SENT . ": Stripe's refunds of payment $id could not be read: $error";
+        } )->then( sub ($shown) {
+            if ( my $made = $class->made_under( $shown, $key ) ) { return $self->take_answer( $db, $made, $key ) }
+            my @others = $self->refunds_by_hand( $db, $since, $known, $shown );
+            die REFUND_NOT_SENT . ' ' . MADE_BY_HAND . ': Stripe has ' . $class->refund_words(@others)
+                . " on this payment that Registry did not make. Registry stopped so as not to pay twice.\n" if @others;
+            return;
+        } );
+    }
+
+    # The refunds of this payment that Registry did not make, since $since (epoch) and without the ids @$known, each
+    # { id, cents, date }: those Stripe has reported, and those among $shown, what refunds_at_stripe gave, if it could be asked.
+    method refunds_by_hand ( $db, $since, $known, $shown = undef ) {
         my $own = $db->query( q{SELECT coalesce(metadata->'recorded_refunds', '{}') || coalesce(metadata->'pending_refunds', '{}') FROM payments WHERE id = ?}, $id )
             ->expand->array->[0];
-        my ($reported) = grep { !$own->{$_} } $db->query( q{
-            SELECT stripe_refund_id FROM entitlement_refunds WHERE payment_id = ? AND recorded_at >= to_timestamp(?)
-             GROUP BY stripe_refund_id HAVING sum(amount_cents) = ? ORDER BY min(recorded_at) }, $id, $since, $cents )->arrays->flatten->each;
-        return $reported if defined $reported;
-        my ($found) = grep { !$own->{ $_->{id} } && $_->{amount} == $cents && ( $_->{status} // '' ) eq 'succeeded' && ( $_->{created} // 0 ) >= $since
-            && !( $_->{metadata} // {} )->{asked_as} } ( $shown // [] )->@*;
-        return $found ? $found->{id} : undef;
+        my %skip = map { $_ => 1 } keys %$own, @$known;
+        my %found;
+        for my $refund ( ( $shown // [] )->@* ) {
+            my $about = $refund->{metadata} // {};
+            if ( $about->{asked_as} || $about->{payment_id} || ( $refund->{status} // '' ) !~ /\A(?:succeeded|pending)\z/ ) { $skip{ $refund->{id} } = 1; next }
+            next if ( $refund->{created} // 0 ) < $since;
+            $found{ $refund->{id} } = { id => $refund->{id}, cents => $refund->{amount}, date => Mojo::Date->new( $refund->{created} )->to_datetime =~ s/T.*//r };
+        }
+        # A lost dispute is recorded in the same table, and is no refund.
+        $found{ $_->{id} } //= $_ for $db->query( q{
+            SELECT stripe_refund_id AS id, sum(amount_cents)::int AS cents, to_char(min(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS date
+              FROM entitlement_refunds WHERE payment_id = ? AND recorded_at >= to_timestamp(?) AND stripe_refund_id !~ '^d[up]_'
+             GROUP BY stripe_refund_id }, $id, $since )->hashes->each;
+        return sort { $a->{date} cmp $b->{date} || $a->{id} cmp $b->{id} } grep { !$skip{ $_->{id} } } values %found;
     }
 
-    # Records the refund $ask of a change, { entitlement_id, amount_cents, idempotency_key }, as made with $refund_id,
+    # Those refunds in words: "a refund of $30.00 (2026-12-28, re_1)".
+    sub refund_words ( $class, @refunds ) { join ' and ', map { sprintf 'a refund of $%.2f (%s, %s)', $_->{cents} / 100, @$_{qw( date id )} } @refunds }
+
+    # Records the refund $ask of a change, { entitlement_id, idempotency_key }, as made with $refund_id, of $cents,
     # although an admin made it. In the caller's transaction. A report of it that came first was shared among all the
     # bookings of the payment, and is this one's alone.
-    method record_by_hand ( $db, $ask, $refund_id ) {
+    method record_by_hand ( $db, $ask, $refund_id, $cents ) {
         require Registry::DAO::Entitlement;
         $db->query( 'SELECT 1 FROM payments WHERE id = ? FOR UPDATE', $id );
-        $self->_apply_refund_result( $db, { id => $refund_id, status => 'succeeded' }, $ask->{amount_cents}, 'requested_by_customer', 0, $ask->{idempotency_key} );
+        $self->_apply_refund_result( $db, { id => $refund_id, status => 'succeeded' }, $cents, 'requested_by_customer', 0, $ask->{idempotency_key} );
         $db->query( 'DELETE FROM entitlement_refunds WHERE payment_id = ? AND stripe_refund_id = ?', $id, $refund_id );
         Registry::DAO::Entitlement->find( $db, { id => $ask->{entitlement_id} } )
-            ->record_refund( $db, { amount_cents => $ask->{amount_cents}, stripe_refund_id => $refund_id, payment_id => $id } );
+            ->record_refund( $db, { amount_cents => $cents, stripe_refund_id => $refund_id, payment_id => $id } );
         return;
     }
 

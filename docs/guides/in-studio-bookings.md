@@ -243,8 +243,9 @@ try the change again after that.
 When a change is made but its refund does not go through, Registry keeps trying
 for about two and a half hours. Then the admins get an email, "A refund of
 $30.00 was not made: it needs you", with a link. The page says whose booking it
-is, what is left and why it stopped. Choose **Try again**, or refund the money
-in Stripe and then choose **I refunded it by hand**. Do not do both. The page is
+is, what is left and why it stopped. Choose **Try again**, or refund exactly
+that sum in Stripe and then choose **I refunded it by hand**. Do not do both. When
+Stripe has a refund that Registry did not make, Registry stops and asks you what it was for. The page is
 also in the list under **Requests**.
 
 **Every other refund, and every dispute, is the studio's to issue in its own

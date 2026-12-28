@@ -495,13 +495,13 @@ subtest 'the alert of a halt leads an admin to the change, who has it tried agai
     is scalar @$alerts, 1, 'the admin has one alert' or return;
     is $alerts->[0]{subject}, 'A refund of $30.00 was not made: it needs you', 'which says how much';
     my $id = $run->id;
-    my $says = qr/Registry could not refund the \$30\.00 it owes\. Stripe could not be reached, or did not answer\. Open https:\S+\/entitlement-decision\?change=\Q$id\E to have Registry try again\..*Do not do both/;
+    my $says = qr/Registry has not refunded the \$30\.00 it owes\. Stripe could not be reached, or could not answer\. Open https:\S+\/entitlement-decision\?change=\Q$id\E to have Registry try again\..*Do not do both/;
     like $alerts->[0]{message}, $says, 'why, where to go, and not to do it twice';
 
     my $t = opened($run);
     my $name = $c->{person}->name;
     like text($t), qr/A change Registry could not finish \Q$name\E, /, 'the page says whose booking it is';
-    like text($t), qr/The booking has moved\. What is left: A refund of \$30\.00 on the payment of \$300\.00 \(\S+ in Stripe\)\. Why it stopped: Stripe could not be reached, or did not answer\./,
+    like text($t), qr/The booking has moved\. What is left: A refund of \$30\.00 on the payment of \$300\.00 \(\S+ in Stripe\)\. Why it stopped: Stripe could not be reached, or could not answer\./,
         'what is left, and why it stopped';
     $t->get_ok('/entitlement-decision')->status_is(200)->element_exists( qq{a[href="/entitlement-decision?change=$id"]}, 'and the queue has it' );
 
@@ -552,7 +552,7 @@ subtest 'a refund that an admin made by hand is recorded once, whenever Stripe r
         my $asked  = @refunds;
         reported($refund) if $order eq 'before';
         my $t = opened($run);
-        like text($t), qr/Stripe has reported a refund of this amount/, 'the page points at it' if $order eq 'before';
+        like text($t), qr/Stripe has reported a refund of \$30\.00 \(\d{4}-\d\d-\d\d, \Q$refund->{id}\E\)/, 'the page points at it' if $order eq 'before';
         press( $t, 'given_back' )->status_is(302);
         $t->get_ok( $t->tx->res->headers->location )->content_like(qr/The refund is recorded/);
         reported($refund) if $order eq 'after';
@@ -703,6 +703,153 @@ subtest 'the page says what is left of two refunds' => sub {
     like text($t), qr/We are still sending your refund of \$10\.00\./, 'the ten dollars, not the thirty';
     $run->update_data( $db, { change_refund => { %$refund, refunds => 'x' } } );
     lives( sub { Registry::DAO::WorkflowSteps::ChooseChangeTarget->outstanding( $db, Registry::DAO::Entitlement->find( $db, { id => moved($c)->[0] } ) ) }, 'and a run whose refunds are no list breaks nothing' );
+};
+
+
+my $HAND = qr/a refund of \$30\.00 \(\d{4}-\d\d-\d\d, re_hand_\d+\)/;
+
+subtest 'Try again does not pay a refund that an admin made already' => sub {
+    for my $case ( 'Stripe shows it', 'Stripe reported it, and cannot be asked' ) {
+        my $c = paid_booking();
+        my ( undef, $run ) = halted_change($c);
+        my $refund = refunded_in_stripe($run);
+        my $asked  = @refunds;
+        if ( $case =~ /reported/ ) { reported($refund); $STRIPE = 'down' }
+        my $t = opened($run);
+        press( $t, 'again' )->status_is(200)->content_like( $HAND, "$case: the page names it" )
+            ->content_like(qr/That was for something else\. Refund \$30\.00 as well/);
+        $STRIPE = 'up';
+        is scalar waiting($run), 0, 'and queues nothing';
+        press( $t, 'given_back' )->status_is(302);
+        attempt( ( waiting($run) )[0]{id} );
+        is scalar @refunds, $asked, 'so it is not paid twice';
+        is paid_now($c), 27000, 'and counts once';
+    }
+};
+
+subtest 'a refund for something else does not stop Try again once the admin says so, nor the job' => sub {
+    my $c = paid_booking();
+    my ( undef, $run ) = halted_change($c);
+    my $refund = refunded_in_stripe($run);
+    my $asked  = @refunds;
+    my $t      = opened($run);
+    press( $t, 'again' )->status_is(200);
+    press( $t, 'again', not_this => $refund->{id} )->status_is(302);
+    is attempt( ( waiting($run) )[0]{id} )->{state}, 'finished', 'the job goes on';
+    is scalar @refunds, $asked + 1, 'and makes the refund';
+    ok reload($run)->completed($db), 'and the run is finished';
+};
+
+subtest 'the job stops at a refund that an admin made while Stripe could not be asked' => sub {
+    my $c = paid_booking();
+    my ( undef, $run ) = halted_change($c);
+    refunded_in_stripe($run);
+    my $asked = @refunds;
+    $STRIPE = 'down';
+    press( opened($run), 'again' )->status_is( 302, 'that Stripe is down is no reason to refuse' );
+    $STRIPE = 'up';
+    my $job = attempt( ( waiting($run) )[0]{id} );
+    is $job->{state}, 'finished', 'the job does not ask again and again';
+    is scalar @refunds, $asked, 'nor pays';
+    is reload($run)->data->{__driver}{state}, 'halted', 'the run is halted';
+    is alerts_for($run), 2, 'and the admins are told of this halt too';
+    my $says = $db->query( q{SELECT message FROM notifications WHERE metadata->>'workflow_run_id' = ? ORDER BY created_at DESC LIMIT 1}, $run->id )->array->[0];
+    like $says, qr/Stripe has $HAND on this payment that Registry did not make\. Registry stopped so as not to pay twice\./, 'with the reason';
+    like text( opened($run) ), qr/Why it stopped: Stripe has $HAND/, 'which the page gives as well';
+};
+
+subtest "Registry's own refund whose answer was lost is one that the admin may say was made" => sub {
+    my $c = paid_booking();
+    my ( $t, $run ) = up_to_the_move($c);
+    my $asked = @refunds;
+    $STRIPE = 'mute';
+    $t->post_ok( '/entitlement-change/' . $run->id . '/complete-change' )->status_is(200);
+    $STRIPE = 'down';
+    my ($job) = jobs_of($run)->@*;
+    attempt( $job->{id} ) for 1 .. 10;
+    $STRIPE = 'up';
+    press( opened($run), 'given_back' )->status_is(302);
+    is attempt( ( waiting($run) )[0]{id} )->{state}, 'finished', 'the run goes on';
+    ok reload($run)->completed($db), 'and is finished';
+    is scalar @refunds, $asked + 1, 'with the one refund';
+    is paid_now($c), 27000, 'counted once';
+};
+
+subtest 'the reason is the one Stripe gave' => sub {
+    my $http = \&Registry::Service::Stripe::_request_async;
+    my %says = (
+        "Stripe invalid_request_error: Insufficient funds in your Stripe balance to refund this amount.\n" => 'Stripe refused it: Insufficient funds in your Stripe balance to refund this amount.',
+        "Stripe invalid_request_error: No such payment_intent: 'pi_123' (resource_missing)\n" => 'Stripe refused it.',
+        "Stripe idempotency_error: Keys for idempotent requests can only be used once\n" => 'Stripe refused it.',
+        "Stripe api_error: An unknown error occurred\n" => 'Stripe could not be reached, or could not answer.',
+        "Connect timeout\n"                             => 'Stripe could not be reached, or could not answer.',
+        "Can't call method on an undefined value\n"     => 'Registry could not do it.',
+        failed                                          => 'Stripe took the refund, but then it failed.',
+    );
+    for my $answer ( sort keys %says ) {
+        my $c = paid_booking();
+        my ( $t, $run ) = up_to_the_move($c);
+        no warnings 'redefine';
+        local *Registry::Service::Stripe::_request_async = sub ( $self, $method, $path, @rest ) {
+            return $http->( $self, $method, $path, @rest ) unless $method eq 'POST' && $path eq 'refunds';
+            return Mojo::Promise->reject($answer) unless $answer eq 'failed';
+            return Mojo::Promise->resolve( { id => 're_failed', object => 'refund', amount => 3000, status => 'failed' } );
+        };
+        $t->post_ok( '/entitlement-change/' . $run->id . '/complete-change' )->status_is(200);
+        my ($job) = jobs_of($run)->@*;
+        attempt( $job->{id} ) for 1 .. 10;
+        like text( opened($run) ), qr/Why it stopped: \Q$says{$answer}\E (?:Try again|Stripe has reported)/, "$says{$answer}";
+        my $mail = $db->query( q{SELECT message FROM notifications WHERE metadata->>'workflow_run_id' = ?}, $run->id )->array->[0];
+        like $mail, qr/it owes\. \Q$says{$answer}\E Open /, 'and the same in the email';
+    }
+};
+
+subtest 'by hand, the sum has to be exact' => sub {
+    my $c = paid_booking();
+    my ( undef, $run ) = halted_change($c);
+    my $t = opened($run);
+    like text($t), qr/Or refund it yourself in Stripe, exactly \$30\.00, and then say so here/, 'the page says how much';
+    my $first = refunded_in_stripe( $run, 1000 );
+    press( $t, 'given_back', sure => 1 )->status_is(200)
+        ->content_like(qr/Stripe shows a refund of \$10\.00 \([^)]+\) on this payment, but this refund is exactly \$30\.00\. Refund the other \$20\.00 in Stripe, and then press again\./);
+    is paid_now($c), 30000, 'and records nothing';
+    my $second = refunded_in_stripe( $run, 2000 );
+    press( $t, 'given_back' )->status_is(302);
+    reported($_) for $first, $second;
+    is paid_now($c), 27000, 'the two together are the sum, and count once';
+
+    $c = paid_booking();
+    ( undef, $run ) = halted_change($c);
+    my $more = refunded_in_stripe( $run, 5000 );
+    $t = opened($run);
+    press( $t, 'given_back', sure => 1 )->status_is(200)
+        ->content_like(qr/Stripe shows a refund of \$50\.00 \([^)]+\) on this payment, but this refund is exactly \$30\.00\. If that included it, tick the box\./)
+        ->content_like(qr/The larger refund included this one/);
+    press( $t, 'given_back', included => 1 )->status_is(302);
+    reported($more);
+    is paid_now($c), 25000, 'the books say what the family got';
+    attempt( ( waiting($run) )[0]{id} );
+    ok reload($run)->completed($db), 'and the run is finished';
+};
+
+subtest 'one of two refunds made by hand is recorded, and the other stays' => sub {
+    my $c = paid_booking();
+    my ( undef, $run ) = halted_change($c);
+    my $refund = reload($run)->data->{change_refund};
+    my $ask    = $refund->{refunds}[0];
+    $run->update_data( $db, { change_refund => { %$refund, refunds => [
+        { %$ask, amount_cents => 1000 }, { %$ask, amount_cents => 2000, idempotency_key => "$ask->{idempotency_key}:2" } ] } } );
+    refunded_in_stripe( $run, 1000 );
+    my $t = opened($run);
+    press( $t, 'given_back' )->status_is(200)->content_like(qr/Stripe shows no refund of \$20\.00/);
+    is paid_now($c), 29000, 'the ten dollars are recorded';
+    unlike text($t), qr/A refund of \$10\.00/, 'and are not left any more';
+    my $asked = @refunds;
+    press( $t, 'again' )->status_is(302);
+    attempt( ( waiting($run) )[0]{id} );
+    is $refunds[-1]{amount}, 2000, 'Registry makes the other one';
+    is scalar @refunds, $asked + 1, 'alone';
+    is paid_now($c), 27000, 'and the books agree';
 };
 
 done_testing;

@@ -81,16 +81,17 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
         my $id     = $form->{change};
         my $choice = $form->{choice} // '';
         my $known  = Registry::DAO::UnfinishedChange->described( $db, $id );
-        my $answer = sub ( $wrong, $as ) {
-            return { decision_state => $as, decision_run_id => $known->{id} } unless defined $wrong;
+        my $answer = sub ( $no, $as = '' ) {
+            return { decision_state => $as, decision_run_id => $known->{id} } unless $no;
             return { stay => 1, step_outcome => 'refused', template_data => $self->_change_page( $db, $id,
-                errors => [$wrong], ask_sure => $wrong =~ /tick the box/ ? 1 : 0 ) };
+                errors => [ $no->{wrong} ], tick => $no->{ask} // '', others => $no->{others} // [] ) };
         };
-        return $answer->( 'Choose a change to finish', '' ) unless $known;
-        return $answer->( Registry::DAO::UnfinishedChange->try_again( $db, $id ), 'trying' ) if $choice eq 'again';
-        return Registry::DAO::UnfinishedChange->given_back( $db, $id, $form->{sure} ? 1 : 0 )->then( sub ($wrong) { $answer->( $wrong, 'given_back' ) } )
-            if $choice eq 'given_back';
-        return $answer->( 'Choose what to do', '' );
+        return $answer->( { wrong => 'Choose a change to finish' } ) unless $known;
+        my @not_this = grep { !ref && length } split /,/, ref $form->{not_this} ? '' : $form->{not_this} // '';
+        return Registry::DAO::UnfinishedChange->try_again( $db, $id, \@not_this )->then( sub ($no) { $answer->( $no, 'trying' ) } ) if $choice eq 'again';
+        return Registry::DAO::UnfinishedChange->given_back( $db, $id, { map { $_ => $form->{$_} ? 1 : 0 } qw( sure included ) } )
+            ->then( sub ($no) { $answer->( $no, 'given_back' ) } ) if $choice eq 'given_back';
+        return $answer->( { wrong => 'Choose what to do' } );
     }
 
     # Only a posted form gets here: opening the page (open) reads nothing from the request.
