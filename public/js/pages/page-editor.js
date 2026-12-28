@@ -10,7 +10,11 @@
     document.addEventListener('submit', function (event) {
         if (event.target !== box.form || event.defaultPrevented) { return; }
         if (event.submitter && event.submitter.formTarget === 'preview') {
-            document.querySelector('.page-preview').scrollIntoView({ block: 'nearest' });
+            const preview = document.querySelector('.page-preview').closest('section');
+
+            // Below the bar, whose height depends on the menu: what was chosen and pressed is at the top, and the frame under it.
+            preview.style.scrollMarginTop = `calc(${document.querySelector('.shell-bar').offsetHeight}px + var(--space-3))`;
+            preview.scrollIntoView();
             return;
         }
         isSent = true;

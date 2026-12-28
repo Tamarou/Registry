@@ -6,6 +6,7 @@
 %     cut        => 'What you sent is too long to show here. Make it shorter.',
 %     no_page    => 'This page is not here now, so there is no preview. Copy your text before you leave.',
 %     no_role    => 'Nobody like that can open this page. Choose somebody else, and press Preview again.',
+%     wait       => 'Your site has asked for ten previews within a minute. Wait a minute, and press Preview again. Your text is still in the box.',
 %     failed     => 'Something went wrong, so there is no preview. Try again.',
 % );
 <!DOCTYPE html>

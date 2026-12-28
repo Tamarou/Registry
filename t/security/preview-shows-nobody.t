@@ -19,7 +19,6 @@ use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( days_from_now import_all_workflows );
 use Test::Registry::MadeTheme qw( component_class make_theme );
-use Test::Registry::PageEditor qw(give_page_editor);
 use Test::Registry::Sessions qw( book_child make_session session_offer );
 use Test::Registry::SoloVersion qw(accept_solo);
 use Registry::DAO::FamilyMember;
@@ -40,7 +39,6 @@ $ENV{DB_URL} = $test_db->uri;
 import_all_workflows($dao);
 
 my $audiences = Test::Registry::Audiences->new( db => $db, slug => 'clayhouse' );
-give_page_editor( $dao, $audiences->tenant );
 my %user  = map { $_->[0] =~ s/\Atenant //r => $_->[1] } $audiences->audiences;
 my $other = Registry::DAO::Tenant->provision( $db, { name => 'Quillfold', slug => 'quillfold', users => [] } );
 accept_solo( $db, $other );

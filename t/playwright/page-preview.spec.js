@@ -18,7 +18,6 @@ let storageState;
 test.describe('the preview of a page', () => {
   test.beforeAll(async ({ browser, testDB }) => {
     tenant = await newTenant(browser, testDB);
-    seedTenant(testDB, 'setup_page_editor.pl', tenant.slug);
     seedTenant(testDB, 'setup_nancy_storefront_data.pl', tenant.slug);
     storageState = await signedInState(browser, testDB, tenant.slug, tenant.adminId, tenant.base);
 
@@ -179,6 +178,34 @@ test.describe('the preview of a page', () => {
     expect(runs(testDB)).toBe(before);
     expect(queryJson(testDB, tenant.slug, 'SELECT id FROM theme_pages')).toEqual([]);
     await page.context().close();
+  });
+
+  test('the bar does not cover what was pressed', { tag: ['@journey:page-editor'] }, async ({ browser }) => {
+    for (const size of [phoneOf(browser), { viewport: { width: 390, height: 600 } }, { viewport: { width: 800, height: 700 } }, { viewport: { width: 1280, height: 720 } }, { viewport: { width: 1280, height: 900 } }]) {
+      const page = await editor(browser, size);
+      const what = `${size.viewport.width} by ${size.viewport.height}`;
+      await box(page).fill(TEXT);
+      const covered = () => page.evaluate(() => {
+        const bar = document.querySelector('.shell-bar').getBoundingClientRect().bottom;
+        return [...document.querySelectorAll('label[for=as], #as, button[formtarget=preview]')].map((node) => {
+          const { top, bottom } = node.getBoundingClientRect();
+          return top >= bar && bottom <= window.innerHeight ? '' : `${node.textContent.trim().slice(0, 10)}: ${top} to ${bottom}, below a bar of ${bar}`;
+        }).filter(Boolean);
+      });
+      // The button is at the lower edge of the window, then at the upper one.
+      for (const block of ['end', 'start']) {
+        await page.evaluate((edge) => {
+          const button = document.querySelector('button[formtarget=preview]');
+          button.scrollIntoView({ block: edge });
+          if (edge === 'start') window.scrollBy(0, -document.querySelector('.shell-bar').offsetHeight);
+        }, block);
+        await preview(page);
+        await expect(heading(page)).toHaveText(WORDS);
+        expect(await covered(), `${what}, from the ${block}`).toEqual([]);
+        await expect(page.locator('iframe[name=preview]'), 'and the frame is in sight').toBeInViewport({ ratio: 0.5 });
+      }
+      await page.context().close();
+    }
   });
 
   test('the text stays when the sign-in ended', { tag: ['@journey:page-editor'] }, async ({ browser }) => {

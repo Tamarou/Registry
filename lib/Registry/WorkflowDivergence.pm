@@ -11,12 +11,9 @@ use Registry::DAO::Workflow;
 
 # Accepting an offer never copies these to a tenant, so their absence is expected:
 # signup, the platform's storefront, and the platform's own screens and home.
-# page-editor is here only until there is a preview, because a save is public at once. It leaves
-# the list in the same change that has an offer give it to tenants.
 my %NOT_COPIED = map { $_ => 1 } qw(
     tenant-signup registry-storefront
     platform-tenants platform-revenue platform-usage platform-runbook platform-settings platform-dashboard
-    page-editor
 );
 
 # Is workflow $slug the platform's alone, never copied to a tenant? The list

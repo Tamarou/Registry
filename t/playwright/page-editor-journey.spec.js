@@ -41,7 +41,6 @@ test.describe('the guide to editing pages', () => {
     };
     inHall = place('Main Hall', 'main-hall');
     inGarden = place('Garden Room', 'garden-room');
-    seedTenant(testDB, 'setup_page_editor.pl', tenant.slug);
     storageState = await signedInState(browser, testDB, tenant.slug, tenant.adminId, tenant.base);
   });
 

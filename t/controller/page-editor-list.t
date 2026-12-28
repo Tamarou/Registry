@@ -13,7 +13,6 @@ use Test::Registry::DB;
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
 use Test::Registry::MadeTheme qw(make_theme);
 use Test::Registry::Mojo;
-use Test::Registry::PageEditor qw(give_page_editor);
 use Test::Registry::SoloVersion qw(accept_solo);
 use Registry::DAO::Location;
 use Registry::DAO::Tenant;
@@ -44,7 +43,6 @@ my sub storefront (@lists) { return join "\n", "# Classes\n", "$WORDS\n", @lists
 
 my $platform  = Registry::DAO::Tenant->platform($db);
 my $audiences = Test::Registry::Audiences->new( db => $db, slug => 'clayhouse' );
-give_page_editor( $dao, $audiences->tenant );
 
 # The other tenant has the editor too, and no location-management.
 my $other       = Registry::DAO::Tenant->provision( $db, { name => 'Kilnyard', slug => 'kilnyard', users => [] } );
@@ -52,7 +50,6 @@ my $other_admin = Registry::DAO::User->create( $db, { username => 'kiln_admin', 
 accept_solo( $db, $other );
 $other->add_user( $db, $other_admin, 0, 'admin' );
 $db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', 'kilnyard', $other_admin->id );
-give_page_editor( $dao, $other );
 my %in = ( registry => $db, map { $_ => $dao->connect_schema($_)->db } qw( clayhouse kilnyard ) );
 
 my $other_client = Test::Registry::Mojo->new('Registry');

@@ -29,3 +29,4 @@ steps:
         - { slug: user-creation, label: People, group: People }
         - { slug: offer-publishing, label: Payments, group: Money }
         - { slug: entitlement-decision, label: Requests, group: Money }
+        - { slug: page-editor, label: Pages, group: Site }

@@ -117,7 +117,7 @@ The default menus:
 | Home | Group: entries |
 |---|---|
 | `platform-dashboard` | Platform: Tenants, Revenue, Usage, Runbook, Settings. Platform tenant: People, Payments, Pages. |
-| `admin-dashboard` | Today: Day view, Make-up booking. Programs: Program setup, Class setup, Class schedule, Locations. People: People. Money: Payments, Requests. |
+| `admin-dashboard` | Today: Day view, Make-up booking. Programs: Program setup, Class setup, Class schedule, Locations. People: People. Money: Payments, Requests. Site: Pages. |
 | `tenant-storefront` | Book: Register for a program, Book a class. My bookings: Change a booking, Drop a booking. |
 
 Each tenant holds its own copy of these workflows, so the operator can change
@@ -222,33 +222,40 @@ menu can arrange and hide links, and can never grant a page or inject markup.
 
 ### Add Pages to a menu that was changed
 
-Pages opens the page editor. A deploy added it to the platform's menu
-(`platform-pages-menu`), but only if that menu was still the default. If it was
-not, the deploy said so in a NOTICE. Then add the entry yourself:
+Pages opens the page editor. Two deploys added it: `platform-pages-menu` to the
+platform's menu, and `solo-grants-page-editor` to the menu of `admin-dashboard` in
+every schema. Each did so only where the menu was still the default. Where it was not,
+the deploy said so in a NOTICE that names the tenant. Its admin can open `/page-editor`
+all the same. To add the entry yourself:
 
 1. Save what the home is now. `set` replaces all three keys, so start from this
    file and never from an empty one:
 
    ```bash
-   carton exec ./registry home show registry platform-dashboard > platform-home.json
+   carton exec ./registry home show <tenant> admin-dashboard > home.json
    ```
+
+   For the platform's own home, the tenant is `registry` and the workflow is
+   `platform-dashboard`, here and in step 3.
 
 2. In the file, add this entry at the end of the list `menu`, with a comma before
    it:
 
    ```json
-   { "slug": "page-editor", "label": "Pages", "group": "Platform tenant" }
+   { "slug": "page-editor", "label": "Pages", "group": "Site" }
    ```
+
+   In the platform's own home the group is `Platform tenant`.
 
 3. Make it the home:
 
    ```bash
-   carton exec ./registry home set registry platform-dashboard platform-home.json
+   carton exec ./registry home set <tenant> admin-dashboard home.json
    ```
 
-It prints the home with the new entry, and Pages is in the platform admin's menu on
-the next page. Tenants do not have the page editor yet. They get their entry
-together with the preview.
+It prints the home with the new entry, and Pages is in the admin's menu on the next
+page. A tenant that does not hold Solo sees no entry, because the menu shows only what
+the viewer may open.
 
 ### What `set` refuses
 
@@ -441,8 +448,7 @@ Who can change a home's page depends on its kind:
 To change the file itself, change it and deploy. The page in Markdown is then
 changed only for tenants that show the original.
 
-An admin follows [Editing your pages](editing-pages.md). So far only the platform
-has the page editor.
+An admin follows [Editing your pages](editing-pages.md).
 
 What a deploy runs is in
 [the platform tenant bootstrap runbook](../operations/platform-tenant-bootstrap.md),

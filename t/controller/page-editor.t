@@ -19,7 +19,6 @@ use Test::Registry::CpuTime qw(least_cpu_time);
 use Test::Registry::DB;
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
 use Test::Registry::Mojo;
-use Test::Registry::PageEditor qw(give_page_editor);
 use Test::Registry::ReadingChild qw(reading_child);
 use Test::Registry::SoloVersion qw(accept_solo);
 use Registry::DAO::Location;
@@ -52,11 +51,9 @@ my sub details ($words) { return $SHIPPED{$DETAILS} =~ s/\n\n/\n\n$MARK $words\n
 
 my $audiences = Test::Registry::Audiences->new( db => $db, slug => 'clayhouse' );
 my $tenant    = $audiences->tenant;
-give_page_editor( $dao, $tenant );
 
 my $other = Registry::DAO::Tenant->provision( $db, { name => 'Kilnyard', slug => 'kilnyard', users => [] } );
 accept_solo( $db, $other );
-give_page_editor( $dao, $other );
 my %in = map { $_ => $dao->connect_schema($_)->db } qw( clayhouse kilnyard );
 
 # A second admin of the same tenant.

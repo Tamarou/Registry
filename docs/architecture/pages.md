@@ -28,9 +28,7 @@ location.
 is you, start with [Editing your pages](../guides/editing-pages.md). It takes you
 through each task. Come here for all that a page can hold.
 
-So far only the platform's admin has the editor, because a save is public at once.
-Tenants get it together with a preview. The plan for that is in the
-[design](../superpowers/specs/2026-12-23-markdown-pages-design.md).
+The platform's admin has the editor, and so has the admin of every tenant on Solo.
 
 - To write a page, read [Writing a page](#writing-a-page).
 - To work on the code, read [For developers](#for-developers) as well.
@@ -1650,9 +1648,12 @@ nothing is stored.
   puts in the stash under `registry.made_up_role`, and only while the page is written.
 - **It runs and sends nothing.** The answer has the usual policy with `sandbox` before
   it. A sandbox does not stop links, so no `a` and no `area` keeps its address.
-- **The server waits while it writes the page,** at worst for about a second. That is
-  the time to go through a hundred thousand marks for their links. The text itself is
-  read elsewhere, one of each tenant at a time.
+- **Everybody waits while a page is written,** because one process serves all tenants. A
+  page with twenty program lists and two hundred sessions takes over a second. So a
+  tenant may ask for ten previews in a minute, all its admins together. After that the
+  frame says to wait. `Registry::Middleware::RateLimit` counts them, and the controller
+  asks it before it reads or writes anything. The text itself is read elsewhere, one of
+  each tenant at a time.
 - **Every answer can be shown in the frame,** the refusals too.
   `templates/page-editor/preview.html.ep` has their words.
 
