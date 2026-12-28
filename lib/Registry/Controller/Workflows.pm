@@ -3,7 +3,6 @@ use utf8;
 use Object::Pad;
 
 class Registry::Controller::Workflows :isa(Registry::Controller) {
-    use Carp qw(confess);
     use DateTime;
     use Mojo::Promise ();
     use Registry::Refusal;
@@ -32,9 +31,6 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         $self->session->{workflow_runs} = \@runs;
     }
 
-    # Who this request's run is for the meter and can_run: the app's started_by, from the session alone.
-    method _started_by () { $self->started_by }
-
     # The signed-in person whose own right may admit the run; not the user_id column, which is a key into
     # this schema's users (see WorkflowRun->create).
     method _runner_user_id () {
@@ -46,27 +42,12 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
     method _by () { return { person => $self->_runner_user_id } }
 
     method new_run ( $workflow, $config //= {} ) {
-        my $dao = $self->dao;
-        confess "Missing workflow parameter" unless $workflow;
-        
-        my $first_step = $workflow->first_step($dao->db)
-          or confess "Workflow ${\ $workflow->slug} has no first step";
+        my $run = $self->runner->create_run( $workflow, $config );
 
-        my $run = $workflow->new_run( $dao->db, { %$config, system => undef, started_by => $self->_started_by, runner_user_id => $self->_runner_user_id } );
-        # Bound before its first step runs: a signed-in starter by the `user`
-        # written below, anyone else by this session.
+        # Bound before its first step runs: a signed-in starter by the `user` that begin
+        # writes, anyone else by this session.
         $self->_bind_to_session($run) unless ref $self->stash('current_user');
-
-        # Only a form is checked for its token. A GET may be a link that anyone sent, so its first step is
-        # given nothing of the address but the names it says a link may carry. Nor is a step that is a page and
-        # nothing more given a form here, where the promise it may answer with is dropped (?_method=GET, a callcc).
-        my $sent      = $self->req->params->to_hash;
-        my $page_only = $first_step->can('page_only') && $first_step->page_only;
-        $sent = { map { exists $sent->{$_} ? ( $_ => $sent->{$_} ) : () } $first_step->link_may_carry }
-            if $page_only || uc( $self->req->method ) ne 'POST';
-
-        my $is_unanswered = !grep { $_ ne 'csrf_token' } keys %$sent;
-        $run->process( $dao->db, $first_step, $self->runner->server_owned( $sent, $run ), $self->_by, is_unanswered => $is_unanswered );
+        $self->runner->begin( $run, { sent => $self->req->params->to_hash, is_form => uc( $self->req->method ) eq 'POST' } );
         return $run;
     }
 

@@ -12,7 +12,7 @@ use Mojo::Transaction::HTTP;
 use Test::More;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
-use Test::Registry::Helpers qw( import_all_workflows join_tenant );
+use Test::Registry::Helpers qw( import_all_workflows join_tenant own_run_right );
 use Test::Registry::Mojo;
 use Registry::Controller::Workflows;
 use Registry::DAO;
@@ -21,6 +21,7 @@ use Registry::DAO::Location;
 use Registry::DAO::OAuthToken;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowRun;
+use Registry::DAO::WorkflowRunStep;
 use Registry::DAO::WorkflowSteps::AccountCheck;
 use Registry::FormNote;
 use Registry::WorkflowRunner;
@@ -53,6 +54,9 @@ my sub run_with ( $data = {}, $workflow = $LOCATIONS ) {
     $run->update_data( $db, $data ) if %$data;
     return $run;
 }
+
+# How each step of a run ended, "step outcome", as the record has it.
+my sub recorded ($run) { return [ map { join ' ', $_->step, $_->outcome } Registry::DAO::WorkflowRunStep->of_run( $db, $run->id )->@* ] }
 my sub stored ($run) { return Registry::DAO::WorkflowRun->find( $db, { id => $run->id } )->data // {} }
 
 subtest 'a run is found only for who may act on it' => sub {
@@ -214,6 +218,57 @@ subtest 'no token gets into a run' => sub {
     is_deeply $other->server_owned( {} ), { __tenant_slug => 'registry' }, 'and takes what it is given';
     is $controller->runner, $runner, 'and is not kept';
     ok !eval { $controller->runner( usr => undef ); 1 }, 'a name that it does not know is refused';
+};
+
+subtest 'a run is made for who asks' => sub {
+    my $labels = sub ($run) { $db->query( q{SELECT labels->>'started_by' FROM registry.metering_events WHERE source_id = ?}, $run->id )->array->[0] };
+    my $run    = runner_of( $ada, started_by => 'staff' )->create_run($LOCATIONS);
+    is $labels->($run), 'staff', 'it is metered as started by who the caller says';
+    is $run->continuation_id, undef, 'it comes from no other run';
+    is_deeply recorded($run), [], 'and none of its steps has run';
+    is $labels->( runner_of()->create_run( workflow_named('tenant-signup') ) ), 'anonymous', 'a visitor is anonymous';
+    is runner_of($ada)->create_run( $LOCATIONS, { continuation_id => $run->id } )->continuation_id, $run->id, 'one that another run waits for names it';
+
+    my $headless = Registry::DAO::Workflow->create( $db, { name => 'Headless', slug => 'headless', first_step => 'missing' } );
+    my $count    = sub { $db->query('SELECT count(*) FROM workflow_runs')->array->[0] };
+    my $before   = $count->();
+    ok !eval { runner_of($ada)->create_run($headless); 1 }, 'a workflow without a first step is refused';
+    like $@, qr/headless has no first step/, 'by name';
+    ok !eval { runner_of($ada)->create_run( $LOCATIONS, { system => 1 } ); 1 }, 'and so is an option that it does not know';
+    like $@, qr/create_run has no option system/, 'by name';
+    is $count->(), $before, 'before a run is made';
+};
+
+subtest 'a link carries only what its step allows' => sub {
+    my $runner = runner_of($ada);
+    my sub begun ( $slug, %how ) {
+        my $run = $runner->create_run( workflow_named($slug) );
+        $runner->begin( $run, \%how );
+        return $run;
+    }
+    my %sent = ( entitlement_id => '00000000-0000-4000-8000-000000000000', name => 'Pier' );
+
+    is_deeply recorded( begun( 'entitlement-refund', sent => {%sent}, is_form => 0 ) ), ['choose refused'], 'the name that the first step lists gets there';
+    is_deeply recorded( begun( 'entitlement-refund', sent => { name => 'Pier' }, is_form => 0 ) ), ['choose stayed'], 'another does not: nothing was sent';
+
+    my $plain = Registry::DAO::Workflow->create( $db, { name => 'Plain', slug => 'plain', description => 'plain' } );
+    own_run_right( $db, $plain );
+    $plain->add_step( $db, { slug => $_, class => 'Registry::DAO::WorkflowStep' } ) for qw( ask end );
+    my $by_link = begun( 'plain', sent => {%sent}, is_form => 0 );
+    ok !grep( { exists stored($by_link)->{$_} } keys %sent ), 'a step that lists none is given none';
+    is stored( begun( 'plain', sent => {%sent}, is_form => 1 ) )->{name}, 'Pier', 'a form is given to it whole';
+    is stored( begun( 'plain', sent => { %sent, user_id => $ben->{id} }, is_form => 1 ) )->{user_id}, $ada->{id}, 'but for what only the server sets';
+    ok !eval { begun( 'plain', sent => {%sent} ); 1 }, 'whether it is a form has to be said';
+    like $@, qr/begin needs is_form/, 'by name';
+
+    # Its first step is a page and nothing more.
+    my %save  = ( do => 'save', page => 'tenant-storefront/program-listing', source => '# Mine' );
+    my $pages = sub { $db->query('SELECT count(*) FROM theme_pages')->array->[0] };
+    my $run   = begun( 'page-editor', sent => {%save}, is_form => 1 );
+    is_deeply recorded($run), ['pages stayed'], 'a page is given no form, not even with a POST';
+    is $pages->(), 0, 'so nothing is saved';
+
+    is_deeply recorded( begun( 'session-setup', sent => { csrf_token => 'x' }, is_form => 1 ) ), ['program stayed'], 'a form with a token alone answers nothing, and nobody is refused';
 };
 
 done_testing;

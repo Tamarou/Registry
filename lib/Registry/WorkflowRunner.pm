@@ -5,6 +5,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::WorkflowRunner :strict(params) {
+    use Carp qw( confess croak );
     use Registry::FormNote;
 
     field $app            :param;                 # its log and its minion
@@ -16,6 +17,44 @@ class Registry::WorkflowRunner :strict(params) {
 
     # An id that cannot be one names no run, and never reaches a query: there a hash would be an operator.
     my $RUN_ID = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
+
+    # A slip of the caller dies: a name that $method does not know, and one it needs that is missing.
+    my sub check_options ( $method, $given, $needed, $optional = [] ) {
+        my %known = map { $_ => 1 } @$needed, @$optional;
+        croak "$method has no option $_" for grep { !$known{$_} } sort keys %$given;
+        croak "$method needs $_" for grep { !exists $given->{$_} } @$needed;
+        return;
+    }
+
+    # Who the record of processed steps (Registry::DAO::WorkflowRunStep) says did it: a visitor is nobody.
+    method _by () { return { person => $user ? $user->{id} : undef } }
+
+    # Makes a run of $workflow, which waits at its first step. With continuation_id, that run waits until this one is
+    # finished. Nobody owns the run of a visitor, so the caller notes whose it is, and then calls begin.
+    method create_run ( $workflow, $opt = {} ) {
+        confess 'Missing workflow parameter' unless $workflow;
+        check_options( create_run => $opt, [], ['continuation_id'] );
+
+        # Asked first, because a run is metered.
+        $workflow->first_step( $dao->db ) or confess "Workflow ${\ $workflow->slug} has no first step";
+        return $workflow->new_run( $dao->db, { %$opt, started_by => $started_by, runner_user_id => $user ? $user->{id} : undef } );
+    }
+
+    # Processes the first step of a run that create_run made, with { sent => \%params, is_form => $bool }.
+    # Only a form was checked for its token. A link may come from anyone, so of what it carries the step gets nothing
+    # but the names it says a link may carry. Nor is a step that is a page and nothing more given a form here,
+    # where nobody waits for the promise it may answer with.
+    method begin ( $run, $opt ) {
+        check_options( begin => $opt, [qw( sent is_form )] );
+        my $first = $run->workflow( $dao->db )->first_step( $dao->db );
+        my $sent  = { $opt->{sent}->%* };
+        $sent = { map { exists $sent->{$_} ? ( $_ => $sent->{$_} ) : () } $first->link_may_carry }
+            if !$opt->{is_form} || ( $first->can('page_only') && $first->page_only );
+
+        # Asked before the server adds names of its own.
+        my $is_unanswered = !grep { $_ ne 'csrf_token' } keys %$sent;
+        return $run->process( $dao->db, $first, $self->server_owned( $sent, $run ), $self->_by, is_unanswered => $is_unanswered );
+    }
 
     # The run with this id, only if it belongs to $workflow. The
     # gate checks the slug, so a run of any other workflow -- admin-only, or one
