@@ -78,7 +78,8 @@ class Registry::Job::ContinueWorkflowRun {
             # Written down on the run so a run nobody is waiting on is not
             # silently stuck; the last attempt marks it halted for an admin.
             my $attempt = $job->retries + 1;
-            my $halted  = $attempt >= $job->info->{attempts};
+            # Minion counts attempts down on each retry: one left is the last.
+            my $halted  = $job->info->{attempts} <= 1;
             $run->update_data( $db, { __driver => {
                 step    => $step->slug,
                 attempt => $attempt,
