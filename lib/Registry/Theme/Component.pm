@@ -42,6 +42,13 @@ class Registry::Theme::Component {
     # has a warning.
     method data ( $db, $options, $request ) { return {} }
 
+    # A component whose roles are not everyone also needs
+    #   method example ( $db, $options, $request )
+    # which is called in place of data when a page is shown as an example, to someone made up. It returns what data
+    # returns, invented: nothing of a real person, and in words that say it is a sample. A part that a script would
+    # load gets its content here too. There is none in this class, so that a theme is not loaded when one is forgotten.
+    # One for everyone may have none: its data is always shown.
+
     # The path of a script file that Registry serves, such as /js/components/x.js.
     method script { return undef }
 }

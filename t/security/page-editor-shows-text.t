@@ -14,7 +14,6 @@ use Test::More;
 use Test::Registry::Audiences;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw(import_all_workflows);
-use Test::Registry::PageEditor qw(give_page_editor);
 use Registry::DAO::Location;
 use Registry::DAO::ThemeSettings;
 
@@ -27,7 +26,6 @@ import_all_workflows($dao);
 my $FRONT     = 'tenant-storefront/program-listing';
 my $LIST      = "``` program-list\n```\n";
 my $audiences = Test::Registry::Audiences->new( db => $db, slug => 'clayhouse' );
-give_page_editor( $dao, $audiences->tenant );
 my $in   = $dao->connect_schema('clayhouse')->db;
 my %HOST = ( Host => $audiences->tenant_host );
 my $t    = $audiences->client('tenant admin');

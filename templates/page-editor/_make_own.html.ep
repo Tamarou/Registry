@@ -1,7 +1,10 @@
 %# ABOUTME: The question before a tenant's own pages are shown, as a box in the form that shows them, with what comes back besides.
-%# ABOUTME: The step refuses the form until the box is ticked, so it needs no script.
+%# ABOUTME: The step refuses the form until the box is ticked, so it needs no script. Then $not_done says what was not done.
+% if ( $screen->{asks} ) {
+<p class="alert alert-error" id="make_own_asks" role="alert" tabindex="-1" autofocus>Tick the box to use your own pages. <%= $not_done %></p>
+% }
 <div class="form-group">
-    <input type="checkbox" id="make_own" name="make_own" value="1"<% if ( $screen->{is_ticked} ) { %> checked<% } %>>
+    <input type="checkbox" id="make_own" name="make_own" value="1"<% if ( $screen->{is_ticked} ) { %> checked<% } %><% if ( $screen->{asks} ) { %> aria-describedby="make_own_asks"<% } %>>
     <label for="make_own">Use my own pages.</label>
     <p class="form-help">Later improvements to the original pages will not change them. Everything else still updates, and you can go back at any time. <%= own_pages_told( $screen->{come_back}, 'also' ) %></p>
 </div>

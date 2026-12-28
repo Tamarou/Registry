@@ -12,6 +12,7 @@ use Mojo::Promise;
 use POSIX       qw(SIGVTALRM nice);
 use Time::HiRes qw(ITIMER_VIRTUAL setitimer);
 use Registry::PageFormat;
+use Registry::PageFormat::Hints;
 use Registry::Theme;
 
 # How many seconds one text may take: of the processor, and by the clock.
@@ -31,7 +32,7 @@ my %TOO_SLOW = ( code => 'too_slow', message => 'This page takes too long to rea
 my %BUSY     = ( code => 'busy',     message => 'We are busy just now. Nothing is saved. Try again in a moment.' );
 
 my %is_read;    # the tenants whose calls are being read
-my @waiting;    # the calls in line, first come first: { tenant, texts, promise }
+my @waiting;    # the calls in line, first come first: { tenant, texts, wants_tree, promise }
 
 my sub is_text ($given) { return defined $given && !ref $given }
 
@@ -55,7 +56,7 @@ my sub texts_of ( $texts, %where ) {
 }
 
 # A promise of the answer to one text, read in a process of its own. One that is too long needs none.
-my sub answer_p ($text) {
+my sub answer_p ( $text, $wants_tree ) {
     return Mojo::Promise->resolve( { errors => [ $text->{too_long} ] } ) if $text->{too_long};
     my ( $theme, $name, $source ) = @$text{qw(theme name source)};
     my $promise = Mojo::Promise->new;
@@ -81,7 +82,11 @@ my sub answer_p ($text) {
             nice($BEHIND);
             my ( $errors, $page ) = $theme->read_source( $name, $source );
             my $records = $page && Registry::Theme->records_named($page);
-            return { errors => $errors, $records && @$records ? ( records => $records ) : () };
+
+            # The text is read. What it takes to send a tree back must not refuse a page that can be saved.
+            setitimer( ITIMER_VIRTUAL, 0 );
+            my $hints = $page && Registry::PageFormat::Hints->of( $page->{document}, $source );
+            return { errors => $errors, $records && @$records ? ( records => $records ) : (), $hints && @$hints ? ( hints => $hints ) : (), $page && $wants_tree ? ( tree => $page->{document}->tree ) : () };
         },
         sub ( $, $failure, $answer = undef ) {
             my $signal = $? & 127;
@@ -100,11 +105,11 @@ my sub answer_p ($text) {
 }
 
 # A promise of the answers to these texts, read one after another. The first that fails is the last.
-my sub answers_p ($texts) {
+my sub answers_p ( $texts, $wants_tree ) {
     my @answers;
     my $reading = Mojo::Promise->resolve;
     for my $text (@$texts) {
-        $reading = $reading->then( sub { return answer_p($text) } )->then( sub ($answer) { push @answers, $answer } );
+        $reading = $reading->then( sub { return answer_p( $text, $wants_tree ) } )->then( sub ($answer) { push @answers, $answer } );
     }
     return $reading->then( sub { return \@answers } );
 }
@@ -128,7 +133,7 @@ my sub start_waiting () {
                 return;
             };
         };
-        answers_p( $call->{texts} )->then( $ends->('resolve'), $ends->('reject') );
+        answers_p( @$call{qw(texts wants_tree)} )->then( $ends->('resolve'), $ends->('reject') );
     }
     return;
 }
@@ -136,16 +141,18 @@ my sub start_waiting () {
 # with_lf($text) -> the text with one kind of line end. A browser sends another than the one a page is stored with.
 sub with_lf ( $class, $text ) { return $text =~ s/\r\n?/\n/gr }
 
-# read_p( [ { version, name, source }, ... ], { tenant => $slug, %where } ) -> a promise of [ { errors => \@errors }, ... ],
+# read_p( [ { version, name, source }, ... ], { tenant => $slug, tree => $wants_tree, %where } ) -> a promise of [ { errors => \@errors }, ... ],
 # in the order of the texts, which are characters. An answer without errors has records too, what records_named of
-# Registry::Theme gives, when the page names any: so nobody has to read the text again. The errors are what read_source of Registry::Theme gives, or the one
+# Registry::Theme gives, when the page names any: so nobody has to read the text again. It has hints when
+# there are any (Registry::PageFormat::Hints). With tree it has the page's tree
+# too, of which page_of of Registry::Theme makes the page. The errors are what read_source of Registry::Theme gives, or the one
 # that a text takes too long, or for every text the one that too many wait. %where is what Registry::Theme->version takes.
 # The promise is rejected for a fault of the caller, and when a process dies; that never tells what is in a text.
 sub read_p ( $class, $texts, $for ) {
-    my ( $tenant, @texts );
+    my ( $tenant, $wants_tree, @texts );
     my $is_right = eval {
         my %where = %{ $for // {} };
-        $tenant = delete $where{tenant};
+        ( $tenant, $wants_tree ) = delete @where{qw(tenant tree)};
         croak 'read_p needs the tenant whose texts these are' if !is_text($tenant) || $tenant eq '';
         @texts = texts_of( $texts, %where );
         1;
@@ -157,7 +164,7 @@ sub read_p ( $class, $texts, $for ) {
     return Mojo::Promise->resolve( [ map { { errors => [ {%BUSY} ] } } @texts ] )
         if $must_wait && ( @waiting >= $MOST_WAITING || $MOST_OF_TENANT <= grep { $_->{tenant} eq $tenant } @waiting );
 
-    push @waiting, { tenant => $tenant, texts => \@texts, promise => my $promise = Mojo::Promise->new };
+    push @waiting, { tenant => $tenant, texts => \@texts, wants_tree => $wants_tree, promise => my $promise = Mojo::Promise->new };
     start_waiting();
     return $promise;
 }

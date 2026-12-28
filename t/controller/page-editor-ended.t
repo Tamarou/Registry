@@ -16,7 +16,6 @@ use Test::Registry::Audiences;
 use Test::Registry::CpuTime qw(least_cpu_time);
 use Test::Registry::DB;
 use Test::Registry::Helpers qw(import_all_workflows);
-use Test::Registry::PageEditor qw(give_page_editor);
 use Registry::DAO::User;
 
 binmode Test::More->builder->$_, ':encoding(UTF-8)' for qw( output failure_output todo_output );
@@ -29,7 +28,6 @@ import_all_workflows($dao);
 
 my $audiences = Test::Registry::Audiences->new( db => $db, slug => 'clayhouse' );
 my $tenant    = $audiences->tenant;
-give_page_editor( $dao, $tenant );
 my $in_tenant = $dao->connect_schema('clayhouse')->db;
 my %user      = map { $_->[0] => $_->[1] } $audiences->audiences;
 

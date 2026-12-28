@@ -22,6 +22,19 @@ my $NOTE = 'Use it in headings and sentences, not inside a form.';
 my $LONGEST = 200;
 my sub may_be_written ($slug) { return length $slug <= $LONGEST && $slug =~ $SEEN && $slug !~ /\{\{|\v/ }
 
+# How to write, with an example of each to copy, which t/unit/theme-help.t reads as the page is read.
+my @WRITING = (
+    { name => 'A paragraph', describe => 'Leave an empty line between two paragraphs. Lines without one run together.', example => "Welcome to our classes!\n\nWe open in May." },
+    { name => 'A heading', describe => 'One # and a space make the main heading. Use one. Two make a smaller heading.', example => "# Spring classes\n\n## What to bring" },
+    { name => 'A list', describe => 'Begin each line with - and a space.', example => "- an apron\n- a snack" },
+    { name => 'Bold words', describe => 'Put two stars before the words and two after them.', example => 'Wear clothes that can get **messy**.' },
+    { name => 'A link', describe => 'Put the words to press in [ ] and the address right after them in ( ). An address that is typed alone is no link.', example => '[See our map](https://example.com/map)' },
+    { name => 'A link to write to you', describe => 'The same, with mailto: before the mail address.', example => '[Write to us](mailto:hello@example.com)' },
+);
+
+# writing() -> the list of these, each { name, describe, example }. The same for every page.
+sub writing ($class) { return [ map { {%$_} } @WRITING ] }
+
 # An id in words: time_zone is Time zone.
 my sub in_words ($id) { return ucfirst trim( $id =~ tr/_-/  /r ) }
 

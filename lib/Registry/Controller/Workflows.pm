@@ -436,6 +436,12 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
     method _process_step ( $run, $step, $data ) {
         $self->runner->server_owned( $data, $run );
 
+        # A step may limit how often all people of a tenant press what this form asks for. Whether they must wait, only the server says.
+        delete $data->{_must_wait};
+        if ( my $most = $step->can('most_in_a_minute') && $step->most_in_a_minute($data) ) {
+            $data->{_must_wait} = 1 if $self->rate_limiter->seconds_to_wait( join( ':', 'step', $self->tenant, $step->slug ), $most );
+        }
+
         my $result = $run->process( $self->dao->db, $step, $data, $self->_by );
 
         # Steps that talk to Stripe hand back a promise rather than a hashref;
