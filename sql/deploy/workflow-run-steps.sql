@@ -8,6 +8,12 @@ BEGIN;
 
 SET client_min_messages = 'warning';
 
+-- A signup writes its run in registry first and locks registry.tenants after that. The key below needs this lock on
+-- the runs, so it is taken in the same order: with the tenants first, the two would wait for each other and one would
+-- die. The runs of a tenant's schema need none here: no transaction that writes one goes on to write registry's
+-- tenants or runs, or the runs of another tenant.
+LOCK TABLE registry.workflow_runs IN SHARE ROW EXCLUSIVE MODE;
+
 -- The release still serving takes signups meanwhile. One that is still open has cloned a registry without this
 -- table, and the loop below would not see its tenant. This waits for it, and holds the next until it is there.
 LOCK TABLE registry.tenants IN SHARE ROW EXCLUSIVE MODE;

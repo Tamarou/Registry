@@ -119,6 +119,8 @@ subtest 'an unknown key is refused' => sub {
     for my $key (qw( run_id step outcome )) {
         like refusal( sub { record( $key => $_ ) } ), qr/record needs $key/, "$key must be given" for undef, '';
     }
+    like refusal( sub { record( $_ => \'now()' ) } ), qr/record has a reference as $_/, "a reference as $_ is refused" for qw( run_id step outcome );
+    like refusal( sub { record( by => { $_ => [$ADA] } ) } ), qr/by has a reference as $_/, "and as $_" for qw( person client job );
 };
 
 subtest 'a row is never changed' => sub {

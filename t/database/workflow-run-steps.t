@@ -6,6 +6,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use App::Sqitch;
 use Capture::Tiny qw( capture );
+use Time::HiRes qw( sleep time );
 use Registry::DAO;
 use Registry::DAO::Tenant;
 use Test::Registry::Postgres;
@@ -53,12 +54,17 @@ my sub keys_of ($schema) {
          WHERE k.conrelid = to_regclass(?) AND k.contype = 'f'}, "$schema.$TABLE" )->arrays->to_array;
 }
 
-# A run in this schema with two processed steps. Gives its id.
-my sub run_in ($schema) {
+# A run in this schema. Gives its id.
+my sub run_without_steps ($schema) {
     my $db       = db();
     my $workflow = $db->query( "INSERT INTO $schema.workflows (name, slug, description) VALUES (gen_random_uuid()::text, gen_random_uuid()::text, '') RETURNING id" )->hash->{id};
-    my $run      = $db->query( "INSERT INTO $schema.workflow_runs (workflow_id) VALUES (?) RETURNING id", $workflow )->hash->{id};
-    $db->query( "INSERT INTO $schema.$TABLE (run_id, step, outcome) VALUES (?, 'made', ?)", $run, $_ ) for qw( refused moved );
+    return $db->query( "INSERT INTO $schema.workflow_runs (workflow_id) VALUES (?) RETURNING id", $workflow )->hash->{id};
+}
+
+# One with two processed steps.
+my sub run_in ($schema) {
+    my $run = run_without_steps($schema);
+    db()->query( "INSERT INTO $schema.$TABLE (run_id, step, outcome) VALUES (?, 'made', ?)", $run, $_ ) for qw( refused moved );
     return $run;
 }
 my sub steps_of ( $schema, $run ) { return db()->query( "SELECT count(*) FROM $schema.$TABLE WHERE run_id = ?", $run )->array->[0] }
@@ -174,6 +180,29 @@ subtest 'the deploy waits for a signup that is still open' => sub {
     $tx->commit;
     sqitch_ok( 'after the signup it deploys', @DEPLOY );
     is_deeply table_in('signing_up'), table_in('registry'), 'and the new tenant has the table';
+
+    # As signup does it: its transaction writes its run first, and only then asks for registry.tenants. A deploy that
+    # held the tenants while it waits for the runs would leave each waiting for the other.
+    sqitch_ok( 'the change is gone again', @REVERT );
+    my $run = run_without_steps('registry');
+    $tx = $signup->begin;
+    $signup->query( q{UPDATE registry.workflow_runs SET data = '{}' WHERE id = ?}, $run );
+
+    # A process of its own, which gives up when it waits too long for a lock.
+    my $uri = $pg->uri;
+    open my $deploy, '-|', qq{PGOPTIONS='-c lock_timeout=60s' exec "$^X" -MApp::Sqitch -e 'App::Sqitch->new->run(\@ARGV)' sqitch deploy -t '$uri' --to $CHANGE 2>&1} or die "Cannot start sqitch: $!";
+    my $watch = db();
+    my $end   = time + 60;
+    my $waits;
+    until ( $waits = $watch->query('SELECT count(*) FROM pg_locks WHERE NOT granted')->array->[0] or time > $end ) { sleep 0.05 }
+    ok $waits, 'the deploy waits for a signup that has written its run';
+    ok( eval { Registry::DAO::Tenant->provision( $signup, { name => 'Has A Run', slug => 'has_a_run', users => [] } ); $tx->commit; 1 },
+        'which goes on to make its tenant' ) or diag $@;
+    undef $tx;
+    my $said = join '', <$deploy>;
+    ok( close($deploy), 'and then the deploy ends well' ) or diag $said;
+    is_deeply table_in('has_a_run'), table_in('registry'), 'that tenant has the table too';
+    is scalar( ( table_in('has_a_run') // [] )->@* ), 12, 'which is there';
 };
 
 done_testing;

@@ -34,6 +34,8 @@ class Registry::DAO::WorkflowRunStep :isa(Registry::DAO::Object) {
         my $by = $data->{by} // {};
         croak 'by must be a hash' unless ref $by eq 'HASH';
         check( 'by', $by, [], [qw( person client job )] );
+        croak "record has a reference as $_" for grep { ref $data->{$_} } qw( run_id step outcome );    # SQL::Abstract would read it as SQL
+        croak "by has a reference as $_" for grep { ref $by->{$_} } qw( person client job );
         return $class->create( $db, { $data->%{qw( run_id step outcome )}, person_id => $by->{person}, client_id => $by->{client}, job => $by->{job} } );
     }
 
