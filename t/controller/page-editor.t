@@ -8,6 +8,8 @@ use utf8;
 use warnings;
 use lib qw(lib t/lib);
 
+use CommonMark;
+use Mojo::File;
 use Mojo::IOLoop;
 use Mojo::Parameters;
 use Mojo::Promise;
@@ -391,14 +393,15 @@ subtest 'a tenant may press Save twenty times in a minute' => sub {
     local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 0;
     local $Registry::Middleware::RateLimit::WINDOW_SECONDS = 600;    # no minute ends in the middle, however slow the machine
     start_again(1);
-    my $reads  = 0;
-    my $read_p = Registry::PageReader->can('read_p');
+    my $notes = Mojo::File::tempfile();
+    my $parse = CommonMark->can('parse_document');
     no warnings 'redefine';
-    local *Registry::PageReader::read_p = sub (@args) { $reads++; return $read_p->(@args) };
+    local *CommonMark::parse_document = sub (@args) { $notes->open('>>')->syswrite("read\n") if $args[1] =~ /$MARK/; return $parse->(@args) };
+    my sub reads () { return scalar split /\n/, $notes->slurp }
     my $form  = open_page( $mine, $FRONT );
     my $wrong = "# $MARK {{no.such}}\n\n$LIST";
     for my $press ( 1 .. 20 ) { send_form( $mine, $form, source => $press == 20 ? front('stored') : $wrong ) }
-    my $before = $reads;
+    my $before = reads();
     cmp_ok $before, '>=', 20, 'each is read';
 
     my $told = 'Save was pressed too often on your site within a minute, so nothing is saved. Wait a minute, and press Save again. Your text is still in the box.';
@@ -407,7 +410,7 @@ subtest 'a tenant may press Save twenty times in a minute' => sub {
         is said($mine), $told, 'the next is told to wait';
         text_kept_ok( $mine, $text, 'who waits' );
     }
-    is $reads, $before, 'and is not read';
+    is reads(), $before, 'and is not read';
     is scalar sources()->@*, 1, 'nor stored';
     send_form( $mine, $form, source => $wrong, _must_wait => 0 );
     is said($mine), $told, 'and no form says that it need not wait';

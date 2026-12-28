@@ -182,6 +182,7 @@ my @MOVED = (
       templates/page-editor/_closed.html.ep
       templates/page-editor/_edit.html.ep
       templates/page-editor/_errors.html.ep
+      templates/page-editor/_hints.html.ep
       templates/page-editor/_history.html.ep
       templates/page-editor/_list.html.ep
       templates/page-editor/_make_own.html.ep
