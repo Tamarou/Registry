@@ -282,7 +282,9 @@ subtest 'the workflow shows the page' => sub {
     shown_ok('after a step that says stay');
 
     $t->get_ok('/location-management')->status_is(200);
-    shown_ok('at the start of its workflow');
+    form_of('list-or-create');
+    $t->get_ok($address)->status_is(200);
+    shown_ok('opened again by its address');
 
     $t->post_ok( $address => form => { name => 'Pier', time_zone => 'America/Chicago' } )->status_is(200);
     form_of('select-contact');
@@ -1178,7 +1180,7 @@ subtest 'two tabs on one step' => sub {
     $t->post_ok( $address => form => { %$tab, name => 'Second tab', capacity => '1e2' } )->status_is( 200, 'after the end, too, it is no error' )->content_unlike(qr/Second tab/);
 
     # A step that does not is replayed: back to where the run is.
-    make_workflow( 'tabbed', { two => 'agree' } );
+    make_workflow( 'tabbed', { two => 'agree', three => 'more' } );    # the last one is answered too
     use_theme( forms_theme( 'tabbed', ['first'] ) );
     $address = at_two('tabbed');
     $tab     = as_sent('two');
@@ -1245,8 +1247,10 @@ subtest 'a very long answer' => sub {
     my $sent    = as_sent('location-details');
     for my $piece ( 'a', '"', '<form>' ) {
         my $street = $piece x ( 1_000_000 / length $piece );
-        my $time   = least_cpu_time( 2, sub { $t->post_ok( $address => form => { %$sent, street_address => $street, capacity => '1e2' } ) } );
-        cmp_ok $time, '<', 2, "answered in under 2 CPU seconds (a million of $piece)";
+        my $time   = least_cpu_time( 4, sub { $t->post_ok( $address => form => { %$sent, street_address => $street, capacity => '1e2' } ) } );
+
+        # It takes 0.9 at most on the machine the limits were set on. A time that grows with the square of the length is far beyond 4.
+        cmp_ok $time, '<', 4, "answered in under 4 CPU seconds (a million of $piece)";
         answered_ok( $address, $piece );
         ok $t->tx->res->dom->at('input[name=street_address]')->val eq $street, 'with all of it';
     }

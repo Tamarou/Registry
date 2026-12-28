@@ -277,6 +277,35 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         ];
     }
 
+    # The people a signup names, the administrator first, as { name, email, username, role, invite_pending },
+    # and what is wrong with them. It looks nobody up, so what it says is about what was typed.
+    # The names are in the admin_* fields and team_members, or all in users.
+    method _people ($data) {
+        my $text  = sub ($value) { defined $value && !ref $value ? trim($value) : '' };
+        my $rows  = sub ($value) { ref $value eq 'ARRAY' ? grep { ref eq 'HASH' && ( $text->( $_->{name} ) . $text->( $_->{email} ) ) =~ /\S/ } @$value : () };
+        my @typed = $rows->( $data->{users} );
+        @typed = ( { map { $_ => $data->{"admin_$_"} } qw( name email username ) }, $rows->( $data->{team_members} ) ) unless @typed;
+
+        my ( @people, @wrong );
+        for my $typed (@typed) {
+            my $is_admin = !@people;
+            my %person   = map { $_ => $text->( $typed->{$_} ) } qw( name email username );
+            my $who      = $is_admin ? 'the administrator' : length $person{name} ? substr( $person{name}, 0, 50 ) : substr( $person{email}, 0, 50 );
+            $person{role} = $is_admin ? 'admin' : $text->( $typed->{user_type} ) || 'staff';
+            $person{invite_pending} = $is_admin ? 0 : 1;
+            push @wrong, "Give a name for $who."           unless length $person{name};
+            push @wrong, "Give an email address for $who." unless length $person{email};
+            push @wrong, "Choose Staff or Administrator as the role of $who." unless $person{role} =~ /\A(?:staff|admin)\z/;
+            push @wrong, map {"The $_ of $who is too long: 255 characters at most."} grep { length $person{$_} > 255 } qw( name email username );
+            $person{username} = Registry::DAO::User->username_wanted( $person{email} ) unless length $person{username};
+            push @people, \%person;
+        }
+        return ( \@people, \@wrong );
+    }
+
+    # The step before this one asks who the people are.
+    method refuse_answers ( $slug, $data ) { return $slug eq 'users' ? ( $self->_people($data) )[1]->@* : () }
+
     # _provision_tenant: builds the user list from run data, calls Tenant->provision,
     # which accepts the run's chosen platform offer for the new tenant, marks
     # team members invite_pending for the admin to invite later, stores tenant
@@ -331,42 +360,29 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         }
         my $profile = $data->{profile} || {};
 
-        # Resolve user list — support both the old 'users' array format and the
-        # new admin_*/team_members format stored across workflow steps.
-        my @user_data;
-        if (exists $data->{users} && ref $data->{users} eq 'ARRAY') {
-            # Old format: flat users array stored directly in run data
-            @user_data = @{ $data->{users} };
-            for my $u (@user_data) { $u->{user_type} //= 'admin' }
-        } else {
-            # New format: admin_* fields plus optional team_members
-            my $admin = {
-                name      => $data->{admin_name},
-                email     => $data->{admin_email},
-                username  => $data->{admin_username},
-                user_type => $data->{admin_user_type} || 'admin',
-            };
-            my $team = $data->{team_members} || [];
-            @user_data = ($admin);
-            for my $member (@$team) {
-                next unless $member->{name} && $member->{email};
-                my $username = $member->{email} =~ s/\@.*\z//sr =~ s/[^a-zA-Z0-9]//gr;
-                push @user_data, {
-                    name          => $member->{name},
-                    email         => $member->{email},
-                    username      => $username,
-                    user_type     => $member->{user_type} || 'staff',
-                    invite_pending => 1,
-                };
-            }
-        }
+        my ( $people, $wrong ) = $self->_people($data);
+        return { next_step => $self->id, errors => $wrong } if @$wrong;
 
-        # Resolve user objects: find existing or create
-        my @user_objects;
-        for my $ud (@user_data) {
-            my $user = Registry::DAO::User->find($db, { username => $ud->{username} })
-                    // Registry::DAO::User->find_or_create($db, $ud);
-            push @user_objects, $user if $user;
+        # Signups take turns from here, as they do in provision: one that names the
+        # same address, or gets the same username, finds what the one before made.
+        $db->query('LOCK TABLE registry.tenants IN SHARE ROW EXCLUSIVE MODE');
+
+        # Whoever has the address is meant, whatever username was typed beside it.
+        # Anyone else gets a new account. A username that is taken gets a number, so
+        # the answer is the same for both. Someone named twice, as the admin and in
+        # the team, is one person, as named first.
+        my ( @user_objects, %told );
+        for my $person (@$people) {
+            my ($user) = Registry::DAO::User->find( $db, { email => $person->{email} } );
+            $user //= Registry::DAO::User->create( $db, {
+                $person->%{qw( name email invite_pending )},
+                username       => Registry::DAO::User->free_username( $db, $person->{username} ),
+                user_type      => $person->{role},
+                beside_similar => 1,
+            } );
+            next if $told{ $user->id };
+            push @user_objects, $user;
+            $told{ $user->id } = $person;
         }
 
         my $org_name = $profile->{name} || $data->{name} || 'Organization';
@@ -383,6 +399,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         my %provision_data = (
             name  => $org_name,
             users => \@user_objects,
+            people => \%told,
         );
 
         # Server-derived, from _apply_server_owned_data -- see the rate limit
@@ -428,7 +445,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         # itself proof they hold the address the tenant was created with. Nothing
         # leaves the building on an anonymous request.
 
-        my $admin_email = $user_data[0]->{email} || $user_data[0]->{username};
+        my $admin_email = $people->[0]{email};
         my $result = {
             tenant            => $tenant->id,
             organization_name => $org_name,

@@ -349,8 +349,8 @@ subtest 'an earlier step answered again is recorded' => sub {
     like "@said", qr/step location-details of workflow run \S+ as refused: .*the record is broken/s, 'which is logged';
 
     my $before = outcomes($contact);
-    is post( $t, $list, { action => 'new' } ), $contact, 'a step that cannot be answered again is not';
-    is_deeply outcomes($contact), $before, 'and not recorded';
+    isnt find_run( post( $t, $list, { action => 'new' } ) )->id, find_run($contact)->id, 'another choice from the list begins a run of its own';
+    is_deeply outcomes($contact), $before, 'and is not recorded in this one';
 
     # Two requests at once: this one read the run before the other moved it on.
     my $run = find_run($contact);
@@ -369,6 +369,9 @@ subtest 'an earlier step answered again is recorded' => sub {
     my $review  = post( $visitor, $users, { admin_name => 'Ada', admin_email => 'ada@rec.test', admin_username => 'ada_rec', admin_user_type => 'admin' } );
     is post( $visitor, $profile, { %PROFILE, name => 'Second' } ), $review, 'the profile is edited from the review';
     is_deeply last_of($review), [ profile => 'stayed', undef, undef ], 'an earlier step answered again, by a visitor';
+    $before = outcomes($review);
+    is post( $visitor, step_url( $review, 'landing' ) ), $review, 'a step that cannot be answered again is not';
+    is_deeply outcomes($review), $before, 'and not recorded';
 
     # One that dies.
     $run = find_run( post( $t, post( $t, step_url( start( $t, 'location-management' ), 'list-or-create' ), { action => 'new' } ), { %HALL, name => 'Shed' } ) );

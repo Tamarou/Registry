@@ -337,7 +337,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         my $run_id = $self->session->{$session_key};
         if ($run_id) {
             my ($run) = $dao->find(WorkflowRun => { id => $run_id });
-            if ($run && !$run->completed($dao->db) && $self->_may_act_on($run)) {
+            if ($run && $run->resumable($dao->db) && $self->_may_act_on($run)) {
                 return $run;
             }
         }
@@ -348,7 +348,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         return $run;
     }
 
-    method start_workflow() {
+    # %config goes into the new run, as the run it was called from.
+    method start_workflow (%config) {
         my $dao = $self->dao;
         my $workflow_slug = $self->param('workflow')
           // $self->app->storefront_workflow( $self->dao('registry')->db, $self->tenant, $self->_runner )
@@ -366,7 +367,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         }
 
         # A first step that fails (a refused class, a dying process) surfaces as the error it is.
-        my $run = $self->new_run($workflow);
+        my $run = $self->new_run( $workflow, \%config );
 
         # Get the next step
         my $next_step = $run->next_step($dao->db);
@@ -550,22 +551,34 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # An admin's save in the page editor ends here when another admin signed in meanwhile.
         my $run = $self->run() or return $self->typed_text_back( run_is_not_theirs => 1 ) || $self->reply->not_found;
 
-        # if we're done, stop now
-        return $self->_go_home if $run->completed( $dao->db );
+        # if we're done, stop now. An earlier form of a run whose last page says what was done, such as a
+        # booking that was made while its person waited, still leads there.
+        my $posted = $self->param('step');
+        my $last   = $run->completed( $dao->db ) && $run->latest_step( $dao->db );
+        return $self->_go_home if $last && ( $posted eq $last->slug || !$last->only_tells( $dao->db ) );
 
         # we're not done so process the next step
-        my ($step) = $run->next_step( $dao->db );
+        my ($step) = $last || $run->next_step( $dao->db );
         die "No step found" unless $step;
 
         # A step behind the run: an edit when the run's step offers one there, else a
         # replay (back button, double submit), which changes nothing. Both go to where the run is.
-        if ( ( my $posted = $self->param('step') ) ne $step->slug ) {
-            my $show = $step->slug;
+        if ( $posted ne $step->slug ) {
+            my $show  = $step->slug;
+            my $asked = Registry::DAO::WorkflowStep->find( $dao->db, { workflow_id => $run->workflow_id, slug => $posted } );
+
+            # Another choice from the list that this run began with.
+            return $self->start_workflow( continuation_id => $run->continuation_id ) if $asked && $asked->is_list;
+
+            # A record from a list that is saved, and its form sent again, as from a page the Back button
+            # showed. The last page would say that this was saved.
+            return $self->render( template => 'saved-before', last_step => $step->slug )
+                if ( $last || $run->rests( $dao->db ) ) && $self->workflow->first_step( $dao->db )->is_list;
+
             if ( $step->can('revises') ) {
-                my $data  = $self->req->params->to_hash;
-                my $page  = $self->_page_posted_from;
-                my $asked = $page && Registry::DAO::WorkflowStep->find( $dao->db, { workflow_id => $run->workflow_id, slug => $posted } );
-                $self->_add_unshown( $run, $asked, $page, $data ) if $asked && grep { $_ eq $posted } $step->revises($run);
+                my $data = $self->req->params->to_hash;
+                my $page = $asked && $self->_page_posted_from;
+                $self->_add_unshown( $run, $asked, $page, $data ) if $page && grep { $_ eq $posted } $step->revises($run);
                 $self->_apply_server_owned_data( $data, $run );
                 if ( my $refused = $run->revise( $dao->db, $step, $posted, $data, $self->_by ) ) {
                     if ($page) {

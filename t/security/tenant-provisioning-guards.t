@@ -61,7 +61,7 @@ sub new_run_with_profile ( $slug, %opt ) {
             subdomain         => $slug,
             billing_email     => "admin\@$slug.example",
         },
-        users => [ { username => "admin\@$slug.example", user_type => 'admin' } ],
+        users => [ { username => "admin\@$slug.example", name => 'Admin', email => "admin\@$slug.example", user_type => 'admin' } ],
         # A choice carried in run data, as the review page stores it.
         $opt{chosen} ? ( selected_offer_version => $opt{chosen} ) : (),
     } );

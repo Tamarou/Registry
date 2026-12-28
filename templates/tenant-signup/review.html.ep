@@ -79,7 +79,6 @@
                         <div class="user-details">
                             <div class="user-name"><%= $admin->{name} // 'Not provided' %></div>
                             <div class="user-email"><%= $admin->{email} // 'Not provided' %></div>
-                            <div class="user-username">Username: <%= $admin->{username} // 'Not provided' %></div>
                         </div>
                         <div class="user-role">
                             <span class="role-badge admin">Administrator</span>
@@ -393,12 +392,6 @@
 .user-email {
     color: var(--text-primary);
     font-size: 0.9rem;
-    margin-top: 0.25rem;
-}
-
-.user-username {
-    color: var(--text-secondary);
-    font-size: 0.85rem;
     margin-top: 0.25rem;
 }
 

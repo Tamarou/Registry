@@ -79,9 +79,7 @@ subtest 'a signup naming a stranger sends them nothing' => sub {
 subtest 'the person exists, and the screen can tell they have not been invited' => sub {
     my $tenant_dao = Registry::DAO->new( url => $dao->url, schema => $slug );
 
-    # The username _provision_tenant derives from the address: local part with
-    # every non-alphanumeric removed.
-    my ($person) = Registry::DAO::User->find( $tenant_dao->db, { username => "someonewhoneverasked" } );
+    my ($person) = Registry::DAO::User->find( $tenant_dao->db, { email => $victim } );
     ok $person, 'the team member was still created'
         or return;
     ok $person->invite_pending,
@@ -95,7 +93,7 @@ subtest 'a signed-in admin can send it, and that clears the flag' => sub {
     my $admin = Registry::DAO::User->find( $tenant_dao->db, { username => 'relayowner' } );
     ok $admin, 'the owner account exists' or return;
 
-    my $person = Registry::DAO::User->find( $tenant_dao->db, { username => "someonewhoneverasked" } )
+    my $person = Registry::DAO::User->find( $tenant_dao->db, { email => $victim } )
         or return;
 
     my $tenant = Registry::DAO::Tenant->find( $db, { slug => $slug } );
@@ -111,7 +109,7 @@ subtest 'a signed-in admin can send it, and that clears the flag' => sub {
         qr/\Q$victim\E/,
         'to the person being invited';
 
-    my $after = Registry::DAO::User->find( $tenant_dao->db, { username => "someonewhoneverasked" } );
+    my $after = Registry::DAO::User->find( $tenant_dao->db, { email => $victim } );
     ok !$after->invite_pending, 'and the pending flag is cleared';
 };
 

@@ -316,21 +316,25 @@ subtest 'the revenue screen is behind the guard, and admits its gaps' => sub {
         user_id => $payer->id, amount_cents => 50000, status => 'completed',
         metadata => { tenant_slug => 'revenue_screen', enrollment_items => [] } } );
 
+    my $refused = Test::Registry::Mojo->new('Registry');
+    $refused->app->helper( dao => sub { $dao } );
+    authenticate_as( $refused, $morgan );
+    my $t = Test::Registry::Mojo->new('Registry');
+    $t->app->helper( dao => sub { $dao } );
+    authenticate_as( $t, $alex );
+
+    # A server that starts brings every tenant's workflows up to date, and warns of
+    # a schema that has none. So both start before there is one, and it goes again.
+    $_->ua->server->url for $refused, $t;
+
     # A tenant whose schema exists without its payments table: the total has to
     # declare it rather than absorb it as zero.
     Registry::DAO::Tenant->create( $db, {
         name => 'Half Provisioned Screen', slug => 'half_screen' } );
     $db->query('CREATE SCHEMA IF NOT EXISTS half_screen');
 
-    my $refused = Test::Registry::Mojo->new('Registry');
-    $refused->app->helper( dao => sub { $dao } );
-    authenticate_as( $refused, $morgan );
     $refused->get_ok('/platform-revenue')->status_is( 403,
         'a tenant admin cannot read the platform books' );
-
-    my $t = Test::Registry::Mojo->new('Registry');
-    $t->app->helper( dao => sub { $dao } );
-    authenticate_as( $t, $alex );
 
     $t->get_ok('/platform-revenue')->status_is(200)
       ->content_like( qr/\$2\.50/, 'the recorded fee is shown as money' )
@@ -341,6 +345,8 @@ subtest 'the revenue screen is behind the guard, and admits its gaps' => sub {
           'with the rate read from the plan row rather than a constant' )
       ->content_like( qr/id="unreadable-warning"/,
           'and a tenant whose schema cannot be read is declared, not absorbed' );
+
+    $db->query('DROP SCHEMA half_screen');
 };
 
 subtest 'the runbook queue is behind the guard, and names the family owed' => sub {

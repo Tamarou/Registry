@@ -13,7 +13,7 @@ my @OWN = (
         layouts/_menu layouts/app layouts/workflow brand/_head brand/_mark
     ) ],
     [ 'Error pages: they must show when other things are broken' => qw(
-        not_found exception exception.production workflow-not-included errors/forbidden
+        not_found exception exception.production workflow-not-included saved-before errors/forbidden
         errors/_home_link
     ) ],
     [ 'Shared pieces that are not pages' => qw(

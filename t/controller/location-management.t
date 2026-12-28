@@ -144,9 +144,6 @@ subtest 'a name taken before the contact is chosen' => sub {
         my $link = $t->tx->res->dom->at('ul.errors li a');
         is $link->text, "the location's details", "$what: with a link";
 
-        # The start page shows the same run, so its link has to work too.
-        $t->get_ok('/location-management')->text_is('h2', 'Contact Person for Boat House');
-
         $t->get_ok($link->attr('href'))->status_is(200);
         ($action, my $fields) = form_of('location-details');
         is_deeply { %$fields{ keys %answer } }, \%answer, "$what: the details hold what was typed";

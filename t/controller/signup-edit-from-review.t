@@ -73,6 +73,28 @@ subtest 'a web address that is taken can be changed' => sub {
     ok( Registry::DAO::Tenant->find( $db, { slug => 'third_name' } ), 'the new one is accepted' );
 };
 
+subtest 'what is wrong with the people is said where they are typed' => sub {
+    my ( $t, $to ) = at_review();
+    my %wrong = (
+        'Give an email address for the administrator.'        => { %ADMIN, admin_email => ' ' },
+        'Give an email address for Tim.'                      => { %ADMIN, member( 0, 'Tim' ), 'team_members[0][email]' => ' ' },
+        'Choose Staff or Administrator as the role of Tim.'   => { %ADMIN, member( 0, 'Tim' ), 'team_members[0][user_type]' => 'bogus' },
+    );
+    my $before = run_data( $to->('review') );
+    for my $said ( sort keys %wrong ) {
+        $t->post_ok( $to->('users') => form => $wrong{$said} )->status_is(302)->header_is( Location => $to->('users') );
+        $t->get_ok( $to->('users') )->status_is(200)->text_is( '[role=alert] p', $said );
+    }
+    is_deeply run_data( $to->('review') ), $before, 'and nothing of it is kept';
+
+    $t = Test::Registry::Mojo->new('Registry');
+    answer( $t, '/tenant-signup' );
+    answer( $t, $t->tx->res->headers->location, \%PROFILE );
+    my $users = $t->tx->res->headers->location;
+    answer( $t, $users, { %ADMIN, admin_email => ' ' } );
+    is $t->tx->res->headers->location, $users, 'the first time too';
+};
+
 subtest 'team members can be changed and removed' => sub {
     my ( $t, $to ) = at_review();
     $t->post_ok( $to->('users') => form => { %ADMIN, team_members => '', member( 1, 'Cal' ) } )
