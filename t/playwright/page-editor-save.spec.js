@@ -229,7 +229,8 @@ test.describe('editing a page', () => {
       await page.goto(`${tenant.base}${ADDRESS}`);
       const text = `# Clay\n\n${'word '.repeat(120)}\n\n${'A line of words.\n\n'.repeat(60)}{{tenant.nmae}} is here\n\n${LIST}`;
       const chosen = () => box(page).evaluate((node) => node.value.slice(node.selectionStart, node.selectionEnd));
-      const isSeen = () => box(page).evaluate((node) => {
+      // Nothing, or where the line is and what it had to be between.
+      const outOfSight = () => box(page).evaluate((node) => {
         const row = parseFloat(getComputedStyle(node).lineHeight);
         const copy = node.cloneNode();
         copy.removeAttribute('id');
@@ -240,7 +241,8 @@ test.describe('editing a page', () => {
         copy.remove();
         const { top } = node.getBoundingClientRect();
         const bar = document.querySelector('.shell-bar').getBoundingClientRect().bottom;
-        return bottom - row >= 0 && bottom <= node.clientHeight + row && top + bottom - row >= bar && top + bottom <= window.innerHeight;
+        const seen = bottom - row >= 0 && bottom <= node.clientHeight + row && top + bottom - row >= bar && top + bottom <= window.innerHeight;
+        return seen ? '' : `a line of ${row} ends at ${bottom} of a box of ${node.clientHeight}, which begins at ${top}, below a bar to ${bar}, in a window of ${window.innerHeight}`;
       });
 
       // With the keyboard, and when a line more stands above.
@@ -251,13 +253,13 @@ test.describe('editing a page', () => {
       await expect(page.getByRole('button', { name: 'Line 125' })).toBeFocused();
       await page.keyboard.press('Enter');
       expect(await chosen()).toBe('{{tenant.nmae}} is here');
-      expect(await isSeen(), 'and the line is in sight').toBe(true);
+      await expect.poll(outOfSight, 'and the line is in sight').toBe('');
       await expect(box(page)).toBeFocused();
 
       await box(page).fill(`More\n\n${text}`);
       await page.getByRole('button', { name: 'Line 125' }).click();
       expect(await chosen()).toBe('{{tenant.nmae}} is here');
-      expect(await isSeen(), 'also then').toBe(true);
+      await expect.poll(outOfSight, 'also then').toBe('');
       expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
       await page.context().close();
     }
