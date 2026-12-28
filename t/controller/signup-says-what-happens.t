@@ -24,12 +24,15 @@ my $t = Test::Registry::Mojo->new('Registry');
 $t->app->helper( dao => sub { $dao } );
 
 $t->post_ok('/tenant-signup')->status_is(302);
-$t->post_ok( $t->tx->res->headers->location => form => { name => 'Promise Hall', billing_email => 'owner@promise.example' } )->status_is(302);
+my $profile = $t->tx->res->headers->location;
+$t->get_ok($profile)->status_is(200)->text_is( 'textarea[name="description"]' => '', 'nobody is described in our own words' );
+$t->post_ok( $profile => form => { name => 'Promise Hall', description => 'Clubs after school', billing_email => 'owner@promise.example' } )->status_is(302);
 $t->post_ok( $t->tx->res->headers->location => form => {
     admin_name => 'Ada', admin_email => 'ada@promise.example', admin_username => 'ada_promise', admin_user_type => 'admin',
     'team_members[0][name]' => 'Bea', 'team_members[0][email]' => 'bea@promise.example', 'team_members[0][user_type]' => 'staff',
 } )->status_is(302);
 my $review = $t->tx->res->headers->location;
+$t->get_ok($profile)->text_is( 'textarea[name="description"]' => 'Clubs after school', 'what was typed comes back' );
 
 # What neither page may say, because nothing does it.
 my $UNTRUE = qr/credentials|sent automatically|receive email invitations|getting started guide|video|live support|custom reporting/i;
