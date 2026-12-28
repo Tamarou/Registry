@@ -3,7 +3,7 @@
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
 const { horizontalOverflow } = require('./fixtures/ui-checks');
-const { execSql, newTenant, phoneOf, queryJson, seedTenant, signedInState } = require('./journey_helpers');
+const { execSql, newTenant, phoneOf, queryJson, signedInState } = require('./journey_helpers');
 
 test.describe.configure({ mode: 'serial', timeout: 240000 });
 
@@ -22,7 +22,6 @@ let storageState;
 test.describe('going back', () => {
   test.beforeAll(async ({ browser, testDB }) => {
     tenant = await newTenant(browser, testDB);
-    seedTenant(testDB, 'setup_page_editor.pl', tenant.slug);
     storageState = await signedInState(browser, testDB, tenant.slug, tenant.adminId, tenant.base);
   });
 

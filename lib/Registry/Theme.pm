@@ -13,7 +13,9 @@ use Mojo::Util   qw(decode);
 use Registry::DAO::User;
 use Registry::PageFormat;
 use Registry::PageFormat::Check;
+use Registry::PageFormat::Document;
 use Registry::PageFormat::Kinds qw($SEEN);
+use Registry::PageFormat::Mistakes;
 use Registry::Theme::Component;
 
 # Found once, while a relative path to this file still leads here.
@@ -25,7 +27,7 @@ my $SCRIPT = qr{\A/js/(?:[\w-]+/)*[\w.-]+\.js\z}a;
 
 # What a contract holds: what Registry::PageFormat::Check takes, and what only a theme reads.
 my @CHECKED = qw(values lists photos forms components);
-my @OWN     = qw(title layout description frame data describe);
+my @OWN     = qw(title layout description frame data example describe);
 my %LAYOUTS = map { $_ => 1 } qw(workflow app);
 my %FRAMES  = map { $_ => 1 } qw(contained full);
 
@@ -126,6 +128,11 @@ my sub check_component ( $component, $file ) {
     my $is_known = ref $roles eq 'ARRAY' ? @$roles && !any { !$known{ $_ // '' } } @$roles : ( $roles // '' ) eq 'everyone';
     die "roles must say who may see it: 'everyone', or a list of @{[ sort keys %known ]}\n" if !$is_known;
 
+    my $is_for_everyone = $roles eq 'everyone';
+    my $has_example     = $component->can('example');
+    die "it needs example, which stands in for data where nobody real may be shown\n" if !$is_for_everyone && !$has_example;
+    die "its example would never be shown, because its roles are everyone\n"          if $is_for_everyone  && $has_example;
+
     die "there is no file $file\n" if !-f $file;
 
     my $script = $component->script // return;
@@ -187,7 +194,8 @@ my sub complete ( $contract, $components, $general ) {
         die "the $key is $given: it can be @{[ sort keys %$known ]}\n" if !$known->{$given};
     }
     die "the description must be text\n" if exists $whole{description} && !is_text( $whole{description} );
-    die "data must be code\n"            if exists $whole{data}        && ref $whole{data} ne 'CODE';
+    for my $key ( grep { exists $whole{$_} && ref $whole{$_} ne 'CODE' } qw(data example) ) { die "$key must be code\n" }
+    die "it has data, so it needs example: code that gives what its step would prepare, for nobody real\n" if $whole{data} && !$whole{example};
     check( \%whole );
 
     my %uses = ( ( map { $_ => {} } @$general ), %{ $whole{components} // {} } );
@@ -337,6 +345,14 @@ class Registry::Theme {
     method read_source ( $name, $text ) {
         my $contract = $self->contract($name) // croak "Version $number of the theme $namespace has no page called " . ( $name // 'nothing' );
         return read_text( $name, $text, $contract );
+    }
+
+    # page_of( $name, $tree ) -> the page that read_source gave, without a mistake, in another process, of its document's
+    # tree. So a long text is not read twice.
+    method page_of ( $name, $tree ) {
+        my $contract = $self->contract($name) // croak "Version $number of the theme $namespace has no page called " . ( $name // 'nothing' );
+        my $document = Registry::PageFormat::Document->new( tree => $tree, mistakes => Registry::PageFormat::Mistakes->new );
+        return { name => $name, document => $document, contract => $contract };
     }
 
     # records_named($page) -> [ { of, slug, line }, ... ]: the options of the page's components that name a record of the

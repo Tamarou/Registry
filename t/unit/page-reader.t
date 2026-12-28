@@ -20,6 +20,9 @@ use Test::Registry::CpuTime qw(cpu_time least_cpu_time);
 use Test::Registry::DB;
 use Test::Registry::MadeTheme qw(make_theme);
 use Test::Registry::ReadingChild qw(children reading_child);
+use Mojo::ByteStream;
+use Mojo::JSON;
+use Registry::PageHtml;
 use Registry::PageReader;
 use Registry::Theme;
 
@@ -113,6 +116,53 @@ subtest 'a good page and one with errors' => sub {
     cmp_ok steady_time() - $from, '<', 3, 'the timer that would kill is gone with the process';
 
     is_deeply outcome( read_p( [] ) ), [], 'no text, no answer';
+};
+
+subtest 'the tree of a page comes back when it is asked for' => sub {
+    my $shipped = Registry::Theme->version( Registry::Theme->newest );
+    my ($guide) = path('docs/guides/editing-pages.md')->slurp('UTF-8') =~ /^````markdown\n(.*?)^````$/ms;
+    my %source  = ( ( map { $_ => $shipped->source($_) } $shipped->page_names->@* ), 'tenant-storefront/program-listing' => <<~"PAGE" );
+        # {{tenant.name}} *&* `co` ☕
+
+        3. a [link](/x "T"), **bold** <mailto:a\@b.test>
+        4. two\\
+           lines
+
+        - tight
+        - > quoted
+
+        ---
+
+        ~~~
+        \x{1f600} </script>
+        ~~~
+
+        $guide
+        PAGE
+    my %seen = ( values => { 'tenant.name' => 'Ann & Co', 'location.heading' => 'New' }, lists => { time_zones => [ { value => 'x', label => 'X' } ] },
+        form => sub ($) { return { action => '/sent' } }, component => sub ( $node, @more ) { return Mojo::ByteStream->new( Mojo::Util::xml_escape( Mojo::JSON::encode_json( [ $node, map { $_ // 'undef' } @more ] ) ) ) } );
+    for my $name ( sort keys %source ) {
+        my $text = { version => $shipped->number, name => $name, source => $source{$name} };
+        my ( $errors, $here ) = $shipped->read_source( $name, $source{$name} );
+        is_deeply $errors, [], "$name has no mistake";
+        my $answer = outcome( Registry::PageReader->read_p( [$text], { tenant => 'clayhouse', tree => 1 } ) )->[0];
+        my $page   = $shipped->page_of( $name, $answer->{tree} );
+        is_deeply [ sort keys %$page ], [ sort keys %$here ], '... and what comes back is a page';
+        is $page->{contract}, $here->{contract}, '... with the contract of the theme';
+        is_deeply [ map { Registry::PageHtml->render( $_->{document}, \%seen ) } $page ], [ map { Registry::PageHtml->render( $_->{document}, \%seen ) } $here ],
+            '... which is written as one that was read here';
+        is_deeply [ $page->{document}->errors->@* ], [], '... and has no mistake';
+    }
+    is_deeply outcome( Registry::PageReader->read_p( [ text($WRONG) ], { tenant => 'clayhouse', tree => 1, %THEME } ) ), [ { errors => errors_here( text($WRONG) ) } ], 'a page with mistakes has no tree';
+    is_deeply outcome( read_p( [ text($GOOD) ] ) ), [ { errors => [] } ], 'and nobody gets one who did not ask';
+    like( ( eval { $theme->page_of( 'no/page', {} ); 1 } ? '' : $@ ), qr/no page called no\/page/, 'a page that the theme does not have is a fault' );
+};
+
+subtest 'sending the tree back takes nothing from the time to read' => sub {
+    no warnings 'redefine';
+    my $encode = Mojo::JSON->can('encode_json');
+    local *Mojo::JSON::encode_json = sub ($given) { my $until = ( times )[0] + 2 * $LIMIT; 1 while ( times )[0] < $until; return $encode->($given) };
+    is_deeply codes( outcome( Registry::PageReader->read_p( [ text($GOOD) ], { tenant => 'clayhouse', tree => 1, %THEME } ) ) ), [ [] ], 'a page that can be saved can be sent';
 };
 
 subtest 'a fault of the caller' => sub {
