@@ -24,11 +24,10 @@ code, so a page cannot use a script to harm Registry or the people who read it.
 find a program, and the form where an admin or a staff member adds or changes a
 location.
 
-**An admin changes a page in the page editor,** which is Pages in the menu. If that
-is you, start with [Editing your pages](../guides/editing-pages.md). It takes you
-through each task. Come here for all that a page can hold.
-
-The platform's admin has the editor, and so has the admin of every tenant on Solo.
+**An admin changes a page in the page editor,** which is Pages in the menu. The admin of
+every tenant on Solo has it, and so has the platform's admin. If that is you, start with
+[Editing your pages](../guides/editing-pages.md). It takes you through each task. Come
+here for all that a page can hold.
 
 - To write a page, read [Writing a page](#writing-a-page).
 - To work on the code, read [For developers](#for-developers) as well.
@@ -1306,8 +1305,8 @@ hash with any of these keys, and any other key is an error:
 `example` gets the tenant's `$db` and returns the same hash as the step's
 `prepare_template_data`, with everything about a person invented. `data` turns it
 into the page as usual. It is asked only when the page that `page_for` gives has
-`is_example`. [The preview](#the-preview) sets that, and no request can. The application does not start when a contract
-has `data` and no `example`.
+`is_example`. [The preview](#how-a-preview-is-made) sets that, and no request can. The
+application does not start when a contract has `data` and no `example`.
 
 The theme adds two things to each contract:
 
@@ -1637,26 +1636,6 @@ A browser sends `\r\n` at the end of a line, and pages are stored with `\n`.
 `Registry::PageReader->with_lf($text)` changes that. `read_p` and `save_p` do it
 themselves. Call it wherever else you count, compare or cut a text from a browser.
 
-### The preview
-
-`Registry::Controller::PagePreview` answers `POST /page-editor/preview` with the page as
-somebody else would see it. The answer goes into the frame below the text box, and
-nothing is stored.
-
-- **Nobody in it is real.** The page has `is_example`, and `current_user` is an invented
-  person whose id is new each time. `tenant_role` believes the role that the controller
-  puts in the stash under `registry.made_up_role`, and only while the page is written.
-- **It runs and sends nothing.** The answer has the usual policy with `sandbox` before
-  it. A sandbox does not stop links, so no `a` and no `area` keeps its address.
-- **Everybody waits while a page is written,** because one process serves all tenants. A
-  page with twenty program lists and two hundred sessions takes over a second. So a
-  tenant may ask for ten previews in a minute, all its admins together. After that the
-  frame says to wait. `Registry::Middleware::RateLimit` counts them, and the controller
-  asks it before it reads or writes anything. The text itself is read elsewhere, one of
-  each tenant at a time.
-- **Every answer can be shown in the frame,** the refusals too.
-  `templates/page-editor/preview.html.ep` has their words.
-
 ### What the editor says a page may use
 
 `Registry::Theme::Help->of( $theme, $name, $records )` returns what stands beside the
@@ -1681,6 +1660,44 @@ name. One that names a location has a `note` when the page can name others too.
 
 `Registry::Theme::Help->typed($slug)` returns a short name as it must be typed in a
 page, or undef if no page can name it.
+
+### How a preview is made
+
+The editor's form has a second button. It sends the same fields, and the role to see the
+page as, with `POST /page-editor/preview` into the frame below the text box.
+`Registry::Controller::PagePreview` answers with the page. It is no step of the workflow:
+it needs no run and stores nothing.
+
+- **Who may ask:** an admin of the tenant who may start `page-editor`, with a good token.
+  Only the roles that can open the page are offered, and any other is refused.
+- **The text is read as a save reads it:** by `Registry::PageReader` with `tree => 1`, in
+  the same line. A mistake is listed in the frame.
+- **Nobody in it is real.** The page has `is_example`, so contracts and platform web
+  components give their `example`. `current_user` is an invented person whose id is new
+  each time, or nobody for a visitor. Programs, locations and prices are the tenant's own.
+- **Their role is `registry.made_up_role`** in the stash, only while the page is written.
+  The helper `tenant_role`, which otherwise asks the database, believes it. So only this
+  controller may set it: whoever else could would have any role they like. No request can,
+  and `t/controller/page-preview.t` fails when another module names it.
+- **Links have no address.** A sandbox does not stop them, so `href` is taken out of
+  every `a` and `area`.
+- **Everybody waits while a page is written,** because one process serves all tenants. A
+  page with twenty program lists and two hundred sessions takes over a second. So a
+  tenant may ask for ten previews in a minute, all its admins together. After that the
+  frame says to wait. `Registry::Middleware::RateLimit` counts them, and the controller
+  asks it before it reads or writes anything. The text itself is read elsewhere, one of
+  each tenant at a time.
+
+**Two answers have headers of their own.** `registry.frame` in the stash says which:
+
+| Answer | `registry.frame` | Headers |
+|---|---|---|
+| The editor with a page in it | `around` | The usual policy, and it may hold a frame of this site |
+| Whatever the preview answers, a refusal too | `inside` | `sandbox` before the usual policy, `X-Frame-Options: SAMEORIGIN` and `Cache-Control: no-store` |
+
+With `sandbox`, the preview runs no script and sends no form, also outside the frame.
+Every other page keeps `X-Frame-Options: DENY`. What the frame says when there is no page
+to show is in `templates/page-editor/preview.html.ep`.
 
 ### A refused form
 
@@ -1985,9 +2002,13 @@ To convert an old one:
    `t/unit/theme-help.t` finds an example that the editor would show and that cannot be
    used. It also lists the names that people have for the pages: add yours there.
 
-   If the contract has `data`, write `example` as well: what the step would prepare,
-   for nobody real. `t/unit/theme-examples.t` shows every page and every platform web
-   component with its example.
+   If the contract has `data`, write `example` too, after `describe`: what the step
+   would prepare, for nobody real. Two tests cover the page from then on:
+   - `t/unit/theme-examples.t` shows every page and every platform web component with its
+     example.
+   - `t/security/preview-shows-nobody.t` previews every page as each role and looks for
+     the people it has planted. When your page shows something new of a person, plant
+     that there for a real family.
 8. **Delete the `.ep` file.**
 9. **Change the lists and the themes of tests.**
    - In `t/unit/page-list.t`, take the name out of `@NOT_YET` and lower `$MOST_LEFT`
@@ -2001,11 +2022,14 @@ To convert an old one:
      contract to that theme. `t/unit/theme.t` lists the pages of `t/fixtures/themes`.
 10. **Test it.** Through the application, try: a new record and an old one, a
     refused form, a field that the page leaves out, a field that is cleared, a
-    form with no note, and people who may not see the page. Then run `t/unit`,
+    form with no note, and people who may not see the page. Look at its
+    [preview](#how-a-preview-is-made) as each role that can open it. Then run `t/unit`,
     `t/security` and the tests from step 3.
 11. **Compare it with the pictures,** and list every change that a person can see
-    in the pull request. From now on the page is in the editor's list. Open it there
-    and read what it says the page may use, as an admin would.
+    in the pull request. Compare the preview of each role with them too: only the
+    people may differ, and what a script would do. From now on the page is in the
+    editor's list. Open it there and read what it says the page may use, as an admin
+    would.
 
 ### How blocks are read
 
@@ -2141,7 +2165,9 @@ every example in this document and checks it.
 | `t/controller/page-editor-ended.t` | The text comes back when the sign-in has ended, and any other button says that nothing was changed |
 | `t/controller/page-preview.t`, `t/playwright/page-preview.spec.js` | The preview: what each kind of person would see, who may ask, and what the frame may do |
 | `t/security/preview-shows-nobody.t` | That no preview shows a real person or anything of another tenant |
+| `t/controller/page-editor-of-tenants.t` | How a tenant comes to the editor and loses it, and that only its own admin uses it |
 | `t/playwright/page-editor-journey.spec.js` | The guide's tasks in a browser, with its own examples |
+| `t/playwright/page-preview-journey.spec.js` | A preview, a mistake, a save and the way back in a browser |
 | `t/playwright/page-editor.spec.js`, `t/playwright/page-editor-save.spec.js`, `t/playwright/page-editor-history.spec.js` | The menu's entry, saving and going back in a browser |
 | `t/playwright/storefront.spec.js` | The storefront in a browser, for a visitor and a parent, with and without JavaScript |
 | `t/playwright/page-styles.spec.js` | How a page's words look on a phone and in a wide window |
