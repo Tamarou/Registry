@@ -80,6 +80,7 @@ my ( %SCHEDULE, @updates, @refunds, @cancels );
         Mojo::Promise->resolve( { id => 're_cid_' . @refunds, object => 'refund', amount => $p->{amount}, currency => 'usd',
             payment_intent => $p->{payment_intent}, status => 'succeeded' } );
     };
+    *Registry::Service::Stripe::list_refunds_async = sub ( $s, $p ) { Mojo::Promise->resolve( { data => [] } ) };
     *Registry::Service::Stripe::retrieve_payment_intent_async = sub ( $s, $id, $p = {} ) {
         my ($amount) = $studio->query( 'SELECT amount_cents FROM payments WHERE stripe_payment_intent_id = ?', $id )->array->@*;
         Mojo::Promise->resolve( { id => $id, object => 'payment_intent', customer => 'cus_cid', payment_method => 'pm_cid', latest_charge => {
@@ -381,17 +382,21 @@ subtest 'an update Stripe refuses leaves the rows as Stripe has them, and is ask
         };
         my $held = $run->process( $studio, step('hold-target'), {} );
         die "hold refused: @{ $held->{errors} }" if $held->{errors};
-        # The step's own answer, which the driver reads: a run's process keeps only what is data.
-        $done = settle( step('complete-change')->process( $studio, {}, reload($run) ) );
+        # Through the run, as the driver does it.
+        $run  = reload($run);
+        $done = settle( $run->process( $studio, step('complete-change'), {} ) );
     }
     like $done->{retry}, qr/resettle on run \Q@{[ $run->id ]}\E failed/, 'the driver is asked to retry';
     is_deeply owed($c), [ 9000, 9000 ], 'and the rows still hold what Stripe will charge';
     is moved_to($c)->state, 'active', 'though the place has moved';
+    ok !reload($run)->completed($studio), 'and the run is not finished';
     @updates = ();
-    my $again = settle( step('complete-change')->process( $studio, {}, reload($run) ) );
+    $run = reload($run);
+    my $again = settle( $run->process( $studio, step('complete-change'), {} ) );
     ok !$again->{retry} && !$again->{errors}, 'the next return settles' or diag explain $again;
     is_deeply owed($c), [ 10500, 10500 ], 'the rows follow once Stripe has the update';
     is scalar @updates, 1, 'which is asked once';
+    ok reload($run)->completed($studio), 'and the run is finished';
     my $final = settle( reload($run)->process( $studio, step('complete-change'), {} ) );
     is_deeply owed($c), [ 10500, 10500 ], 'a further return settles nothing twice';
     is scalar @updates, 1, 'and asks nothing';
@@ -475,7 +480,7 @@ subtest 'a fee paid for a change that then cannot be made goes to the admins, no
     Registry::DAO::Payment->find( $studio, { id => $payment->id } )->mark_completed( $studio, 'pi_cid_' . $payment->id );
     $OUTSTANDING{'a row has failed'}->($c);
     my $done = settle( step('complete-change')->process( $studio, {}, reload($run) ) );
-    ok $done->{retry}, 'the driver is asked to try again later' or diag explain $done;
+    ok !$done->{retry}, 'nothing is tried again behind the admins' or diag explain $done;
     ok !moved_to($c), 'the booking has not moved';
     ok $studio->select( 'notifications', 'count(*)', { subject => 'A paid change could not be made: it needs an admin' } )->array->[0],
         'and the admins are told';

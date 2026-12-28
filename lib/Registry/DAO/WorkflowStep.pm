@@ -38,6 +38,10 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
     # Whoever follows a link may not know what is in it, so a step lists only what changes nothing but its own run.
     method link_may_carry () { return }
     
+    # Which run the address of the workflow goes on with, given the names of the link: the one that the browser
+    # has ($run, or undef). The first step is asked, and may give another, or undef for a new one.
+    method run_to_resume ( $db, $run, $params ) { return $run }
+
     # Whether the step is a workflow's last page that only says what was done. Nobody answers it, so the
     # run is finished once the step before it is. A plain step is one, unless it has answers defined;
     # a class whose last page asks nothing says so itself.

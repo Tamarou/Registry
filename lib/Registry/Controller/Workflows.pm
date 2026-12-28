@@ -122,12 +122,10 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
 
         # Check session for an existing run ID
         my $run_id = $self->session->{$session_key};
-        if ($run_id) {
-            my ($run) = $dao->find(WorkflowRun => { id => $run_id });
-            if ($run && $run->resumable($dao->db) && $self->runner->may_act_on( $run, $self->_session_runs )) {
-                return $run;
-            }
-        }
+        my ($had)  = $run_id ? $dao->find( WorkflowRun => { id => $run_id } ) : ();
+        my $first  = $workflow->first_step( $dao->db );
+        my $run_on = $first ? $first->run_to_resume( $dao->db, $had, $self->req->params->to_hash ) : $had;
+        return $run_on if $run_on && $run_on->resumable( $dao->db ) && $self->runner->may_act_on( $run_on, $self->_session_runs );
 
         # Create a new run and store in session
         my $run = $self->new_run($workflow);

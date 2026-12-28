@@ -1,0 +1,71 @@
+%# ABOUTME: entitlement-decision partial: a change that Registry could not finish, what is left of it, and what the admin can do.
+%# ABOUTME: Names, offers and Stripe's words are other people's and always escaped; a finished change says so, with no form.
+% my $change  = stash('change');
+% my @refunds = @{ $change->{refunds} // [] };
+% my $tick    = stash('tick') // '';
+% if ($change->{state} eq 'unknown') {
+<section class="card">
+  <p>There is no such change.</p>
+</section>
+% } elsif ($change->{state} eq 'finished') {
+<section class="card">
+  <h2>This change is finished</h2>
+  <p>There is nothing left to do.</p>
+</section>
+% } else {
+<section class="card">
+  <h2>A change Registry could not finish</h2>
+  <p><%= $change->{holder} %><%= defined $change->{offer_name} ? ", $change->{offer_name}" : '' %></p>
+  <p><%= $change->{has_moved} ? 'The booking has moved.' : 'The booking has not moved, because the change could not be made.' %> What is left:</p>
+  <ul>
+    % for my $refund (@refunds) {
+    <li>A refund of <%= $refund->{amount} %> on the payment of <%= $refund->{of} %> (<%= $refund->{intent} %> in Stripe).</li>
+    % }
+    % if ($change->{instalments}) {
+    <li>The payments still to come have to be updated in Stripe to the new price.</li>
+    % }
+  </ul>
+  % if ($change->{state} eq 'trying') {
+  <p>Registry is still trying by itself. You will be told if it stops.</p>
+  % } elsif (defined $change->{why}) {
+  <p>Why it stopped: <%= $change->{why} %></p>
+  % }
+  % for my $refund (grep { length $_->{others} } @refunds) {
+  <p>Stripe has reported <%= $refund->{others} %> on the payment of <%= $refund->{of} %> that Registry did not make. If it is this one, choose &ldquo;I refunded it by hand&rdquo;.</p>
+  % }
+</section>
+
+<form method="POST" action="<%= $action %>">
+  <input type="hidden" name="change" value="<%= $change->{id} %>">
+  <input type="hidden" name="choice" value="again">
+  % if ($tick eq 'not_this') {
+  <div class="form-group">
+    <label class="form-label"><input type="checkbox" name="not_this" value="<%= join ',', @{ stash('others') // [] } %>"> That was for something else. Refund <%= join ' and ', map { $_->{amount} } @refunds %> as well</label>
+  </div>
+  % }
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">Try again</button>
+  </div>
+</form>
+
+% if (@refunds && !$change->{instalments} && $change->{state} eq 'halted') {
+<form method="POST" action="<%= $action %>">
+  <input type="hidden" name="change" value="<%= $change->{id} %>">
+  <input type="hidden" name="choice" value="given_back">
+  <p>Or refund it yourself in Stripe, <%= @refunds > 1 ? 'exactly the sums above, each on its payment,' : "exactly $refunds[0]{amount}," %> and then say so here. Registry will not send it as well.</p>
+  % if ($tick eq 'included') {
+  <div class="form-group">
+    <label class="form-label"><input type="checkbox" name="included" value="1"> The larger refund included this one</label>
+  </div>
+  % }
+  % if ($tick eq 'sure') {
+  <div class="form-group">
+    <label class="form-label"><input type="checkbox" name="sure" value="1"> I am sure that the family has this money back</label>
+  </div>
+  % }
+  <div class="form-actions">
+    <button type="submit" class="btn btn-secondary">I refunded it by hand</button>
+  </div>
+</form>
+% }
+% }

@@ -303,6 +303,10 @@ class Registry::Service::Stripe {
         return $self->_request_async('GET', "refunds/$refund_id");
     }
 
+    method list_refunds_async($params) {
+        return $self->_request_async('GET', 'refunds', $params);
+    }
+
     # Charges API
     method retrieve_charge_async($charge_id) {
         croak "Stripe charge id must look like ch_<alnum or _>"
