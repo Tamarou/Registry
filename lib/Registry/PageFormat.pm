@@ -340,6 +340,7 @@ sub parse ( $class, $source ) {
     my $line;         # inside a paragraph or heading, the line reached so far
     my $to;           # and its last, when the line reached is only known to be up to there
     my $text = '';    # text not yet looked through for values
+    my $in_photo;     # whether text that looks like a photo's description is open, as in ![a *b*
     my $level = 0;    # how many levels are open, in the tree or left out of it
     my $was_too_deep;
 
@@ -370,8 +371,9 @@ sub parse ( $class, $source ) {
                 code    => 'link',
                 message => 'This would show as it is typed, because an address cannot hold a space, a bracket or a quotation mark:'
                     . ' correct the address, or put a space between ] and ( when no link is meant.',
-                ( $text =~ /!\[[^\[\]]*+\]\(/ ? ( no_photos => $NO_PHOTOS ) : () ),
+                ( $text =~ /!\[[^\[\]]*+\]\(/ || $in_photo && $text =~ /\A[^\[\]]*+\]\(/ ? ( no_photos => $NO_PHOTOS ) : () ),
             } ) if $text =~ /\]\(/;
+            $in_photo = $text =~ /!\[[^\[\]]*+\z/ || $in_photo && $text !~ /[\[\]]/;
             $text = '';
         }
 
@@ -446,6 +448,7 @@ sub parse ( $class, $source ) {
         }
 
         if ($has_lines_of_text) {
+            $in_photo = 0;
             $line = $from->get_start_line;
             while ( @$defined && $defined->[0] < $from->get_end_line ) {
                 my $above = shift @$defined;

@@ -573,7 +573,8 @@ subtest 'the same words are told once for a line' => sub {
     is_deeply told('<b>Sale!</b> <center>Now</center>'), ["1 $html"], 'two tags';
     is_deeply told("Buy <b>it</b>\n<i>now</i>"), [ "1 $html", "2 $html" ], '... but each line';
     is_deeply told('<b>a</b> <program-list>'), [ "1 $html", "1 $html Write it as a block that starts with ` ``` program-list`." ], '... and other words';
-    is_deeply told('![a](b) ![](c.jpg) <img src="d">'), ["1 $photo"], 'photos in every form';
+    is_deeply told($_), ["1 $photo"], "photos: $_" for '![a](b) ![](c.jpg) <img src="d">', '![a **b** c](my d.jpg)', '![**a** *b*](my d.jpg)';
+    unlike told('![a **b**] and [c](d e)')->[0], qr/Photos/, 'and a link after one that is none';
 };
 
 subtest 'a block whose end lost a mark' => sub {
