@@ -114,7 +114,7 @@ test.describe('the guide to editing pages', () => {
       await expect(text, 'the text looks as the guide shows it').toHaveValue(SENTENCE);
       await visitorSeesOriginal();
 
-      // 3. Save for the first time.
+      // 4. Save for the first time.
       await page.getByLabel('Use my own pages.').check();
       await save(page);
       await expect(status(page)).toContainText('Saved. Everyone sees this now.');
@@ -123,7 +123,7 @@ test.describe('the guide to editing pages', () => {
       await status(page).getByRole('link', { name: 'See the page' }).click();
       await expect(page.getByText(wordsIn(SENTENCE)[0])).toBeVisible();
 
-      // 4. Change the sentence. 5. Add a heading.
+      // 5. Change the sentence. 6. Add a heading.
       await saveAs(CHANGED);
       const changed = await visitorSees(visitor, wordsIn(CHANGED), both);
       expect(changed, 'the old sentence is gone').not.toContain(wordsIn(SENTENCE)[0]);
@@ -131,7 +131,7 @@ test.describe('the guide to editing pages', () => {
       expect(wordsIn(HEADINGS).filter((line) => line.startsWith('#'))).toHaveLength(2);
       expect(await visitorSees(visitor, wordsIn(HEADINGS), both), 'no mark is shown').not.toContain('#');
 
-      // 6. Show the programs of one place, whose short name the help gives, and then of two.
+      // 7. Show the programs of one place, whose short name the help gives, and then of two.
       await openFront(page);
       if (!javaScriptEnabled) await page.getByText('What this page may use').click();
       await expect(page.getByRole('heading', { name: 'Your places and kinds of program' })).toBeVisible();
@@ -145,7 +145,7 @@ test.describe('the guide to editing pages', () => {
       const saves = [SENTENCE, CHANGED, HEADINGS, ONE_PLACE, TWO_PLACES];
       expect(stored(testDB)).toEqual(saves);
 
-      // 7. Undo: an earlier version, the original page, and the original pages of the whole site.
+      // 8. Undo: an earlier version, the original page, and the original pages of the whole site.
       const openHistory = async () => {
         await openFront(page);
         await page.getByRole('link', { name: 'History', exact: true }).click();
