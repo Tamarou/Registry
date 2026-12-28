@@ -103,6 +103,8 @@
                 <button type="submit" class="btn btn-outline" form="page-form" formaction="/page-editor/preview" formtarget="preview" formnovalidate>Preview</button>
             </div>
             <p class="form-help">Nobody else sees this yet. The people in it are invented. It is always shown in light colours.</p>
+            %# It has no name, so no request holds it. Once the form was sent a browser calls it :user-valid, and app.css shows the frame then.
+            <input type="checkbox" class="preview-was-asked" form="page-form" hidden>
             <iframe name="preview" title="Preview" sandbox="" class="page-preview"></iframe>
         </section>
         % if ($newer) {

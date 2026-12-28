@@ -1963,7 +1963,13 @@ pre {
   resize: vertical;
 }
 
-/* The preview is always in light colours, also before there is one */
+/* No frame before Preview was pressed, also without a script. A browser calls the fields of a form :user-valid once
+   the form was sent, and nobody can reach this one. One that does not know the word shows the frame from the start. */
+.preview-was-asked:not(:user-valid) ~ .page-preview {
+  display: none;
+}
+
+/* The preview is always in light colours, also while it is on its way */
 .page-preview {
   inline-size: 100%;
   block-size: 80vh;
@@ -2378,6 +2384,11 @@ select, input, textarea { max-width: 100%; }
   background: var(--card-bg);
   backdrop-filter: blur(10px);
   border-bottom: 2px solid var(--glow-color);
+}
+
+/* Sign in, which is there when there is no menu: a long name gives way to it */
+.shell-bar > .shell-link {
+  flex: none;
 }
 
 /* The brand links home; a long display name is cut short, never wrapped */

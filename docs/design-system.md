@@ -264,7 +264,12 @@ line-height: 1.6;
 Its background is always `--color-white`, also in dark mode, because no script runs in
 the frame and the page in it stays in light colours.
 
+The frame is not shown before **Preview** was pressed. The hidden checkbox before it, of the
+same form, tells the stylesheet: it is `:user-valid` once the form was sent, so no script is
+needed.
+
 ```html
+<input type="checkbox" class="preview-was-asked" form="page-form" hidden>
 <iframe name="preview" title="Preview" sandbox="" class="page-preview"></iframe>
 ```
 
