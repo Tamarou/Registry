@@ -15,40 +15,20 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         return $dao->find( Workflow => { slug => $slug } );
     }
 
-    # A run named in the URL, only if it belongs to the URL's workflow. The
-    # gate checks the slug, so a run of any other workflow -- admin-only, or one
-    # with no roles -- would otherwise be reachable through a public slug.
-    # undef either way, so callers answer 404 without confirming the run exists.
+    # A run named in the URL, only if it belongs to the URL's workflow and this
+    # requester may act on it (Registry::WorkflowRunner->find_run); else undef.
     method run ( $id = $self->param('run') ) {
         my $workflow = $self->workflow or return undef;
-        my ($run) = $self->dao->find( WorkflowRun => { id => $id, workflow_id => $workflow->id } );
-        return $run && $self->_may_act_on($run) ? $run : undef;
+        return $self->runner->find_run( $workflow, $id, $self->_session_runs );
     }
 
-    # A run answers only to whoever started it. Once it names a user -- the
-    # signed-in starter, or the account it created or was seeded for partway --
-    # only that user; before then, only the browser session that started it.
-    # Everyone else gets the same undef as an unknown run, before anything is
-    # written to it.
-    method _may_act_on ($run) {
-        my $data   = $run->data // {};
-        my @owners = grep { defined && length }
-          $data->{user_id}, ( ref $data->{user} eq 'HASH' ? $data->{user}{id} : () );
-
-        if (@owners) {
-            my $current_user = $self->stash('current_user');
-            my $me = ref $current_user ? $current_user->{id} : undef;
-            return 0 unless defined $me;
-            return !grep { $_ ne $me } @owners;
-        }
-
-        return !!grep { $_ eq $run->id } @{ $self->session->{workflow_runs} // [] };
-    }
+    # The ids of the unowned runs that this browser session started.
+    method _session_runs () { return $self->session->{workflow_runs} // [] }
 
     # shortcut: the session cookie keeps only the latest 20 unowned runs; a
     # visitor juggling more loses the oldest. Move to a server-side table if that bites.
     method _bind_to_session ($run) {
-        my @runs = ( ( grep { $_ ne $run->id } @{ $self->session->{workflow_runs} // [] } ), $run->id );
+        my @runs = ( ( grep { $_ ne $run->id } $self->_session_runs->@* ), $run->id );
         splice @runs, 0, @runs - 20 if @runs > 20;
         $self->session->{workflow_runs} = \@runs;
     }
@@ -337,7 +317,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         my $run_id = $self->session->{$session_key};
         if ($run_id) {
             my ($run) = $dao->find(WorkflowRun => { id => $run_id });
-            if ($run && !$run->completed($dao->db) && $self->_may_act_on($run)) {
+            if ($run && !$run->completed($dao->db) && $self->runner->may_act_on( $run, $self->_session_runs )) {
                 return $run;
             }
         }
