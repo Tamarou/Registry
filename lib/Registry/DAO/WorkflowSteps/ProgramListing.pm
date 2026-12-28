@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::ProgramListing :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'open';
     use Registry::DAO::ProgramCatalog;
 
     method process ($db, $form_data, $run = undef) {

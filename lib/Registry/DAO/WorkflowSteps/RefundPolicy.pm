@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::RefundPolicy :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'open';
     use Registry::DAO::WorkflowSteps::OfferBasics;
 
     # The refund policies this step offers, OfferVersion's day-one kinds; a

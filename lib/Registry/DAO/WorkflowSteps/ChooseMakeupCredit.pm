@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::ChooseMakeupCredit :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'people';
     use Registry::DAO::Entitlement;
 
     my $UUID = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;

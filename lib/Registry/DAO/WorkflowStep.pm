@@ -37,6 +37,19 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
     # The names that a link to the workflow may give its first step, such as the booking that "Transfer" is about.
     # Whoever follows a link may not know what is in it, so a step lists only what changes nothing but its own run.
     method link_may_carry () { return }
+
+    # What this step is to the Claude connector: 'open', or why it is closed ('money', 'access',
+    # 'agreement', 'people' or 'not yet'; docs/architecture/workflows.md). Each step class states its own.
+    use constant CONNECTOR => 'not yet';
+
+    # The reason the connector may not take this step, or undef when it may. Only what the class itself
+    # states counts: one that extends an open class has not been judged by that. The plain base class
+    # cannot say what a step of it is for, so Registry::MCP::Stops does.
+    method connector_stop ( $db, $run = undef ) {
+        my $stated = do { no strict 'refs'; defined &{ ref($self) . '::CONNECTOR' } };
+        my $says   = $stated && $self->CONNECTOR || 'not yet';    # also when it states nothing or ''
+        return $says eq 'open' ? undef : $says;
+    }
     
     method outcome_definition($db) {
         return unless $outcome_definition_id;

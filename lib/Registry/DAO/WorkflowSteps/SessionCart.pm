@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'people';
     use POSIX qw( strftime );
     use Registry::DAO::Family;
     use Registry::DAO::Offer;

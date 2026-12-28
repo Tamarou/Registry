@@ -5,6 +5,7 @@ use 5.42.0;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::CurriculumDetails :isa(Registry::DAO::WorkflowStep) {
+use constant CONNECTOR => 'open';
 
 method process ($db, $form_data, $run = undef) {
     $run //= do { my $w = $self->workflow($db); $w->latest_run($db) };

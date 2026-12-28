@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::PlatformPage :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'not yet';
     use Registry::Guard;
 
     # The guard the screen's route held; each screen names its own.

@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::PlatformRevenue :isa(Registry::DAO::WorkflowSteps::PlatformPage) {
+    use constant CONNECTOR => 'open';
     use Registry::DAO::Tenant;
 
     use constant AUTHORITY => 'operator';

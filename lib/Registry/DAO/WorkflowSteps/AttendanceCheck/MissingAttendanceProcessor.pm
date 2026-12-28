@@ -3,6 +3,7 @@ use 5.42.0;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::AttendanceCheck::MissingAttendanceProcessor :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'people';
     use Registry::Guard;
     use Registry::DAO::Event;
     use Registry::DAO::Notification;

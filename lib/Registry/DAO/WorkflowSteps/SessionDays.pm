@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::SessionDays :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'open';
     use DateTime;
     use Registry::DAO::Project;
     use Registry::DAO::Resource;

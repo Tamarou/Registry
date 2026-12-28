@@ -274,11 +274,16 @@ Safe alone: no tool changes anything. Connections made before keep `registry:rea
 
 **`%PAGE`, open to `read_page`:** `admin-dashboard`, `program-setup`, `offer-publishing`, `user-creation`, `tenant-storefront`, `registry-storefront`, `platform-dashboard`, `platform-tenants`, `platform-revenue`, `platform-usage`, `platform-runbook`, `platform-settings`.
 
-**All 119 steps:** 65 open, 37 people, 8 not yet, 6 money, 2 access, 1 agreement. Steps in *italics* use the base class, and are in `%BASE_STEP`.
+Until task 9 marks their private parts and opens them in the same commit, `admin-dashboard` and `platform-runbook` are `people` and not in `%PAGE`.
+
+`user-creation/info` is open: the person gives the name and address themselves, the page shows nothing that is stored, and the step that makes the account is closed.
+
+**All 119 steps:** 63 open, 39 people, 8 not yet, 6 money, 2 access, 1 agreement. Steps in *italics* use the base class, and are in `%BASE_STEP`.
 
 | Workflow | Steps | To the connector |
 |---|---|---|
-| `admin-dashboard`, `program-setup`, `tenant-storefront`, `registry-storefront`, `platform-dashboard`, `platform-tenants`, `platform-revenue`, `platform-usage`, `platform-runbook`, `platform-settings` | 1 each | open |
+| `program-setup`, `tenant-storefront`, `registry-storefront`, `platform-dashboard`, `platform-tenants`, `platform-revenue`, `platform-usage`, `platform-settings` | 1 each | open |
+| `admin-dashboard`, `platform-runbook` | 1 each | people until task 9, then open |
 | `in-studio-class-setup` | 10 | open, *complete* too |
 | `in-studio-schedule` | 2 | open, *complete* too |
 | `offer-publishing` | 11 | open, *complete* too |
@@ -338,6 +343,7 @@ Classes that no shipped workflow uses: `RecordEntitlementUse` people, `PlatformP
 - `Registry::DAO::WorkflowRun->unsaved( $workflow, $data )`: a run with the nil UUID. `update_data` on it croaks, as for any id that is not there.
 - `Registry::Controller::Connector->page_html( $workflow, \%filters )`: the HTML, or undef for a refusal. Its data comes from a `$c->dao` with `read_only` called. With `<slug>/index` it uses `WorkflowScreen::of_landing`, else `of_step` on an unsaved run with the person's `user`, `user_id` and `__tenant_slug`.
 - Afterwards the request's session is dropped, `delete @{ $c->stash }{qw( mojo.session mojo.active_session )}`. The layout makes a CSRF token, and tried without this, `/mcp` answered with a cookie.
+- The commit that marks them opens `admin-dashboard` and `platform-runbook`: both classes, `%PAGE`, and the table and counts of `t/security/connector-stops.t`.
 - `data-private`: the payer on the runbook; on the dashboard each entry of the waitlist and of the requests, and everything in the notifications. Titles and counts stay.
 
 - [ ] **Failing tests:** each of the 12 pages renders for the person whom the gate admits. Every table of the schema has as many rows after as before, except `metering_events`. No answer sets a cookie. A step that writes while it reads, planted in `t/lib`, dies with "read-only transaction". The browser's page has the same text as before.

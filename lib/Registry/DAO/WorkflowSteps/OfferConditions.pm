@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::OfferConditions :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'open';
     use DateTime;
     use Registry::DAO::WorkflowSteps::ChangePolicy;
     use Registry::DAO::WorkflowSteps::GenerateOccurrences;

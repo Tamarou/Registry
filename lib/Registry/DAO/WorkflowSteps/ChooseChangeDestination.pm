@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::ChooseChangeDestination :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'people';
     use Registry::DAO::Entitlement;
     use Registry::DAO::WorkflowSteps::ChooseChangeTarget;
 

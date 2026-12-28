@@ -7,6 +7,7 @@ use JSON::PP ();    # JSON::PP::true below; nothing else is sure to load it
 require Registry::DAO::WorkflowStep;
 
 class Registry::DAO::WorkflowSteps::AdminDashboardOverview :isa(Registry::DAO::WorkflowStep) {
+use constant CONNECTOR => 'people';    # until its page marks who must not be read
 
 method process ($db, $data, $run = undef) {
     # Dashboard is read-only; all POSTs stay on the same page.

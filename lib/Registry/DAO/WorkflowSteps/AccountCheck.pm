@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::AccountCheck :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'people';
     use Carp qw( croak );
     use Registry::DAO::User;
     use Registry::DAO::MagicLinkToken;
