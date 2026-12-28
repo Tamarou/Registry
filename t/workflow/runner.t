@@ -83,4 +83,33 @@ subtest 'a run is found only for who may act on it' => sub {
     }
 };
 
+subtest 'names that only the server sets are dropped' => sub {
+    my @names = qw(
+        user user_id payment_user_id __tenant_slug selected_offer_version __remote_address stripe_account_id tenant
+        change_hold change_outcome change_refund change_entitlement_id change_destination_id change_targets change_needs_admin
+        owed_payment owed_payment_id __driver retry stripe_event_id
+        refund_entitlement_id refund_outcome refund_approved refund_declined refund_refused
+        change_approved change_declined change_refused decision_state decision_run_id
+        booking_hold agreed_terms_version booking_refund cart_lines cart_holds checkout_outcome waitlist_entry_id offered_line checkout_requeued
+        subscription setup_intent_id payment_method_id payment_attempts
+        redirect stay next_step errors field_errors _validation_errors template_data step_outcome _page_note
+    );
+    my %kept = ( name => 'Boat House', user_name => 'Ada', 'contact[user]' => 'x', tenants => 2, next_steps => 'later' );
+    my $sent = sub { return { %kept, map { ( $_ => 'SENT', "$_\[!=]" => 'SENT', "$_\[a][b]" => 'SENT' ) } @names } };
+
+    is_deeply runner_of( undef, tenant => undef )->server_owned( $sent->() ), \%kept, 'all go where the server has nothing to set, and nothing else does';
+
+    my $set = runner_of( $ada, tenant => 'clayhouse', remote_address => '192.0.2.7' )->server_owned( $sent->() );
+    is_deeply $set, { %kept, user_id => $ada->{id}, user => $ada, __tenant_slug => 'clayhouse', __remote_address => '192.0.2.7' },
+        'the server sets the person, the tenant and the address';
+
+    is_deeply runner_of()->server_owned( $sent->() ), { %kept, __tenant_slug => 'registry' }, 'a visitor is nobody';
+
+    my $run = run_with( { cart_lines => ['its own'] } );
+    runner_of($ada)->server_owned( $sent->(), $run );
+    is_deeply stored($run), { cart_lines => ['its own'], user => $ada, __tenant_slug => 'registry' }, 'a run gets the person and the tenant at once, and no more';
+    runner_of()->server_owned( $sent->(), $run );
+    is_deeply stored($run)->{user}, $ada, 'a visitor does not take the person out of it';
+};
+
 done_testing;

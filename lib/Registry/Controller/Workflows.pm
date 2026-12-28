@@ -67,140 +67,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             if $page_only || uc( $self->req->method ) ne 'POST';
 
         my $is_unanswered = !grep { $_ ne 'csrf_token' } keys %$sent;
-        $run->process( $dao->db, $first_step, $self->_apply_server_owned_data( $sent, $run ), $self->_by, is_unanswered => $is_unanswered );
-        return $run;
-    }
-
-    # Request params are merged into a run's data verbatim, on every step, so
-    # any key the server owns has to be re-derived from the request rather than
-    # trusted. __tenant_slug alone selects the seller's Stripe account the
-    # charge is made on, and the revenue-share rate; user_id decides whose enrollment
-    # and whose charge this is, and user names the same person for the steps
-    # that read the acting user off the run. All are dropped when there is
-    # nothing to derive -- an absent session is not a licence to invent a user.
-    method _apply_server_owned_data ( $data, $run = undef ) {
-        # Deleting the exact key is not enough. This runs on the FLAT param
-        # hash; expand_form_params runs afterwards, inside WorkflowStep, and
-        # rebuilds bracketed keys into nested structure -- its bracket branch
-        # does `$ref->{$p} = {} unless ref $ref->{$p} eq 'HASH'`, which
-        # destroys whatever scalar we set here and replaces it with data the
-        # client chose. So user_id[!=]=<uuid> survived this method untouched
-        # and then overwrote the authenticated user_id downstream.
-        #
-        # The result is not merely a wrong value. Both keys are used as
-        # SQL::Abstract WHERE values, where a hashref is an OPERATOR rather
-        # than a value: family_id => { '!=' => $x } renders `family_id != ?`
-        # and matches every other family in the tenant.
-        # selected_offer_version joins them: only the signup step that lists
-        # the platform's published offers may write it, after checking the
-        # posted version is one of them. Provisioning grants the version it
-        # names, so a client-authored one is an offer of the client's choosing.
-        # user is on that list for the same reason: the five parent steps take
-        # $user->{id} as the family_id their ownership checks match on, so a
-        # user[id]= of a client's choosing picks the family this request acts
-        # for. The alternation matches the bare key and the bracketed form.
-        # __remote_address joins the list for the same reason: the tenant-signup
-        # commit counts recent provisionings from the caller's address to bound
-        # the clone cost, and a client-supplied address is a rate limit the
-        # client sets for itself. stripe_account_id is the seller account a
-        # payment snapshots; only the server resolves it, from the seller row.
-        # tenant is the id signup provisioning writes; a posted one would read
-        # as already provisioned and hand the run someone else's tenant.
-        # change_hold, change_entitlement_id, change_destination_id and change_targets are what the
-        # change steps decide; the charge reads change_hold.charge_cents as the amount owed. change_outcome
-        # is what decide worked out, and change_refund what complete-change asks Stripe to give back.
-        # change_needs_admin marks a paid change an admin must settle.
-        # refund_entitlement_id is the booking a refund is asked of; only the
-        # refund chooser writes it, once the booking is the asker's. The refund's
-        # outcome, approval, decline and refusal are the refund steps' to write.
-        # owed_payment is what OneTimePayment charges -- amount, offer version
-        # and plan, written by the step before it -- and owed_payment_id the
-        # payment it started; a posted one is a price of the client's choosing.
-        # __driver is the run driver's failure record; a planted one could hide
-        # a halted run or fake one. stripe_event_id names the stored Connect
-        # event an entitlement-stripe-move run applies; only the endpoint sets it.
-        # retry is a step's signal to fail a driver attempt; planted, it halts the run.
-        # booking_hold names the hold a booking's completion converts; only HoldSeats writes it.
-        # agreed_terms_version is the /terms version a booking is stamped with;
-        # only Registry::Terms::record_agreement writes it.
-        # booking_refund names the payment CompleteBooking refunds; only it writes it.
-        # cart_lines is a session cart's children, sessions, prices and plans;
-        # only SessionCart writes it, once every line is one it would offer.
-        # cart_holds names the hold each cart line converts; only HoldSessionSeats writes it.
-        # waitlist_entry_id names the offered entry whose run may take the queue's seat; only the offer sets it.
-        # checkout_outcome is each cart line booked or refunded; only CompleteSessionCheckout writes it.
-        # subscription, setup_intent_id and payment_method_id: signup takes no card and runs no subscription.
-        # payment_attempts counts a signup's presses of the commit button; only TenantPayment writes it.
-        # payment_user_id is who a payment is made for when that is not the one acting (a change staff run); only PayChangeDifference writes it.
-        # redirect, stay, next_step, errors, field_errors, _validation_errors and template_data are what a step
-        # returns to say where the run goes and what is shown, and step_outcome how it ended (WorkflowRun->process).
-        # The base step returns what it was sent, so a posted one would speak for it. _page_note is the signed note in the form of a page (see _note_sent).
-        for my $key ( keys %$data ) {
-            delete $data->{$key}
-                if $key =~ /\A(?:user|user_id|payment_user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|change_approved|change_declined|change_refused|decision_state|decision_run_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome|waitlist_entry_id|offered_line|checkout_requeued|subscription|setup_intent_id|payment_method_id|payment_attempts|redirect|stay|next_step|errors|field_errors|_validation_errors|template_data|step_outcome|_page_note)(?:\[|\z)/;
-        }
-
-        # Mojolicious fills remote_address from X-Forwarded-For only in
-        # reverse-proxy mode, where the connection peer is a trusted proxy;
-        # reading the header directly here would let any client rotate it.
-        # render.yaml sets MOJO_REVERSE_PROXY=1 for exactly this.
-        if ( my $ip = $self->tx->remote_address ) {
-            $data->{__remote_address} = $ip;
-        }
-
-        # The platform tenant sells through the shared steps like any other, so
-        # registry is stamped too; the payment step finds the seller by it.
-        my $tenant_slug = $self->tenant;
-        if ($tenant_slug) {
-            $data->{__tenant_slug} = $tenant_slug;
-        }
-        else {
-            delete $data->{__tenant_slug};
-        }
-
-        my $current_user = $self->stash('current_user');
-        my $user_id = ref $current_user ? $current_user->{id} : undef;
-        if ($user_id) {
-            $data->{user_id} = $user_id;
-            $data->{user}    = $current_user;
-        }
-        else {
-            delete $data->{user_id};
-            delete $data->{user};
-        }
-
-        # Steps read the acting user off the run rather than off the request --
-        # the parent drop and transfer steps take $run->data->{user} -- and a
-        # run's data is written only from step RESULTS, which never carry it.
-        # Seeding it here, on every request, is what puts it there, and puts
-        # the value this method just derived rather than one a step echoed
-        # back from a form. Nothing is written when there is no session user:
-        # an absent session neither invents a user nor rewrites the run's.
-        $run->update_data( $self->dao->db, { user => $data->{user} } )
-          if $run && $data->{user};
-
-        # Likewise the serving tenant: a step that reads the run's tenant (plan
-        # authorship) gets this request's, even when no earlier step echoed it.
-        $run->update_data( $self->dao->db, { __tenant_slug => $data->{__tenant_slug} } )
-          if $run && $data->{__tenant_slug};
-
-        return $data;
-    }
-
-    method _record_signed_in_user ( $run, $step ) {
-        # If the authenticated user is not yet recorded in this run's data,
-        # store them now so that the account-check step can render the
-        # "already logged in" branch.
-        #
-        # This mutates run data on a GET. It is safe: idempotent (guarded by
-        # !$run->data->{user_id}), scoped to an AccountCheck step (by class, not
-        # slug: in-studio-booking's is `account`), and merely records the
-        # already-authenticated session user — no external effect.
-        return $run unless $step && $step isa Registry::DAO::WorkflowSteps::AccountCheck;
-        my $current_user = $self->stash('current_user');
-        return $run unless ref $current_user && $current_user->{id} && !$run->data->{user_id};
-        $run->update_data( $self->dao->db, { user_id => $current_user->{id},
-            user_name => $current_user->{name} || '', user_email => $current_user->{email} || '' } );
+        $run->process( $dao->db, $first_step, $self->runner->server_owned( $sent, $run ), $self->_by, is_unanswered => $is_unanswered );
         return $run;
     }
 
@@ -267,7 +134,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
 
         return unless $step;
         # session-checkout starts at its account step.
-        $run = $self->_record_signed_in_user( $run, $step );
+        $run = $self->runner->record_signed_in_user( $run, $step );
 
         my $data_json = Mojo::JSON::encode_json($run->data || {});
         my $errors_json = Mojo::JSON::encode_json($self->flash('validation_errors') || []);
@@ -405,7 +272,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                 { payment_intent_id => $intent } );
         }
 
-        $run = $self->_record_signed_in_user( $run, $step );
+        $run = $self->runner->record_signed_in_user( $run, $step );
 
         # Get data for rendering.
         #
@@ -482,7 +349,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
     # answer that was not sent for a blank one, and a page may leave out any field that is not required, so
     # each of those gets the value it has now. The form's note says what it showed: a field that it did show
     # and that was not sent was left blank. Without a note nothing is added. Call this before
-    # _apply_server_owned_data, which drops the names that no form may send.
+    # server_owned, which drops the names that no form may send.
     method _add_unshown ( $run, $step, $page, $data ) {
         my $note    = $self->_note_sent( $run, $page ) // return;
         my $fields  = $page->{contract}{forms}{ $note->{form} }{fields} // {};
@@ -546,7 +413,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                 my $page  = $self->_page_posted_from;
                 my $asked = $page && Registry::DAO::WorkflowStep->find( $dao->db, { workflow_id => $run->workflow_id, slug => $posted } );
                 $self->_add_unshown( $run, $asked, $page, $data ) if $asked && grep { $_ eq $posted } $step->revises($run);
-                $self->_apply_server_owned_data( $data, $run );
+                $self->runner->server_owned( $data, $run );
                 if ( my $refused = $run->revise( $dao->db, $step, $posted, $data, $self->_by ) ) {
                     if ($page) {
 
@@ -596,7 +463,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
     # Run a step and render whatever it hands back. Shared by the POST path and
     # by the Stripe return leg, which arrives as a GET.
     method _process_step ( $run, $step, $data ) {
-        $self->_apply_server_owned_data( $data, $run );
+        $self->runner->server_owned( $data, $run );
 
         my $result = $run->process( $self->dao->db, $step, $data, $self->_by );
 

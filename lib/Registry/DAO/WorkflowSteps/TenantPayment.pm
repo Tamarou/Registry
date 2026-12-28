@@ -385,7 +385,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             users => \@user_objects,
         );
 
-        # Server-derived, from _apply_server_owned_data -- see the rate limit
+        # Server-derived, from WorkflowRunner->server_owned -- see the rate limit
         # above, and the note there about why a client-supplied address would be
         # a limit the client sets for itself.
         $provision_data{created_from_ip} = $data->{__remote_address}
