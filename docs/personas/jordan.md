@@ -16,3 +16,4 @@
     - Balancing administrative duties with program development.
     - Attracting and retaining skilled staff.
     - Managing the financial aspects of the business.
+* Guide: [Editing your pages](../guides/editing-pages.md), how to change what the storefront says and shows.

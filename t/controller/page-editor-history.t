@@ -16,7 +16,6 @@ use Test::Registry::Audiences;
 use Test::Registry::DB;
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
 use Test::Registry::Mojo;
-use Test::Registry::PageEditor qw(give_page_editor);
 use Test::Registry::ReadingChild qw(reading_child);
 use Test::Registry::SoloVersion qw(accept_solo);
 use Registry::DAO::Location;
@@ -47,11 +46,9 @@ my sub details ($words) { return $SHIPPED{$DETAILS} =~ s/\n\n/\n\n$MARK $words\n
 
 my $audiences = Test::Registry::Audiences->new( db => $db, slug => 'clayhouse' );
 my $tenant    = $audiences->tenant;
-give_page_editor( $dao, $tenant );
 
 my $other = Registry::DAO::Tenant->provision( $db, { name => 'Kilnyard', slug => 'kilnyard', users => [] } );
 accept_solo( $db, $other );
-give_page_editor( $dao, $other );
 my %in = map { $_ => $dao->connect_schema($_)->db } qw( clayhouse kilnyard );
 
 # A second admin of the same tenant.
@@ -197,7 +194,7 @@ subtest 'the versions are listed newest first' => sub {
     # Fifty texts are not fetched to show a line about each.
     my $saves = Registry::DAO::ThemePage->saves( $in{clayhouse}, $FRONT, 2, front(50) );
     is_deeply [ map { $_->{id} } @$saves ], [ ( sort { $b cmp $a } @ids )[ 0, 1 ] ], 'the database gives as many as are asked for';
-    is_deeply [ sort keys $saves->[0]->%* ], [qw( id is_original number saved_at saved_by )], 'and none of the texts';
+    is_deeply [ sort keys $saves->[0]->%* ], [qw( id is_original number same_as saved_at saved_by )], 'and none of the texts';
 
     # The version that has the original text, wherever it stands.
     start_over();
@@ -205,6 +202,7 @@ subtest 'the versions are listed newest first' => sub {
     history();
     is_deeply [ map { words_of($_) =~ /This is the original page\./ ? 1 : 0 } entries()->@* ], [ 1, 0, 1, 0 ], 'the original page is marked';
     like words_of( entries()->[0] ), qr/Visitors see this version now\./, 'and still said to be seen';
+    unlike words_of($_), qr/The same text as/, 'which says enough' for entries()->@*;
     for ( [ $ids[1], 1 ], [ $ids[2], 0 ] ) {
         history( $FRONT, revision => $_->[0] );
         is words_of( dom()->at('[data-page-editor]') ) =~ /This is the original page\./ ? 1 : 0, $_->[1], 'also where a version is looked at';
@@ -248,6 +246,7 @@ subtest 'an earlier version is put back' => sub {
     is rows()->[2]{saved_by}, $me->id, 'by the one who pressed';
     is scalar entries()->@*, 3, 'the history has one more';
     is entries()->[0]{'data-revision'}, rows()->[2]{id}, 'which is the newest';
+    is_deeply [ map { words_of($_) =~ /The same text as version (\d+)\./ ? $1 : 0 } entries()->@* ], [ 1, 0, 0 ], '... and says which one it repeats';
     like visit(), qr/$MARK Spring/, 'a visitor sees it';
     is scalar rows('kilnyard')->@*, 0, 'and the other tenant has none';
 
@@ -397,9 +396,9 @@ subtest 'the shipped pages are used again and our own return' => sub {
     plant( $SHIPPED{$FRONT} );
     plant( details('ours'), page => $DETAILS );
     list();
-    like form_for('use-own')->{words}, qr/\AIf you press this, everyone sees your versions of: Adding or changing a location\. Show/, 'only the other is promised';
+    like form_for('use-own')->{words}, qr/\AIf you press this, staff and admins see your versions of: Adding or changing a location\. Show/, 'only the other is promised';
     send_form( form_for('use-own') );
-    is said('status'), 'Everyone sees your versions of: Adding or changing a location. The newest version of "Front page: programs" is the original page.', 'and the answer names both';
+    is said('status'), 'Staff and admins see your versions of: Adding or changing a location. The newest version of "Front page: programs" is the original page.', 'and the answer names both';
     start_over();
     plant( front('ours') );
     plant( $SHIPPED{$FRONT} );
@@ -443,7 +442,7 @@ subtest 'putting back asks before pages are shown' => sub {
     nobody_is_told_ok('the question');
     is_deeply stored(), $stored, 'and nothing has changed';
     my $form = form_for( 'put-back', $old );
-    like $form->{words}, qr/Use my own pages\. Later improvements to the original pages will not change them\..* Visitors will also see your versions of: Adding or changing a location\./, 'the question names the other pages';
+    like $form->{words}, qr/Use my own pages\. Later improvements to the original pages will not change them\..* Staff and admins will also see your versions of: Adding or changing a location\./, 'the question names the other pages';
     ok !exists $form->{fields}{make_own}, 'the box is not ticked';
     for my $no ( '0', '', 'on', 'yes' ) {
         send_form( $form, make_own => $no );
@@ -458,7 +457,7 @@ subtest 'putting back asks before pages are shown' => sub {
     ok form_for( 'put-back', $newest ), 'and can be answered';
 
     history( $FRONT, revision => $old );
-    is form_for( 'put-back', $old )->{words}, $form->{words}, 'the page of the version asks the same';
+    is 'Tick the box to use your own pages. Nothing is put back yet. ' . form_for( 'put-back', $old )->{words}, $form->{words}, 'the page of the version asks the same';
 
     send_form( $form, make_own => 1 );
     is said('status'), 'Version 1 is put back as version 3. Everyone sees this now. See the page', 'with the tick it is put back';
@@ -813,8 +812,8 @@ subtest 'only what visitors will get is promised' => sub {
     plant($broken);
     plant( details('fine'), page => $DETAILS );
     my $words = $press->();
-    like $words, qr/\AIf you press this, everyone sees your versions of: Adding or changing a location\. Your version of "Front page: programs" has a problem, so visitors will see the original\./, 'the question names what they will get, and what not';
-    is said('status'), 'Everyone sees your versions of: Adding or changing a location. Your version of "Front page: programs" has a problem, so visitors see the original.', 'and so does the answer';
+    like $words, qr/\AIf you press this, staff and admins see your versions of: Adding or changing a location\. Your version of "Front page: programs" has a problem, so visitors will see the original\./, 'the question names what they will get, and what not';
+    is said('status'), 'Staff and admins see your versions of: Adding or changing a location. Your version of "Front page: programs" has a problem, so visitors see the original.', 'and so does the answer';
     unlike visit(), qr/$MARK/, 'which a visitor finds';
 
     # The question of the edit screen and of the history has the same words.

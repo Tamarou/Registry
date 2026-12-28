@@ -1,0 +1,6 @@
+%# ABOUTME: What a page may show otherwise than its writer meant (Registry::PageFormat::Hints), after a save and at the top of a preview.
+%# ABOUTME: Nothing is refused for it.
+<div class="alert alert-warning" data-hints>
+    <p>Does this look as you meant it?</p>
+    %= include 'page-editor/_errors', errors => $hints
+</div>
