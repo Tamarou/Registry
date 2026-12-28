@@ -1350,9 +1350,9 @@ returns a hash. The controller gives it to a page in one of two ways:
   whose name the renderer or the controller keeps for itself, such as `layout`,
   `action` or `current_user`, and one whose name is in the stash already.
 
-For both, `_page_data` first takes out `_not_found`, `_section`, `resume_run_ids`
-and `status` if the run's own data has an entry of that name. Those names direct
-the controller, so only the step may give them.
+For both, `Registry::WorkflowRunner->page_data` first takes out `_not_found`,
+`_section`, `resume_run_ids` and `status` if the run's own data has an entry of
+that name. Those names direct the controller, so only the step may give them.
 
 **The heading is shown once.** The first `#` heading that is not inside a list or
 a quotation is the page's title.
@@ -1692,8 +1692,9 @@ field called `_page_note`.
 The note is signed with the application's secret. A person can read it, but a
 changed note counts as none.
 
-Before the step runs, `_note_sent` opens the note. It must be for this run and for
-a form of this page. Then `_add_unshown` looks at each field of the contract:
+Before the step runs, `note_sent` of `Registry::WorkflowRunner` opens the note.
+It must be for this run and for a form of this page. Then `add_unshown` looks at
+each field of the contract:
 
 | The field | What the step gets |
 |---|---|
@@ -1706,12 +1707,12 @@ so for a form that was loaded before its page was converted.
 
 ### Names that a field cannot have
 
-`_apply_server_owned_data` in `lib/Registry/Controller/Workflows.pm` drops some
-names from what a form sent and from what the note filled in. They belong to the
-server. Some say who is asking or what is owed, such as `user`, `tenant` and
-`subscription`. Others are what a step returns to say what happens next, such as
-`redirect`, `stay`, `next_step`, `errors`, `field_errors` and `template_data`. The
-whole list is in that method.
+`server_owned` in `lib/Registry/WorkflowRunner.pm` drops some names from what a
+form sent and from what the note filled in. They belong to the server. Some say
+who is asking or what is owed, such as `user`, `tenant` and `subscription`.
+Others are what a step returns to say what happens next, such as `redirect`,
+`stay`, `next_step`, `errors`, `field_errors` and `template_data`. The whole list
+is in that method.
 
 **A field in a contract may not have one of those names.** Nothing warns you: the
 field is shown, and its answer never reaches the step.
