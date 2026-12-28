@@ -3,6 +3,7 @@ stability: 1
 covers:
   - templates/page-editor
   - lib/Registry/DAO/WorkflowSteps/PageEditor.pm
+  - lib/Registry/Controller/PagePreview.pm
   - lib/Registry/Theme/Help.pm
 ---
 # Editing your pages
@@ -13,6 +14,7 @@ questions on your forms.
 Before you start:
 
 - You must be signed in as an admin.
+- You can look at a change before you save it. Only you see it then.
 - Everyone sees a change as soon as you save it.
 - You can undo every save.
 
@@ -35,7 +37,8 @@ Tasks 2 to 7 build on each other, so do them in order the first time.
 
 ## 1. Open a page
 
-1. Choose **Pages** in the menu. You see a list of the pages you can change.
+1. In the menu, open **Site** and choose **Pages**. On a phone, open the menu first. You
+   see a list of the pages you can change.
 2. Find **Front page: programs**. This is the page that families see first.
 3. Press **Edit** below it.
 
@@ -57,6 +60,23 @@ The list also says how each page is doing:
 | **Nobody can open this page now, because your plan does not include it.** | You can change the page and save it, but nobody sees it until your plan includes it again. If you have your own version, you also see **Your text is kept.** |
 
 Times are in UTC, which may not be the time on your clock.
+
+### If Pages is not in your menu
+
+Your menu may have been changed for you before there was a page editor. It was then kept
+as it was, without **Pages**.
+
+1. Go to the address of your site with `/page-editor` at its end. If you see the list, you
+   can work from there.
+2. Ask whoever looks after Registry for you to add **Pages** to your menu.
+
+If you see "You do not have access to this page" or "Not included in your plan" instead,
+you are not signed in as an admin, or your plan does not include the editor.
+
+When your plan ends, visitors to your site see "Not included in your plan" instead of
+your pages. Your own versions are kept.
+
+On the site of the platform itself, **Pages** is under **Platform tenant**.
 
 ## 2. Add a sentence above the programs
 
@@ -91,25 +111,36 @@ Your sentence stands between the two blocks. Nobody else sees it yet.
 ## 3. See it before you save it
 
 You can look at the page with your changes first. Nobody else sees it, and nothing is
-saved.
+saved. Do this before every save.
 
 1. Below the box, find **See it as**. Choose who you want to be, such as **Visitor**
    or **Parent**. Only people who can open the page are in the list.
 2. Press **Preview**.
 
-The page appears in a frame below the button. Your programs, places and prices are the
-real ones. **The people in it are invented.** Their bookings and messages are samples.
+The page appears in a frame below the button.
+
+What is real in it, and what is not:
+
+- Your programs, places and prices are the real ones.
+- **The people in it are invented.** So is all that belongs to them, such as their
+  bookings and messages.
+
+What is different from the real page:
 
 - Links and buttons in the frame do nothing.
 - **It is always shown in light colours.**
 - You may see a button beside a list or below a form that a visitor does not see. It is for
   people whose browser has JavaScript turned off, and nothing in the frame uses
   JavaScript.
-- If there is a mistake, the frame says what it is. See [When it is not
-  saved](#10-when-it-is-not-saved).
+
+If there is a mistake, you see **There is no preview yet.** and what is wrong. See [There
+is a mistake](#there-is-a-mistake).
 
 To look again after another change, press **Preview** again. When you like what you see,
-save it.
+save it, as in the next task.
+
+**Preview** does not keep your text. If you leave the page without saving, the text is
+lost.
 
 You and the other admins of your site can ask for ten previews in a minute, together. If
 the frame says to wait, wait a minute and press **Preview** again. Your text stays in the
@@ -142,7 +173,8 @@ If you only want a quick look, press **See the page**. To come back, choose
 1. After a save you are still on the page. If you have left it, choose **Pages** in
    the menu and press **Edit** below the page.
 2. Change the words of your sentence. Leave the blocks as they are.
-3. Press **Save**.
+3. Choose who you want to be under **See it as**, press **Preview** and look.
+4. Press **Save**.
 
 <!-- page: tenant-storefront/program-listing -->
 ````markdown
@@ -168,7 +200,8 @@ like.
 2. Type the main heading on the first line, with an empty line below it.
 3. Type a smaller heading above `program-list`, with an empty line above it and
    below it.
-4. Press **Save**.
+4. Choose who you want to be under **See it as**, press **Preview** and look.
+5. Press **Save**.
 
 <!-- page: tenant-storefront/program-listing -->
 ````markdown
@@ -205,7 +238,8 @@ only, if you give it that short name.
    there, you have not added a place yet.
 4. In the box, add a line inside the `program-list` block. Type `location`, a space
    and the short name.
-5. Press **Save**.
+5. Choose who you want to be under **See it as**, press **Preview** and look.
+6. Press **Save**.
 
 <!-- page: tenant-storefront/program-listing -->
 ````markdown
@@ -233,7 +267,8 @@ To show two places, each under its own heading, use two blocks:
 3. Change the short name in the second block.
 4. Change the heading above the first block, for example to `## In the Main Hall`.
 5. Type another above the second block, for example `## In the Garden Room`.
-6. Press **Save**.
+6. Choose who you want to be under **See it as**, press **Preview** and look.
+7. Press **Save**.
 
 <!-- page: tenant-storefront/program-listing -->
 ````markdown
@@ -355,7 +390,9 @@ To try it:
 3. Change the words `"Name"` to `"What do you call this place?"`.
 4. Move the line of the postal code above the line of the city.
 5. Delete the line that starts with `text-input state`.
-6. Press **Save**. If you are asked whether to use your own pages, tick the box
+6. Under **See it as**, choose **Staff member** or **Admin**, because only they can open
+   this page. Press **Preview** and look. The place in the form is invented.
+7. Press **Save**. If you are asked whether to use your own pages, tick the box
    first.
 
 <!-- page: location-management/location-details -->
@@ -396,6 +433,9 @@ You see **Tick the box to use your own pages.**
 You see **Nothing is saved.** and a list of what is wrong. For each mistake it
 gives the line, the words that the line starts with, and what to do.
 
+If you press **Preview** first, the frame shows the same list under **There is no preview
+yet.** So you can mend every mistake before you save.
+
 For example, one letter is missing in the first line of this page:
 
 > Line 1, "# Spring classes at {{tenant.nam}}": This page has no value called `{{tenant.nam}}`. Did you mean `{{tenant.name}}`?
@@ -415,10 +455,11 @@ For example, one letter is missing in the first line of this page:
    to count lines.
 2. Mend what the message says. Here, type the missing `e`.
 3. Do the same for the other mistakes in the list.
-4. Press **Save** again.
+4. Press **Preview**. If you see a new list, mend that too. Some mistakes only show when
+   others are gone.
+5. When you see the page, press **Save**.
 
-You see **Saved.** If you see a new list instead, mend that too. Some mistakes only
-show when others are gone.
+You see **Saved.**
 
 [How to fix a mistake](../architecture/pages.md#how-to-fix-a-mistake) has an example
 of each.
@@ -489,7 +530,8 @@ The count is for all pages and all admins together.
 2. Wait as many minutes as the message says.
 3. Press **Save**.
 
-You can still go back to an earlier version or to the original page while you wait.
+While you wait, you can still press **Preview**, and you can go back to an earlier version
+or to the original page.
 
 ### Something went wrong
 
@@ -519,7 +561,8 @@ You can mend the page on a phone too:
 4. If the line names a location that is gone, type the short name of another one, or
    delete the line. A list without a `location` line shows the programs of every
    place.
-5. Press **Save**. It is below the box.
+5. Press **Preview**, which is below **Save**, and look.
+6. Press **Save**.
 
 You see **Saved.** On your home page, the page is no longer listed.
 
@@ -533,5 +576,6 @@ page](#go-back-to-the-original-page).
 | Characters in one page | 102,400 |
 | Ready-made parts in one page | 20 |
 | Saves in one hour, all pages together | 60 |
+| Previews in one minute, all admins together | 10 |
 
 A ready-made part, such as the list of programs, is called a platform web component.
