@@ -8,6 +8,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
     use Registry::DAO::Entitlement;
     use Registry::DAO::MeteringEvent;
     use Registry::DAO::Workflow;
+    use Registry::DAO::WorkflowRunStep;
 
     # What a refused start says, and what the gate shows (Registry.pm).
     our $REFUSAL = 'This workflow is not included in your plan.';
@@ -131,10 +132,40 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
     # the workflow state.
     my @TRANSIENT_KEYS = qw(
         next_step errors field_errors data template_data _validation_errors stay redirect
-        retry retry_count retry_delay retry_exceeded should_retry
+        retry retry_count retry_delay retry_exceeded should_retry step_outcome
     );
 
-    method process ( $db, $step, $new_data = {} ) {
+    # How $step says that it ended, refused or stayed, or undef when what it gave says neither: with step_outcome, or
+    # with errors, also those that it shows on its own page. docs/architecture/workflows.md has the whole order.
+    my sub outcome_said ( $step, $result ) {
+        if ( defined( my $said = $result->{step_outcome} ) ) {
+            croak sprintf 'step %s: step_outcome is refused or stayed, and nothing else', $step->slug unless $said =~ /\A(?:refused|stayed)\z/;
+            return $said;
+        }
+        return 'refused' if $result->{errors} || $result->{_validation_errors};
+        my $shown = ref $result->{template_data} eq 'HASH' ? $result->{template_data}{errors} : undef;
+        return 'refused' if ref $shown eq 'ARRAY' ? @$shown : $shown;
+        return undef;
+    }
+
+    # Adds the row of a step that was processed. $by is who did it, as WorkflowRunStep->record takes it.
+    method _record ( $db, $step, $outcome, $by ) {
+        Registry::DAO::WorkflowRunStep->record( $db, { run_id => $id, step => $step->slug, outcome => $outcome, by => $by } );
+        return;
+    }
+
+    # The same for one that died. Call it once the step's own transaction is gone. In a transaction of the caller there is
+    # nothing to write: it ends with the step's error. Whatever goes wrong here is only logged, because that error is what counts.
+    method _record_failed ( $db, $step, $by ) {
+        return unless $db->dbh->{AutoCommit};
+        try { $self->_record( $db, $step, 'failed', $by ) }
+        catch ($e) { warn sprintf "could not record that step %s of workflow run %s failed: %s\n", $step->slug, $id, $e =~ s/\s+\z//r }
+        return;
+    }
+
+    # Runs $step on $new_data and saves what it gives. $by is who does it, { person, client, job }, each optional: a
+    # visitor who is not signed in is none of them.
+    method process ( $db, $step, $new_data = {}, $by = {} ) {
         unless ( $step isa Registry::DAO::WorkflowStep ) {
             $step = Registry::DAO::WorkflowStep->find( $db, { slug => $step } );
         }
@@ -155,23 +186,32 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
             $from = '00000000-0000-0000-0000-000000000000' if $last && $from eq $last->id && $step->id ne $from;
         }
 
-        my $step_result = $step->process( $db, $new_data, $self );
+        my $step_result;
+        try {
+            $step_result = $step->process( $db, $new_data, $self );
+            return $self->_persist_step_result( $db, $step, $step_result, $from, $by ) unless $step_result isa Mojo::Promise;
+        }
+        catch ($e) {
+            $self->_record_failed( $db, $step, $by );
+            die $e;
+        }
 
         # A step that performs network I/O (the payment step talking to Stripe)
         # returns a promise instead of a hashref, because blocking inside the
         # daemon's event loop never settles. Persisting its outcome has to wait
         # for it; every other step is unaffected and stays synchronous.
         return $step_result->then( sub ($resolved) {
-            $self->_persist_step_result( $db, $step, $resolved, $from );
-        }) if $step_result isa Mojo::Promise;
-
-        return $self->_persist_step_result( $db, $step, $step_result, $from );
+            $self->_persist_step_result( $db, $step, $resolved, $from, $by );
+        })->catch( sub (@why) {
+            $self->_record_failed( $db, $step, $by );
+            return $step_result->clone->reject(@why);
+        });
     }
 
     # Answers the earlier step $slug again and saves what it gives, leaving the run at $at, the step
     # it stands on. Only a step $at->revises names is saved, and only while the run is still there: a
-    # request at the same moment may have moved it on. Returns what the step gave when it refuses.
-    method revise ( $db, $at, $slug, $new_data ) {
+    # request at the same moment may have moved it on. Returns what the step gave when it refuses. $by is as process has it.
+    method revise ( $db, $at, $slug, $new_data, $by = {} ) {
         $db = $db->db if $db isa Registry::DAO;
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
         # The empty merge takes the run's row lock and re-reads its data.
@@ -181,19 +221,38 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
 
         my $step = Registry::DAO::WorkflowStep->find( $db, { workflow_id => $workflow_id, slug => $slug } )
             // croak "no step $slug in this run's workflow";
-        my $result = $step->process( $db, $new_data, $self );
-        return $result if $result->{_validation_errors} || $result->{errors};
-        delete $result->@{@TRANSIENT_KEYS};
-        $self->update_data( $db, $result );
-        $tx->commit if $tx;
-        return;
+        my ( $result, $said );
+        try {
+            $result = $step->process( $db, $new_data, $self );
+            $said   = outcome_said( $step, $result );
+            unless ( $result->{_validation_errors} || $result->{errors} ) {
+                delete $result->@{@TRANSIENT_KEYS};
+                $self->update_data( $db, $result );
+                $self->_record( $db, $step, $said // 'stayed', $by );
+                $tx->commit if $tx;
+                return;
+            }
+        }
+        catch ($e) {
+            undef $tx;
+            $self->_record_failed( $db, $step, $by );
+            die $e;
+        }
+
+        # What the step wrote before it refused is undone, and that it refused is not.
+        undef $tx;
+        $self->_record( $db, $step, $said, $by );
+        return $result;
     }
 
-    method _persist_step_result ( $db, $step, $step_result, $from = undef ) {
+    method _persist_step_result ( $db, $step, $step_result, $from, $by ) {
+        my $said = outcome_said( $step, $step_result );
+
         # Don't persist validation errors or advance the step pointer on
         # failure. The controller inspects these keys and redirects; the
         # user retries the same step.
         if ($step_result->{_validation_errors} || $step_result->{errors}) {
+            $self->_record( $db, $step, $said, $by );
             return $step_result;
         }
 
@@ -211,16 +270,23 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         my %to_persist = %$step_result;
         delete @to_persist{@TRANSIENT_KEYS};
 
+        # What the step gave and its row are saved together or not at all.
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+
         if ($wants_stay) {
             # Merge data without advancing latest_step_id
+            my $result;
             if (%to_persist) {
-                my $result = $db->query(
+                $result = $db->query(
                     'UPDATE workflow_runs SET data = COALESCE(data, \'{}\'::jsonb) || ?::jsonb WHERE id = ? RETURNING data',
                     to_json(\%to_persist), $id
                 )->expand->hash;
                 croak "WorkflowRun id=$id not found during stay" unless $result;
-                $data = $result->{data};
             }
+            $self->_record( $db, $step, $said // 'stayed', $by );
+            $tx->commit if $tx;
+            $data = $result->{data} if $result;
+
             # Return stay signal plus template_data so the controller can
             # render the step directly with the step's output data.
             # Steps using the older next_step convention return rendering
@@ -249,6 +315,9 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         }, to_json(\%to_persist), $from, $step->id, $id )->expand->hash;
 
         croak "WorkflowRun id=$id not found during process" unless $result;
+
+        $self->_record( $db, $step, $said // ( $result->{latest_step_id} eq $step->id ? 'moved' : 'stayed' ), $by );
+        $tx->commit if $tx;
 
         $data = $result->{data};
         $latest_step_id = $result->{latest_step_id};

@@ -66,6 +66,9 @@ class Registry::DAO::WorkflowSteps::SignupPlace :isa(Registry::DAO::WorkflowStep
         return { %{ $run->data || {} }, %$landing };
     }
 
+    # The page shows $why from the run's data, so the record of processed steps is told that it is a refusal.
+    my sub refused ($why) { return { stay => 1, step_outcome => 'refused', waitlist_error => $why } }
+
     method process ( $db, $form_data, $run = undef ) {
         $self->refuse_off_platform($db);
         my $WAIT = 'Registry::DAO::WaitlistEntry';
@@ -88,17 +91,17 @@ class Registry::DAO::WorkflowSteps::SignupPlace :isa(Registry::DAO::WorkflowStep
         my $ask = { name => 'Please enter your name.', email => 'Please enter your email address.', tenant => "Please enter your tenant's name." };
         for my $field (qw( name email tenant )) {
             $given{$field} = trim( $given{$field} // '' );
-            return { stay => 1, waitlist_error => $ask->{$field} } unless length $given{$field};
+            return refused( $ask->{$field} ) unless length $given{$field};
         }
         require Registry::DAO::Notification;
-        return { stay => 1, waitlist_error => 'Please enter a valid email address.' }
+        return refused('Please enter a valid email address.')
             unless Registry::DAO::Notification::plain_address( $given{email} );
         try {
             $WAIT->join_signup( $db, { resource_id => $resource->id, name => $given{name}, email => $given{email}, studio_name => $given{tenant} } );
         }
         catch ($e) {
             die $e unless $e isa Registry::DAO::Entitlement::Refused;
-            return { stay => 1, waitlist_error => ( $e->message =~ s/\s+\z//r ) };
+            return refused( $e->message =~ s/\s+\z//r );
         }
         return { stay => 1, waitlist_joined => 1, waitlist_error => undef };
     }
