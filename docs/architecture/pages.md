@@ -1959,10 +1959,6 @@ To convert an old one:
    - Back or a reload can send [a refused form](#a-refused-form) again. A step
      that charges or books needs its own decision first.
    - A page called `index` cannot be converted yet.
-   - For any step called `review`, the workflow controller refuses the form itself,
-     before the step runs, when the terms are not accepted or an answer about the
-     organization is missing. It redirects, so what was typed is lost. Change that
-     before you convert such a page.
    - `t/security/page-authority-declared.t` wants an `.ep` file for each name in
      `%Registry::Guard::PAGE_AUTHORITY`. Change that test's rule first for such a
      page.
@@ -1986,10 +1982,11 @@ To convert an old one:
    - Compare the names of its fields with [those a field cannot
      have](#names-that-a-field-cannot-have). A name with brackets needs a platform
      web component or a new name.
-5. **Prepare the controller,** if it is not `Registry::Controller::Workflows`. It
-   passes `action`, and `step_data` if the contract needs it. Only the workflow
-   controller answers a refused form with what was typed, so another one needs
-   that written.
+5. **Prepare the controller,** if it is not `Registry::Controller::Workflows`, whose
+   pages get what `Registry::WorkflowScreen` gives and whose forms go through
+   `Registry::WorkflowRunner`. Another one passes `action`, and `step_data` if the
+   contract needs it. Only the runner keeps what was typed in a refused form, so
+   another controller needs that written.
 6. **Write the page** in `themes/1/pages/<workflow>/<step>.md`, and
    [the platform web components](#writing-a-platform-web-component) that it needs.
    Add each to the table under [The ones there are](#the-ones-there-are). In their HTML:

@@ -502,7 +502,8 @@ subtest 'answers that the run does not wait for reach no step' => sub {
 
 subtest 'a step that wants a retry queues one job' => sub {
     my $workflow = plain_workflow( ['ask'], ['pay'], [ complete => ( class => 'Registry::DAO::WorkflowSteps::CompleteBooking' ) ], ['done'] );
-    my $jobs     = sub ($run) { scalar grep { $_->{args}[0]{run_id} eq $run->id } $app->minion->backend->list_jobs( 0, 100, { tasks => ['continue_workflow_run'] } )->{jobs}->@* };
+    my $waiting  = sub ($run) { grep { $_->{args}[0]{run_id} eq $run->id } $app->minion->backend->list_jobs( 0, 100, { tasks => ['continue_workflow_run'] } )->{jobs}->@* };
+    my $jobs     = sub ($run) { scalar( () = $waiting->($run) ) };
     my $turn     = sub { for ( 1 .. 5 ) { Mojo::IOLoop->timer( 0.01 => sub { } ); Mojo::IOLoop->one_tick } };
 
     # A booking that was not made, whose payment cannot be given back now: it says so before Stripe is asked.
@@ -520,7 +521,12 @@ subtest 'a step that wants a retry queues one job' => sub {
 
     came_to( settle( answer( $run, 'complete', {} ) ), 'refused', 'complete', 'the same step, answered by a person' );
     $turn->();
-    is $jobs->($run), 2, 'queues one of its own';
+    is $jobs->($run), 1, 'queues no second one while that waits';
+
+    $app->minion->job( $_->{id} )->remove for $waiting->($run);
+    came_to( settle( answer( $run, 'complete', {} ) ), 'refused', 'complete', 'and once more, when none waits' );
+    $turn->();
+    is $jobs->($run), 1, 'queues one of its own';
 };
 
 # A run of a change that was refused, which stands on this step.
