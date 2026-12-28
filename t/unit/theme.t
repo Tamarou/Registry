@@ -258,7 +258,7 @@ subtest 'what a theme may not hold' => sub {
     }
 
     my %good = make_theme( { %PAGE_FILE, $NOTE => '', 'pages/made/.page.md.swp' => 'x' }, bare => 1,
-        contract_with(q[components => { 'made-note' => {} }, data => sub { {} }, frame => 'full', description => 'A page.']),
+        contract_with(q[components => { 'made-note' => {} }, data => sub { {} }, example => sub { {} }, frame => 'full', description => 'A page.']),
         with_component( script => q{'/js/components/nav-sheet.js'}, options => q[{ a => { type => 'record', of => 'program-type' }, b => undef }] ) );
     is death_of( sub { Registry::Theme->version( 1, %good ) } ), '', 'a theme with none of these is loaded, with an editor\'s hidden file in it';
 };

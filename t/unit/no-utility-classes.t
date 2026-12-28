@@ -182,11 +182,13 @@ my @MOVED = (
       templates/page-editor/_closed.html.ep
       templates/page-editor/_edit.html.ep
       templates/page-editor/_errors.html.ep
+      templates/page-editor/_hints.html.ep
       templates/page-editor/_history.html.ep
       templates/page-editor/_list.html.ep
       templates/page-editor/_make_own.html.ep
       templates/page-editor/ended.html.ep
       templates/page-editor/pages.html.ep
+      templates/page-editor/preview.html.ep
       templates/platform-fee-refund-exception/apply.html.ep
       templates/platform-fee-refund-exception/complete.html.ep
       templates/platform-fee-refund-exception/confirm.html.ep

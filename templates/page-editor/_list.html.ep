@@ -25,7 +25,7 @@
         % } elsif ( $state eq 'shipped' ) {
         <p class="item-meta">Not changed</p>
         % } elsif ( $state eq 'kept' ) {
-        <p class="item-meta">You have your own version<%= $is_open ? '. Visitors see the original' : '' %></p>
+        <p class="item-meta">You have your own version<%= $is_open ? said_of_page( $page, '. Visitors see the original' ) : '' %></p>
         % } elsif ( $state eq 'own' && !$page->{saved} ) {
             %# Saved for the first time since the step looked, by another process.
         <p class="item-meta">Changed just now</p>
@@ -37,7 +37,7 @@
         <p class="item-meta error"><strong>Has a problem</strong></p>
         <p class="item-meta">Line <%= $error->{line} %><% if ( defined $error->{quote} ) { %>, "<bdi><%= $error->{quote} %></bdi>"<% } %>: <%= mistake_told( $error->{message} ) %></p>
             % if ($is_open) {
-        <p class="item-meta"><%= $told->{visitors_see} %>.<%= $told->{nobody_registers} ? ' Nobody can register on this page.' : '' %></p>
+        <p class="item-meta"><%= said_of_page( $page, $told->{visitors_see} ) %>.<%= $told->{nobody_registers} ? ' Nobody can register on this page.' : '' %></p>
             % }
         % }
         % if ( !$is_open ) {

@@ -1,5 +1,5 @@
 # ABOUTME: The page editor: a workflow of one step that never completes, so a run goes on for as long as the sign-in.
-# ABOUTME: Only the platform has it (Registry::WorkflowDivergence), because what is saved here is public at once until there is a preview.
+# ABOUTME: The platform has it, and each tenant whose version of Solo lists it. A tenant's copy is of these rows, and says that Registry wrote it.
 
 name: Pages
 description: Change the words, the order, the questions and the ready-made parts of your pages

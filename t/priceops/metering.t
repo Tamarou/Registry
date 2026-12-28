@@ -22,6 +22,7 @@ use Registry;
 use Registry::DAO::Entitlement;
 use Registry::DAO::Family;
 use Registry::DAO::MeteringEvent;
+use Registry::DAO::OfferVersion;
 use Registry::DAO::Resource;
 use Registry::DAO::Tenant;
 use Registry::DAO::TenantDomain;
@@ -322,7 +323,7 @@ subtest 'the uses reach stripe through the stand-in' => sub {
     $info = run_task('meter_billing_setup');
     is $info->{state}, 'finished', 'billing setup finished' or diag explain $info;
     is_deeply [ sort map { $_->{event_name} } @meters ], [qw( email_sends workflow_runs )], 'two meters';
-    is scalar @prices, 4, 'a price for each of the two meters on Solo v5 and on Solo v6';
+    is scalar @prices, 2 * ( Registry::DAO::OfferVersion->find( $db, { id => solo_current_id($db) } )->version - 4 ), 'a price for each of the two meters on each Solo from v5 on';
     ok !grep( { $_->{unit_amount} != 0 } @prices ), 'each $0';
     is_deeply [ sort map { $_->{'metadata[slug]'} } @customers ], [ sort map { tenant_named($_)->slug } $ALPHA, $BETA, $CY ], 'one Customer per studio';
     is scalar @subs, 3, 'one subscription each';

@@ -8,7 +8,7 @@ use Exporter   qw(import);
 use List::Util qw(uniq);
 use Registry::PageFormat::Nearest;
 
-our @EXPORT_OK = qw(%SCHEMES %NAMES $LIST_NAME $FORM %KINDS %IS_REFUSED $REFUSED %TYPES %IS_KEY $ID $HIDDEN $SEEN keys_of type_of fits is_long_number cut wrong_word wrong_type unknown_key twice);
+our @EXPORT_OK = qw(%SCHEMES %NAMES $LIST_NAME $FORM %KINDS %IS_REFUSED $REFUSED %TYPES %IS_KEY $ID $HIDDEN $NO_PHOTOS $SEEN keys_of type_of fits is_long_number cut wrong_word wrong_type unknown_key twice);
 
 # What each kind of field takes: in order after its id, and then only as
 # key=value. answer is the type of its answer, so of its default, min and max.
@@ -53,6 +53,9 @@ my %TYPE_OF = (
 our %IS_KEY = map { $_ => 1 } @EVERY, map { ( @{ $_->{order} }, @{ $_->{also} // [] } ) } values %KINDS;
 
 my $MOST_QUOTED = 60;
+
+# What is said of anything written for a photo, on a page whose contract has none.
+our $NO_PHOTOS = 'Photos cannot be used yet: leave them out.';
 
 our $ID = qr/\A[A-Za-z][A-Za-z0-9_-]{0,63}\z/;
 

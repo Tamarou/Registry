@@ -22,7 +22,6 @@ use Test::Registry::LateStep;
 use Test::Registry::Metering qw(signups_at);
 use Test::Registry::Mojo;
 use Test::Registry::Offers qw(offer_terms);
-use Test::Registry::PageEditor qw(give_page_editor);
 use Registry::DAO;
 use Registry::DAO::Entitlement;
 use Registry::DAO::Offer;
@@ -273,7 +272,6 @@ subtest 'a refusal is recorded' => sub {
 
     subtest 'the page editor records what its page says' => sub {
         my $audiences = Test::Registry::Audiences->new( db => $db, slug => 'clayhouse' );
-        give_page_editor( $dao, $audiences->tenant );
         my $in    = $dao->connect_schema('clayhouse')->db;
         my $t     = $audiences->client('tenant admin');
         my %HOST  = ( Host => $audiences->tenant_host );

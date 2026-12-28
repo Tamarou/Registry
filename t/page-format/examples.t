@@ -29,7 +29,6 @@ sub checked ($options) {
 my %CONTRACT = (
     values => ['tenant.name'],
     lists  => [ 'time_zones', 'locations' ],
-    photos => ['pottery-wheel'],
     forms  => {
         location => { fields => { name => { required => 1 }, time_zone => {}, street_address => {}, capacity => {} } },
         contact  => { fields => { map { $_ => {} } qw(name email phone message) } },
@@ -42,6 +41,7 @@ my %CONTRACT = (
     },
     components => {
         'program-list' => { options => checked( $SHIPS{'program-list'} ) },
+        'family-home'  => {},
         'example-list' => {
             options => {
                 limit => { type => 'number' },

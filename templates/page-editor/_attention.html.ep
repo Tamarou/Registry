@@ -7,7 +7,7 @@
     <div class="alert-items">
         % for my $page (@pages) {
             % my $says = !may_start_workflow( $page->{workflow} ) ? include( 'page-editor/_closed', kept => 1 )
-            %     : "$page->{visitors_see}." . ( $page->{nobody_registers} ? ' Nobody can register on this page.' : '' );
+            %     : said_of_page( $page, "$page->{visitors_see}." ) . ( $page->{nobody_registers} ? ' Nobody can register on this page.' : '' );
         <div class="alert-item"><div><a href="<%= url_for('/page-editor')->query( page => $page->{page} ) %>"><%= $page->{title} %></a> has a problem. <%= $says %></div></div>
         % }
     </div>
