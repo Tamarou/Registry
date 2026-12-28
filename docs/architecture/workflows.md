@@ -757,7 +757,8 @@ would see. The functions of `Registry::WorkflowScreen` take the controller:
 | Function | Gives |
 |---|---|
 | `of_step( $c, $runner, $run, $step, %opt )` | A hash of arguments for `render`, for the page of the step. It is undef when the step has nothing for what was asked, such as an unknown section. `%opt` may have `errors`, `params`, `template_data` and `also` |
-| `of_landing( $c, $workflow, $first_step )` | The same for the page `<slug>/index`, which is shown before there is a run, or a `Registry::Refusal` |
+| `of_landing( $c, $workflow, $first_step, %opt )` | The same for the page `<slug>/index`, which is shown before there is a run, or a `Registry::Refusal`. `%opt` may have `params`, in place of what the request has |
+| `has_landing( $c, $slug )` | Whether the workflow has a page `<slug>/index` |
 | `progress( $c, $run, $step )` | Where the step stands in its workflow, for the progress bar |
 | `step_name( $slug )` | A slug as a name |
 
@@ -766,6 +767,13 @@ None of them writes anything itself, but `of_step` has the step prepare its page
 `resume_run_ids`. So a caller must ask the runner for `page_data`, give it to `of_step` as `template_data`, and call the
 runner's `drive_waiting` with the same data, or those runs wait for ever. A caller that must change nothing gives a
 database handle that cannot write.
+
+The Claude connector is such a caller. `Registry::Controller::Connector->page_html( $workflow, \%filters )` gives the
+HTML of a page in `%PAGE` of `lib/Registry/MCP/Stops.pm`, as the person of the token sees it. It gives undef when they may
+not see it or the page is closed. There is no run: `Registry::DAO::WorkflowRun->unsaved` is in no table, and `update_data`
+on it dies. While the page is written every handle from `$c->dao` only reads, so a step that writes dies. The
+page finds the filters in the address, and nothing else of the request and nothing of a session. `written` does the same for
+any page.
 
 ## Development Guidelines
 
@@ -800,9 +808,33 @@ It is `'open'` or the reason why the step is closed:
 
 - **Where two reasons apply, the stricter one counts**: `people` before `money`, `access` and `agreement`, because no run may be brought there.
 - Judge what the class does, and what the engine or a job runs after it. When in doubt, leave it closed.
-- A page that shows children, parents or payers is `people` until its template marks them. `admin-dashboard` and `platform-runbook` are closed for that, and the change that marks them opens them.
+- A page that shows children, parents or payers is `people` until its templates hold them in `private_details` (below).
 - `user-creation/info` is open although the new person may be a parent or student: whoever asks gives the name and address themselves, the page shows nothing that is stored, and the step that makes the account is closed.
 - What a class inherits does not count. One that extends an open class is closed until it states `CONNECTOR` itself, and an empty `CONNECTOR` is `not yet`.
 - A step of the plain base class cannot say what it is for. `%BASE_STEP` in `lib/Registry/MCP/Stops.pm` does, by workflow and step.
 - Only shipped workflows are open. One that a tenant or the platform's admin built is `not yet`, whatever its classes say, and nothing in a database row can open a step.
 - Add the step to the table in `t/security/connector-stops.t`. That test also searches open classes for words that reach money, accounts, roles, terms or people, and asks for a reason where it finds some. It cannot see what a called DAO does, so it does not replace reading the class.
+
+### What the Claude connector may not read on a page
+
+No detail of a child, a family or a payer may reach the connector. In a template, what shows one goes into a block:
+
+```perl
+<td>
+    %= private_details begin
+    <%= $payment->{payer_name} %>
+    % end
+</td>
+```
+
+On the screens the block is as if it were not there. In a page for the connector it is not run, and
+`<span data-private></span>` stands in its place, so nothing in it is computed or written.
+
+- Hold the whole entry, such as the `li` of a child in a waitlist, and not only the name. Titles and counts stay outside.
+- Text in an attribute counts too, such as `title`, `aria-label`, `value`, `data-*` or a `mailto:` link. So does the title of the page: never put a person into `title`.
+- Hold a control that shows a person as a whole, inside its form and with its label: never one `option` or one radio alone, and never a control that names its form with `form=` from outside. The reader then sees that the form is incomplete and leaves it to the browser.
+- A platform web component uses the same block, or [says that all of it is private](pages.md#writing-a-platform-web-component).
+- An error of Perl or of the database is no text for a page, because it has a file, a line or a query in it. Say in words what is wrong, and log the error.
+- `t/controller/mcp-read-page.t` reads every open page and step with a child, a parent and a payer whose names are unmistakable. If your page shows people from another table, add them to its `seed_family`.
+
+`registry.for_connector` in the stash tells the helper. `Registry::Controller::Connector` alone sets it, while it writes a page.

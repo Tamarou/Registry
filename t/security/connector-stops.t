@@ -25,7 +25,7 @@ my @REASONS = ( 'money', 'access', 'agreement', 'people', 'not yet' );
 # What each shipped step is to the connector, judged by reading what its class
 # does and what runs after it. A step added to a workflow is added here too.
 my %TABLE = (
-    'admin-dashboard'  => { 'dashboard-overview' => 'people' },    # open once its private parts are marked
+    'admin-dashboard'  => { 'dashboard-overview' => 'open' },
     'attendance-check' => {
         'process-tenants'          => 'people',
         'check-missing-attendance' => 'people',
@@ -55,7 +55,7 @@ my %TABLE = (
     'platform-dashboard'            => { landing => 'open' },
     'platform-fee-refund-exception' => { map { $_ => 'money' } qw( find-payment confirm apply complete ) },
     'platform-revenue'              => { landing => 'open' },
-    'platform-runbook'              => { landing => 'people' },        # open once the payers are marked
+    'platform-runbook'              => { landing => 'open' },
     'platform-settings'             => { landing => 'open' },
     'platform-tenants'              => { landing => 'open' },
     'platform-usage'                => { landing => 'open' },
@@ -130,7 +130,7 @@ subtest 'every shipped step is where the table says' => sub {
         is_deeply \%said, $TABLE{$slug}, "$slug: each step, and no other";
         $count{$_}++ for values %said;
     }
-    is_deeply \%count, { open => 63, people => 39, 'not yet' => 8, money => 6, access => 2, agreement => 1 },
+    is_deeply \%count, { open => 65, people => 37, 'not yet' => 8, money => 6, access => 2, agreement => 1 },
         'as many of each as were judged';
 };
 
@@ -158,8 +158,8 @@ subtest 'each class says it itself' => sub {
     is_deeply [ sort keys %Registry::MCP::Stops::BASE_STEP ], [ sort @base_steps ],
         'the steps named in Stops are the shipped steps of the base class';
 
-    my @pages = qw( program-setup offer-publishing user-creation tenant-storefront registry-storefront
-        platform-dashboard platform-tenants platform-revenue platform-usage platform-settings );
+    my @pages = qw( admin-dashboard program-setup offer-publishing user-creation tenant-storefront registry-storefront
+        platform-dashboard platform-tenants platform-revenue platform-usage platform-runbook platform-settings );
     is_deeply [ sort keys %Registry::MCP::Stops::PAGE ], [ sort @pages ], 'the pages named in Stops';
     for my $slug (@pages) {
         ok $STOPS->is_page($slug), "$slug is a page";
@@ -167,7 +167,7 @@ subtest 'each class says it itself' => sub {
         is $STOPS->reason( $db, $workflow, $workflow->first_step($db) ), undef, "$slug: the step the page is of is open";
     }
     ok !$STOPS->is_page($_), ( $_ // 'undef' ) . ' is no page'
-        for 'admin-dashboard', 'platform-runbook', 'entitlement-decision', 'page-editor', 'in-studio-day-view', 'no-such-workflow', '', undef;
+        for 'entitlement-decision', 'page-editor', 'in-studio-day-view', 'no-such-workflow', '', undef;
 };
 
 # What reaches money, a person's details, an account, a role or terms: its name here,
@@ -226,6 +226,13 @@ my %ALLOWED = (
     $BASE => {
         'a class name put together' => [ 2, 'It loads the class that a row names, once the allowlist has admitted it; that class answers for itself.' ],
     },
+    'Registry::DAO::WorkflowSteps::AdminDashboardOverview' => {
+        'Stripe' => [ 1, 'A comment says why an account may stop taking payments.' ],
+        'entitlement' => [ 2, "It reads the tenant's own allowance of bulk mail, and a comment names the workflow of decisions." ],
+        'parent' => [ 1, 'A comment says who would find out that payments are blocked.' ],
+        'Notification' => [ 2, 'Its rows are shown by recent_notifications.html.ep alone, which holds all of them in private_details.' ],
+        'AdminDashboard' => [ 11, 'It reads counts, programs, the waitlist and the requests: waitlist_management.html.ep and pending_requests.html.ep hold each entry in private_details.' ],
+    },
     'Registry::DAO::WorkflowSteps::ClassBasics' => {
         'workflow_runs' => [ 1, 'It reads one id from its own run, so that a class is made once.' ],
     },
@@ -254,6 +261,9 @@ my %ALLOWED = (
     },
     'Registry::DAO::WorkflowSteps::PercentageOfSalesPaymentPlan' => {
         'Stripe' => [ 1, 'A comment says how many decimal places a rate may have.' ],
+    },
+    'Registry::DAO::WorkflowSteps::PlatformRunbook' => {
+        'unpaid_obligations' => [ 2, 'It gives each payment with its payer, whom platform-runbook/index.html.ep holds in private_details.' ],
     },
     'Registry::DAO::WorkflowSteps::ProgramSetupOverview' => {
         'Stripe' => [ 1, 'The checklist tells the admin to connect an account, and links to the page where they do it.' ],

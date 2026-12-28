@@ -50,7 +50,7 @@
             <h2>⚠️ <%= scalar @unreadable %> unreadable</h2>
             <ul>
                 % for my $u (@unreadable) {
-                    <li><strong><%= $u->{slug} %></strong>: <%= $u->{error} %></li>
+                    <li><strong><%= $u->{slug} %></strong>: its payments cannot be read</li>
                 % }
             </ul>
             <p class="form-help">
@@ -80,10 +80,12 @@
                         <tr data-payment="<%= $p->{payment_id} %>"
                             data-owed="<%= $p->{refund_owed_cents} %>">
                             <td>
+                                %= private_details begin
                                 <%= $p->{payer_name} // 'unknown' %>
                                 % if ($p->{payer_email}) {
                                     <br><span class="form-help"><%= $p->{payer_email} %></span>
                                 % }
+                                % end
                             </td>
                             <td><%= $p->{tenant_name} // $p->{tenant_slug} %></td>
                             <td><%= $money->($p->{amount_cents}) %></td>

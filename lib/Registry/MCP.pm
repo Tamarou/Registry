@@ -28,15 +28,14 @@ sub server ($class) {
     return $server;
 }
 
-sub action ($class) {
-    return sub ($c) {
-        MCP::Server::Transport::HTTP->new(
-            server       => $class->server,
-            auth         => \&auth,
-            metadata_url => _canonical_origin($c) . '/.well-known/oauth-protected-resource',
-            origins      => \&allowed_origin,
-        )->handle_request($c);
-    };
+# Answers the request of $c, which Registry::Controller::Connector is.
+sub handle ( $class, $c ) {
+    return MCP::Server::Transport::HTTP->new(
+        server       => $class->server,
+        auth         => \&auth,
+        metadata_url => _canonical_origin($c) . '/.well-known/oauth-protected-resource',
+        origins      => \&allowed_origin,
+    )->handle_request($c);
 }
 
 # The tenant's canonical host: its custom domain if it has one, else <slug>.<primary base domain>.

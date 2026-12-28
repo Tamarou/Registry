@@ -6,7 +6,6 @@ use Registry::DAO;
 use Registry::Utility::BaseDomain ();
 use Registry::Middleware::RateLimit;
 use Registry::Terms;
-use Registry::MCP;
 use Registry::Controller::PagePreview;
 use Registry::PageReader;
 use Registry::Job::AttendanceCheck;
@@ -485,10 +484,26 @@ class Registry :isa(Mojolicious) {
                 $tenant = $c->tenant($tenant);
 
                 # Create new DAO for this tenant (no caching as per user preference)
-                return Registry::DAO->new(
-                    url => $ENV{DB_URL},
-                    schema => $tenant
-                );
+                my $new = sub { Registry::DAO->new( url => $ENV{DB_URL}, schema => $tenant ) };
+                return $new->() if !$c->stash('registry.for_connector');
+
+                # While a page is written for the connector, nothing can be stored. One handle, which only reads, serves
+                # the whole page.
+                return $c->stash->{'registry.reading'}{$tenant} //= do {
+                    my $dao = $new->();
+                    $dao->read_only;
+                    $dao;
+                };
+            }
+        );
+
+        # Holds what a template shows of a child, a family or a payer: <%= private_details begin %> ... <% end %>. In a
+        # page for the Claude connector the block is not run, and an empty element that is marked stands in its place, so
+        # nothing private is read or written whatever the HTML around it is like. Only Registry::Controller::Connector
+        # sets what tells that, for as long as it writes the page. No parameter becomes a name with a dot in the stash.
+        $self->helper(
+            private_details => sub ( $c, $block ) {
+                return $c->stash('registry.for_connector') ? Mojo::ByteStream->new('<span data-private></span>') : $block->();
             }
         );
 
@@ -1782,7 +1797,7 @@ class Registry :isa(Mojolicious) {
         $r->get('/.well-known/oauth-protected-resource')->to('OAuth#protected_resource');
         $r->get('/.well-known/oauth-protected-resource/mcp')->to('OAuth#protected_resource');
         $r->get('/.well-known/oauth-authorization-server')->to('OAuth#authorization_server');
-        $r->any('/mcp')->to( cb => Registry::MCP->action );
+        $r->any('/mcp')->to('connector#serve');
         $r->post('/oauth/register')->to('OAuth#register');
         $r->post('/oauth/token')->to('OAuth#token');
         $r->post('/oauth/revoke')->to('OAuth#revoke');
