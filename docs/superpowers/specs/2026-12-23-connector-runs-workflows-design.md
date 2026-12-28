@@ -229,7 +229,7 @@ Where two apply, the stricter one counts:
 |---|---|---|
 | `money` | yes, but not submit | every step that charges or refunds, and every one that decides or asks for it: refunds, changes, approvals, the platform fee refund exception |
 | `access` | yes, but not submit | every step that gives somebody an account with a role: adding a user, and a location's new contact person |
-| `publish` | yes, but not submit | publishing an offer, because it cannot be withdrawn (see Open questions) |
+| `publish` | yes, but not submit | publishing an offer, because it cannot be withdrawn (see Open question) |
 | `agreement` | yes, but not submit | every step that takes agreement to terms: signup's review, the cart, and the offer step of a booking |
 | `people` | no | every step about children, families or account holders: checkout, bookings, the day view, make-ups, refunds, changes and decisions; and later the answers people give to workflows a tenant built |
 | `not yet` | no | a step nobody has looked at |
@@ -288,20 +288,23 @@ processed.
 
 ## Creating a tenant
 
-`tenant-signup` takes no payment: the new tenant accepts the revenue-share offer
-and is created. Some of its rules assume a stranger in a browser.
+`tenant-signup` takes no payment: the person signing up accepts the revenue-share
+offer, and the tenant is created. Some of its rules assume a stranger in a browser.
 
-- **Terms of Service.** The review step's "I agree" is for the person signing
-  up. A platform admin creating a tenant for someone else must not agree for
-  them. For that case the step does not ask, and the tenant awaits agreement:
-  - Any admin of the new tenant can agree. They are asked when they first sign
-    in, on a page that states the terms and the revenue-share rate together.
-  - What is stored on the tenant: who agreed, when, and the terms version.
-    Ordinary signup stores the same from now on; today it stores nothing.
-  - Until then the tenant's admin screens and its connector are closed. So
-    nothing can be published or sold, and the storefront stays empty.
-  - The offer itself is accepted at creation, as now, because it is what grants
-    the tenant its workflows. **perigrin to confirm** (see Open questions).
+- **The tenant's own admin accepts, when they first sign in.** perigrin,
+  2026-12-28: "The tenant should accept when it's admin logs in for the first
+  time". A platform admin who creates a tenant for someone else accepts nothing
+  for them, neither the terms nor the offer:
+  - The tenant is created with its address, its details and its admin, and holds
+    no offer. So it has no workflows, and nothing can be published or sold.
+  - Whichever admin of the tenant signs in first gets one page, which states the terms
+    and the revenue-share rate together. Accepting it accepts the offer, which
+    grants the tenant its workflows, and opens its admin screens.
+  - Until then every admin address leads to that page, the connector is closed, and
+    the public address says that the tenant is not open yet.
+  - What is stored on the tenant: who agreed, when, the terms version and the
+    offer version. Ordinary signup stores the same from now on; today it stores nothing.
+  - Someone who signs up themselves accepts at the review step, as now.
 - **Signup limits** exist to stop anonymous abuse: a number of tenants per internet
   address, and a number a day for the whole platform with a waitlist. Neither
   applies to a signed-in platform admin, and a tenant they create uses none of
@@ -343,7 +346,7 @@ build workflows.
 
 ## Order of work
 
-Each is a pull request that stands on its own. The first four can start now.
+Each is a pull request that stands on its own. The first five can start now.
 
 1. **The record:** `workflow_run_steps`, written by the engine.
 2. **One place runs a step:** the move out of the controller, with no change in
@@ -354,7 +357,7 @@ Each is a pull request that stands on its own. The first four can start now.
 4. **Running:** `registry:write`, consent, `start_run`, `run_status`,
    `submit_step`, and what each app did on `/admin/connections`. Programs,
    classes, sessions and locations work from here, and offers up to Publish.
-5. **Creating a tenant.** Waits for the first open question.
+5. **Creating a tenant,** and the page on which its admin accepts.
 6. **Editing pages.** After the preview. The editor's pages open by link and it saves in
    the background, which the tools cannot do yet, so this slice gets its own short design.
 
@@ -388,14 +391,9 @@ Each is a pull request that stands on its own. The first four can start now.
 | Applied changes are logged with the tool, preview and result | every processed step is recorded, whoever ran it |
 | No refunds or money movement; admins only for writes; no rosters | unchanged |
 
-## Open questions
+## Open question
 
-1. **May a platform admin accept the revenue-share offer for a new tenant before
-   anyone there has agreed?** The design says yes: nothing can be sold until the
-   tenant's own admin agrees to the terms and the rate, and one who does not agree
-   has lost nothing. The alternative is a tenant with no offer, which means one
-   with no workflows, a state nothing handles today. Only slice 5 waits for this.
-2. **Must the person press Publish on an offer themselves?** The design says yes.
+1. **Must the person press Publish on an offer themselves?** The design says yes.
    A published offer cannot be withdrawn, only replaced by a newer version, so a
    wrong price can be bought before anyone notices. The alternative is that Claude
    publishes after a yes in the conversation, which is smoother and relies on
@@ -406,5 +404,5 @@ Each is a pull request that stands on its own. The first four can start now.
 - The names of the new classes and of the method a step uses to state a stop.
 - How long a part of a long page is, and how tables are laid out as text.
 - The wording of tool descriptions and the consent page.
-- How the "awaiting agreement" page looks.
+- How the page on which a new tenant's admin accepts looks.
 - How a page, and later a platform web component, marks a private element.
