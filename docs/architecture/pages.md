@@ -1686,8 +1686,8 @@ it needs no run and stores nothing. The frame is hidden until the button is pres
   frame says to wait. `Registry::Middleware::RateLimit` counts them, and the controller
   asks it before it reads or writes anything. The text itself is read elsewhere, one of
   each tenant at a time. Saves and pages put back have a limit of 20 in a minute,
-  whatever comes of them. A step says so with `most_in_a_minute`, and `Registry::Controller::Workflows`
-  asks the limiter.
+  whatever comes of them. A step says so with `most_in_a_minute`, and `Registry::WorkflowRunner`
+  asks the limiter, whoever submits the form.
 
 **Two answers have headers of their own.** `registry.frame` in the stash says which:
 

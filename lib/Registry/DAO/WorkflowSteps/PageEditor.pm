@@ -33,7 +33,7 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
     # like any other.
     my $MOST_PRESSED = 20;
 
-    # What the controller limits for this form, or undef. It says _must_wait when there were more.
+    # What Registry::WorkflowRunner limits for this form, or undef. It says _must_wait when there were more.
     sub most_in_a_minute ( $self, $form ) { return ( $form->{do} // '' ) =~ /\A(?:save|put-back|start-again)\z/ ? $MOST_PRESSED : undef }
 
     # How many versions of a page its history lists.

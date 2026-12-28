@@ -442,7 +442,7 @@ and `PageEditor` do. No form can send that name, no run stores it, and a step th
 
 `WorkflowRun->process( $db, $step, $data, $by )` and `->revise( $db, $at, $slug, $data, $by )` write the row. `$by` is
 who does it: `{ person => $id, client => $id, job => $name }`, each optional. Pass ids and names there, never what
-somebody typed. The controller passes the person who is signed in. `continue_workflow_run` passes itself, not the person
+somebody typed. `Registry::WorkflowRunner` passes the person who is signed in. `continue_workflow_run` passes itself, not the person
 whose run it is, because it does not act as them. `revise` writes the slug of the earlier step: `refused` when it returns
 `errors` or `_validation_errors`, and then its answer is not saved. Any other answer is saved and recorded as `stayed`, or
 as `refused` when the step says so by `step_outcome` or `template_data.errors` alone.
@@ -462,6 +462,41 @@ Not in the record:
 A step that has nothing to ask and is passed over does get a row. So does the start of a run, which processes the first
 step. When nothing was sent with the start, a first step that misses its answers is recorded as `stayed`, because nobody
 was refused anything (`process( ..., is_unanswered => 1 )`). A start that did send answers can be `refused`.
+
+### Running a Step
+
+`Registry::WorkflowRunner` runs steps for whoever asks on behalf of a person: it knows no request. Call these, and not
+its smaller methods, because the order of what they do matters:
+
+| Call | Does |
+|---|---|
+| `create_run( $workflow, { continuation_id } )`, then `begin( $run, { sent, is_form } )` | Starts a run. Between the two the caller notes whose run it is |
+| `submit( $run, $step, \%answers, { page } )` | Gives the answers to the step, queues what has to follow, and passes over the steps that have nothing to ask |
+| `revise( $run, $at, $slug, \%answers, { page } )` | Answers an earlier step again, if the step `$at`, where the run waits, allows it |
+
+`page` is the theme's page that the form came from, or undef. It has to be given: without it, answers that the page does
+not show would be erased.
+
+Each gives a `Registry::WorkflowRunner::Result`. `begin` and `submit` give a promise of one when the step answers with a
+promise. Its `kind` follows the outcome above:
+
+| `kind` | Means |
+|---|---|
+| `moved` | The answers are taken, and the run waits at `step`. When `$result->run->rests($db)` is true, that is a last page that only says what was done |
+| `stayed` | Nothing is wrong, and the run stands where it stood |
+| `refused` | Something is wrong. `errors` and `field_errors` say what, unless the step says it on its page only |
+| `redirected` | The person has to go to `given->{redirect}` first |
+| `finished` | The run is over. `parent` is the run that waited for it, with its workflow and step, or undef |
+| `stopped` | The step was not processed, and `stop` says why. Nothing stops a caller yet |
+
+Look at `not_taken` first. When it is filled, no step got the answers and nothing has changed:
+
+| `not_taken` | Why |
+|---|---|
+| `over` | The run is over |
+| `another_choice` | It is a choice from the list that the run began with. Each choice begins a run of its own |
+| `saved_before` | It is a form of a record from such a list, and that record is saved |
+| `elsewhere` | The run waits at another step. `revise` may still take the answers |
 
 ### Step Navigation
 
