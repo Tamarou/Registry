@@ -66,7 +66,8 @@ subtest 'clicking Create New lands on the details form' => sub {
 
     $t->post_ok($action => form => { action => 'new' })
       ->status_is(200)
-      ->content_like(qr/New Program Type/, 'details form title');
+      ->content_like(qr/New Program Type/, 'details form title')
+      ->element_exists_not('ul.errors', 'and no list of errors, for there are none');
 };
 
 subtest 'submitting details creates a program type' => sub {

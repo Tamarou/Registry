@@ -4,9 +4,9 @@
 <h2>Contact Person for <%= stash('pending_name') %></h2>
 <p>Pick an existing staff member or add a new one.</p>
 
-% if (my $errors = stash('errors')) {
+% if (my @errors = @{ stash('errors') // [] }) {
     <ul class="errors">
-        % for my $e (@$errors) {
+        % for my $e (@errors) {
             % my ( $before, $details, $after ) = split /(the location's details)/, $e, 2;
             <li><%= $before %>\
             % if ($details) {

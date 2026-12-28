@@ -39,7 +39,9 @@ my %IS_OPTION = map { $_ => 1 } qw( errors params template_data also );
 #   params         what the address asks for besides, such as a filter: the step's prepare_template_data gets it
 #   template_data  what the step prepared, from a caller that has it already. Then params are not looked at
 #   also           a hash of more arguments
-# It changes nothing. A caller for whom a run whose wait is over may go on calls the runner's drive_waiting.
+# This writes nothing itself, but a step may while it prepares its page: that of entitlement-decision marks requests
+# moot whose booking has ended, and names their runs once. So a caller asks the runner for page_data itself, gives it
+# here as template_data, and calls the runner's drive_waiting with it, or those runs wait for ever.
 sub of_step ( $c, $runner, $run, $step, %opt ) {
     croak "of_step has no option $_" for grep { !$IS_OPTION{$_} } sort keys %opt;
 

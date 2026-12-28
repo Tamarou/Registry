@@ -328,6 +328,35 @@ subtest 'a booking that ends while its request waits leaves the queue, and the f
     is refund_requested( $paid, $e ), undef, 'and nothing is refunded';
 };
 
+# The queue marks such a request moot, which it does once: a run that is not queued then waits for ever.
+subtest 'the queue drives the runs it finds waiting for nothing, however it is shown' => sub {
+    my sub ended () {
+        my ( $e, $paid, $run, $request ) = parked();
+        $e->end( $db, 'refunded', 're_ed_queue_' . ++$made );
+        return ( $run, $request );
+    }
+    my sub is_driven ( $run, $what ) {
+        is Registry::DAO::EntitlementRequest->for_run( $db, $run->id )->state, 'moot', "$what: its request is moot";
+        is scalar( grep { $_->{args}[0]{run_id} eq $run->id } $minion->backend->list_jobs( 0, 1000, { tasks => ['continue_workflow_run'] } )->{jobs}->@* ),
+            1, "$what: and its run is queued once";
+    }
+
+    my ( undef, undef, undef, $request ) = parked();
+    my $t      = decision_page( $admin, $request );
+    my $decide = form_of($t)->attr('action');
+    my ($run)  = ended();
+    $t->post_ok( $decide => form => {} )->status_is(200)->content_like(qr/Choose a request to decide/);
+    is_driven( $run, 'after a step that stays' );
+
+    # A run that has yet to begin, whose first step leads to the queue.
+    my $new = Registry::DAO::Workflow->find( $db, { slug => 'entitlement-decision' } )->new_run( $db, { started_by => 'staff' } );
+    $new->update_data( $db, { user_id => $admin->id } );
+    ($run) = ended();
+    $t->post_ok( "/entitlement-decision/@{[ $new->id ]}/open" => { 'HX-Request' => 'true' } => form => {} )
+        ->status_is(200)->content_like(qr/Requests waiting for you/);
+    is_driven( $run, 'after the next step over HTMX' );
+};
+
 subtest 'a request whose run has finished is moot and frees the booking' => sub {
     my ( $e, $paid, $run, $request ) = parked();
     my $t = decision_page( $admin, $request );    # the form was on screen when the run finished

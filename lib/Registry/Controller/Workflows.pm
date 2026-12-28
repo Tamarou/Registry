@@ -187,15 +187,11 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         my $run = $self->run() or return $self->reply->not_found;
         my $workflow = $self->workflow();
 
-        # Find the step that matches the URL parameter, not just the latest step
-        my $requested_step_slug = $self->param('step');
+        # The step that the address names, not just the latest one.
         my $step = Registry::DAO::WorkflowStep->find($dao->db, {
             workflow_id => $workflow->id,
-            slug => $requested_step_slug
-        });
-
-        # Fallback to latest step if the requested step isn't found
-        $step ||= $run->latest_step($dao->db) || $run->next_step($dao->db);
+            slug => $self->param('step'),
+        }) or return $self->reply->not_found;
 
         # Stripe sends the parent back here with a GET after confirmPayment,
         # appending payment_intent/redirect_status to return_url. Re-rendering
@@ -207,7 +203,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # Safe to repeat: the intent is checked for ownership and captured amount
         # before anything settles, and completing a payment is idempotent -- the
         # payment_intent.succeeded webhook completes it the same way.
-        if ( $step && $step->can('handle_payment_callback')
+        if ( $step->can('handle_payment_callback')
              && ( my $intent = $self->param('payment_intent') ) ) {
             return $self->_process_step( $run, $step,
                 { payment_intent_id => $intent }, { page => undef, is_return => 1 } );

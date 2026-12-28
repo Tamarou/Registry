@@ -761,8 +761,11 @@ would see. The functions of `Registry::WorkflowScreen` take the controller:
 | `progress( $c, $run, $step )` | Where the step stands in its workflow, for the progress bar |
 | `step_name( $slug )` | A slug as a name |
 
-None of them changes anything. The controller itself calls the runner's `drive_waiting`, which queues jobs for runs that
-the page found to be waiting for nothing.
+None of them writes anything itself, but `of_step` has the step prepare its page, and a step may write then. The queue of
+`entitlement-decision` marks the requests moot whose booking has ended, and names the runs that waited for them once, in
+`resume_run_ids`. So a caller must ask the runner for `page_data`, give it to `of_step` as `template_data`, and call the
+runner's `drive_waiting` with the same data, or those runs wait for ever. A caller that must change nothing gives a
+database handle that cannot write.
 
 ## Development Guidelines
 

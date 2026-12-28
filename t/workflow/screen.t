@@ -126,14 +126,21 @@ subtest 'a step that has several pages, or none for what is asked' => sub {
     $t->get_ok("$address?section=nope")->status_is( 404, 'as in the browser' );
 };
 
-subtest 'a page of a run always has what it needs' => sub {
+subtest 'a refusal over HTMX is shown' => sub {
     $t->post_ok('/session-setup')->status_is(302);
     my $address = $t->tx->res->headers->location;
 
     # With HTMX a refusal is not kept for the next request, so this page has to show it.
     $t->post_ok( $address => { 'HX-Request' => 'true' } => form => {} )->status_is(200)->text_like( '.alert-error li', qr/Choose one of your programs/, 'the refusal' );
+};
 
-    is shown( $address =~ s{[^/]+\z}{no-such-step}r )->{action}, $address, 'a step that is not there: the page of one that is, whose form posts to that one';
+subtest 'an address that names no step is not found' => sub {
+    $t->post_ok('/session-setup')->status_is(302);
+    my $address = $t->tx->res->headers->location =~ s{[^/]+\z}{no-such-step}r;
+    for my $asked ( $address, "$address?payment_intent=pi_none" ) {
+        $t->get_ok($asked)->status_is( 404, $asked );
+        $t->text_is( '.error-page h1' => 'Not found', 'with the page of the site that says so' );
+    }
 };
 
 subtest 'a landing page gets what the browser gives it' => sub {
