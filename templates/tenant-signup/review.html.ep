@@ -152,9 +152,9 @@
                     <div class="billing-terms">
                         <h4>Terms:</h4>
                         <ul>
-                            <li>No contract -- close your account whenever you like</li>
+                            <li>No contract. When you want to stop, write to us and we close your account</li>
                             <li>No setup fees or hidden charges</li>
-                            <li>Full data export available on request</li>
+                            <li>Your data is yours. Ask us for a copy at any time</li>
                         </ul>
                     </div>
                 </div>
@@ -173,32 +173,32 @@
                     <div class="timeline-item">
                         <div class="timeline-icon">1</div>
                         <div class="timeline-content">
-                            <h4>Instant Access</h4>
-                            <p>Your tenant goes live immediately at <strong><%= $profile->{subdomain} // 'organization' %>.<%= $base_domain %></strong></p>
+                            <h4>Your tenant goes live</h4>
+                            <p>Right away, at <strong><%= $profile->{subdomain} // 'organization' %>.<%= $base_domain %></strong></p>
                         </div>
                     </div>
-                    
+
                     <div class="timeline-item">
                         <div class="timeline-icon">2</div>
                         <div class="timeline-content">
-                            <h4>Welcome Email</h4>
-                            <p>You'll receive login credentials and a getting started guide at <strong><%= $admin->{email} // 'your email' %></strong></p>
+                            <h4>You sign in</h4>
+                            <p>Go there and type <strong><%= $admin->{email} // 'your email address' %></strong>. We email you a code. There is no password.</p>
                         </div>
                     </div>
-                    
+
                     <div class="timeline-item">
                         <div class="timeline-icon">3</div>
                         <div class="timeline-content">
-                            <h4>Team Invitations</h4>
-                            <p>Team member invitation emails will be sent automatically</p>
+                            <h4>You invite your team</h4>
+                            <p>We email nobody until you say so. Once you are signed in, open People and press Send invitation beside each name.</p>
                         </div>
                     </div>
-                    
+
                     <div class="timeline-item">
                         <div class="timeline-icon">4</div>
                         <div class="timeline-content">
-                            <h4>Ready to Use</h4>
-                            <p>Start creating programs and enrolling families immediately</p>
+                            <h4>You set up your programs</h4>
+                            <p>Add your locations and programs. To take payments online, connect Stripe under Payments first.</p>
                         </div>
                     </div>
                 </div>
