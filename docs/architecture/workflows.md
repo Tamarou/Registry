@@ -255,8 +255,8 @@ the author's resource `run:<slug>` (ADR 004, rulings (b) and (c), and
 - **How a new workflow reaches a Solo holder.** perigrin's ruling (a) in
   ADR 004: "(a) New Solo version". A new Solo version lists the workflow set
   as a set version, and holders move to it. So far a migration publishes each
-  such version, and since v3 the same migration moves the active holders on
-  the same terms. The sweep (see Lapse) then copies what is new to them.
+  such version, and since v3 the same migration moves the active holders at
+  the same price. The sweep (see Lapse) then copies what is new to them.
   When a holder outside SACP exists, perigrin decides whether that stays the rule.
 - **Tenants hold their run rights through Solo.** The version in force, v7
   (`solo-grants-page-editor`), lists a run right for every shipped workflow

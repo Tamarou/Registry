@@ -95,7 +95,7 @@ How the set came to be:
 | v7 | `solo-grants-page-editor` | `page-editor` came, and `template-editor`, which was deleted, went |
 
 From v3 on, each of these migrations also moved every active holder of the version
-before onto the new one, on the same terms.
+before onto the new one, at the same price.
 
 ### When it happens
 
