@@ -5,6 +5,8 @@
 % my $here    = url_for('/page-editor')->query( page => $name, view => 'history' );
 % my $version = $screen->{version};
 % my $is_open = may_start_workflow( $page->{workflow} );
+%# Everyone sees, or Staff and admins see.
+% my $they_see = $page->{seen_now} =~ s/ this now\.\z//r;
 %# Why nobody can open the page. The first time, it says too that a text of their own is kept, if there is one here.
 % my $has_own = grep { !$_->{is_original} } $version // $screen->{versions}->@*;
 % my $closed  = begin
@@ -36,7 +38,7 @@
     <input type="hidden" name="revision" value="<%= $id %>">
     % }
     % if ( $version && !$screen->{is_own} ) {
-    %= include 'page-editor/_make_own'
+    %= include 'page-editor/_make_own', not_done => 'Nothing is put back yet.'
     % }
     <button type="submit" name="do" value="<%= $do %>" class="btn btn-outline"<% if ($number) { %> aria-label="<%= $label %>: version <%= $number %>"<% } %>><%= $label %></button>
 </form>
@@ -46,8 +48,6 @@
 <div class="alert alert-error" role="alert" tabindex="-1" autofocus>Something went wrong, and nothing was changed. Try again.</div>
 % } elsif ( $screen->{is_missing} ) {
 <div class="alert alert-error" role="alert" tabindex="-1" autofocus>That version is not in the history of this page, so nothing was changed.</div>
-% } elsif ( $screen->{asks} ) {
-<div class="alert alert-error" role="alert" tabindex="-1" autofocus>Tick the box to use your own pages. Nothing is put back yet.</div>
 % } elsif ( my $newer = $screen->{newer} ) {
 <div class="alert alert-error" role="alert" tabindex="-1" autofocus>
     % if ( $newer->{is_yours} ) {
@@ -70,7 +70,7 @@
     % } elsif ( !$screen->{is_own} ) {
     <p>Version <%= $screen->{chosen} %> is put back as version <%= $screen->{now} %>, but <%= $is_open ? 'visitors see the original page' : 'your own pages are not in use' %>: somebody went back to the original pages meanwhile.<%= $is_open ? '' : ' ' . $closed->() %></p>
     % } else {
-    <p><%= $done eq 'original' ? 'The original page is back.' : "Version $screen->{chosen} is put back as version $screen->{now}." %> <%= $is_open ? 'Everyone sees this now.' : $closed->() %></p>
+    <p><%= $done eq 'original' ? 'The original page is back.' : "Version $screen->{chosen} is put back as version $screen->{now}." %> <%= $is_open ? $page->{seen_now} : $closed->() %></p>
     % }
     % if ($is_open) {
     <p><a href="<%= $page->{address} %>">See the page</a></p>
@@ -99,7 +99,7 @@
 % } else {
     % if ( $screen->{has_original} ) {
 <div class="stack">
-    <p>The original page can always come back. <%= $is_open ? 'Everyone sees it at once, and your' : 'Your' %> versions stay in this list.</p>
+    <p>The original page can always come back. <%= $is_open ? "$they_see it at once, and your" : 'Your' %> versions stay in this list.</p>
     <%= $form->( 'start-again', 'Go back to the original page' ) %>
 </div>
     % }
@@ -107,7 +107,7 @@
 <p>You have not changed this page yet.</p>
     % }
     % if ( $is_open && $screen->{is_own} && $screen->{versions}->@* > 1 ) {
-<p>Everyone sees an earlier version as soon as you put it back.</p>
+<p><%= $they_see %> an earlier version as soon as you put it back.</p>
     % }
 <div class="item-list">
     % for my $one ( $screen->{versions}->@* ) {

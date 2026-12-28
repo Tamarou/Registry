@@ -67,10 +67,10 @@ test.describe('the preview on the way to a save', () => {
       await expect(frame.locator('[data-home-panel]')).toHaveCount(5);
       await expect(frame.getByText(WORDS)).toBeVisible();
 
-      // A mistake is told in the frame, in the guide's words, and is mended in the box.
+      // A mistake is told above the box, and in the frame without JavaScript, in the guide's words, and is mended in the box.
       await box.fill(`${WRONG}\n\n${SENTENCE}`);
       await preview('Visitor');
-      const alert = frame.getByRole('alert');
+      const alert = (javaScriptEnabled ? page.locator('[data-page-editor]') : frame).getByRole('alert');
       await expect(alert).toContainText('There is no preview yet.');
       await expect(alert).toContainText(TOLD.replace(/`/g, ''));
       const mended = `${WRONG.replace('tenant.nam}}', 'tenant.name}}')}\n\n${SENTENCE}`;

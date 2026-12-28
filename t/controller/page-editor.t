@@ -26,6 +26,7 @@ use Registry::DAO::ProgramType;
 use Registry::DAO::Tenant;
 use Registry::DAO::ThemeSettings;
 use Registry::DAO::User;
+use Registry::Middleware::RateLimit;
 use Registry::PageReader;
 use Registry::Theme;
 
@@ -153,14 +154,14 @@ subtest 'a page is opened with its text and its help' => sub {
         is_deeply [ $form->{fields}->@{qw( page opened do )} ], [ $page, '', 'save' ], 'and a form that knows of no revision';
         ok !at( $mine, '[data-unsaved]' ), 'nothing is unsaved';
         is said($mine), '', 'and nothing is wrong';
-        like words_of( at( $mine, 'form[data-page-form]' ) ), qr/Everyone sees this at once\. Preview it first\./, 'it is said that saving is public';
+        like words_of( at( $mine, 'form[data-page-form]' ) ), $page eq $FRONT ? qr/Everyone sees this at once\. Preview it first\./ : qr/Staff and admins see this at once\. Preview it first\./, 'it is said who sees a save';
     }
     my sub headings () { return $mine->tx->res->dom->find('.page-help h2')->map( sub { words_of($_) } )->to_array }
     open_page( $mine, $DETAILS );
-    is_deeply headings(), [ 'Words we fill in', 'Lists to choose from', 'Questions on the form' ], 'the help of the form, without a heading that has nothing under it';
+    is_deeply headings(), [ 'How to write', 'Words we fill in', 'Lists to choose from', 'Questions on the form' ], 'the help of the form, without a heading that has nothing under it';
     like words_of( at( $mine, '.page-help' ) ), qr/Use it in headings and sentences, not inside a form\./, 'and where a value may not stand';
     open_page( $mine, $FRONT );
-    is_deeply headings(), [ 'Words we fill in', 'Ready-made parts (platform web components)', 'Your places and kinds of program' ], 'that of the front page';
+    is_deeply headings(), [ 'How to write', 'Words we fill in', 'Ready-made parts (platform web components)', 'Your places and kinds of program' ], 'that of the front page';
     my $help = words_of( at( $mine, '.page-help' ) );
     like $help, qr/You can add a line: location (?:old-hall|"The Annexe ") Shows only the programs at this place\. Your other places are listed below\. program-type/, 'each line to add stands apart';
     unlike $help, qr/``` program-list location/, 'and not in the block that is copied';
@@ -350,6 +351,82 @@ subtest 'the first save asks' => sub {
     send_form( $mine, open_page( $mine, $FRONT ), make_own => 1 );
     like said( $mine, 'status' ), qr/\AThis page was not changed\. Your own pages are shown from now on\./, 'a tick alone is told as what it is';
     is is_own(), 1, 'which it is';
+};
+
+subtest 'the question and the mistakes come in one answer' => sub {
+    start_again();
+    my $form  = open_page( $mine, $FRONT );
+    my $wrong = "# $MARK\n\n{{no.such}}\n\n$LIST";
+    my $back  = send_form( $mine, $form, source => $wrong );
+    text_kept_ok( $mine, $wrong, 'both' );
+    my @told = $mine->tx->res->dom->find('[role=alert]')->map( \&words_of )->each;
+    is scalar @told, 2, 'two things are told';
+    like $told[0], qr/\ANothing is saved\. Line 3, "\{\{no\.such\}\}": /, 'the mistake at the top';
+    is words_of( at( $mine, '[role=alert] + .form-group > #make_own' )->parent->previous ), 'Tick the box to use your own pages. Nothing is saved yet.', 'and the question right above its box';
+    is at( $mine, '#make_own' )->{'aria-describedby'}, at( $mine, '#make_own_asks' )->{id}, 'which it belongs to';
+    is_deeply [ sources(), is_own() ], [ [], 0 ], 'nothing is stored';
+
+    my $long = 'a' x 102_401;
+    send_form( $mine, $form, source => $long );
+    like said($mine), qr/This page is too long to read/, 'also of a text that is too long';
+    ok at( $mine, '#make_own_asks' ), 'with the question';
+};
+
+subtest 'text that may show otherwise is saved, with a hint' => sub {
+    start_again(1);
+    my $pasted = "\x{2022} $MARK\n\x{2022} clay\n\n    in a box\n\n$LIST";
+    my $back   = send_form( $mine, open_page( $mine, $FRONT ), source => $pasted );
+    like said( $mine, 'status' ), qr/\ASaved\. Everyone sees this now\./, 'it is saved';
+    is_deeply sources(), [$pasted], 'as it was typed';
+    is_deeply $mine->tx->res->dom->find('[data-hints] li')->map( \&words_of )->to_array, [
+        qq{Lines 1 to 2, "\x{2022} $MARK": These lines begin with \x{2022}. Begin each with - and a space to make a list.},
+        'Line 4, "in a box": This line begins with spaces or a tab, so it shows in a grey box. Take them out if you do not want that.',
+    ], 'and each hint has its lines';
+    send_form( $mine, $back, source => front('plain') );
+    ok !at( $mine, '[data-hints]' ), 'a text without any has none';
+};
+
+# A text that is refused is read like one that is stored. The limiter is switched off for the other subtests.
+subtest 'a tenant may press Save twenty times in a minute' => sub {
+    local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 0;
+    local $Registry::Middleware::RateLimit::WINDOW_SECONDS = 600;    # no minute ends in the middle, however slow the machine
+    start_again(1);
+    my $reads  = 0;
+    my $read_p = Registry::PageReader->can('read_p');
+    no warnings 'redefine';
+    local *Registry::PageReader::read_p = sub (@args) { $reads++; return $read_p->(@args) };
+    my $form  = open_page( $mine, $FRONT );
+    my $wrong = "# $MARK {{no.such}}\n\n$LIST";
+    for my $press ( 1 .. 20 ) { send_form( $mine, $form, source => $press == 20 ? front('stored') : $wrong ) }
+    my $before = $reads;
+    cmp_ok $before, '>=', 20, 'each is read';
+
+    my $told = 'Save was pressed too often on your site within a minute, so nothing is saved. Wait a minute, and press Save again. Your text is still in the box.';
+    for my $text ( $wrong, front('right') ) {
+        send_form( $mine, $form, source => $text );
+        is said($mine), $told, 'the next is told to wait';
+        text_kept_ok( $mine, $text, 'who waits' );
+    }
+    is $reads, $before, 'and is not read';
+    is scalar sources()->@*, 1, 'nor stored';
+    send_form( $mine, $form, source => $wrong, _must_wait => 0 );
+    is said($mine), $told, 'and no form says that it need not wait';
+    send_form( $mine, $form, source => 'a' x 600_000 );
+    like said($mine), qr/\AWhat you sent is too long to show here, and nothing is saved\./, 'a text that is too long to come back is told that';
+
+    # Nothing else is held up. Another tenant's saves are in page-preview.t, where one application serves two.
+    open_page( $mine, $FRONT );
+    is words_of( visit()->at('main') ) =~ /$MARK stored/ ? 1 : 0, 1, 'visitors see the page';
+
+    local $Registry::Middleware::RateLimit::WINDOW_SECONDS = 0;
+    send_form( $mine, open_page( $mine, $FRONT ), source => front('later') );
+    like said( $mine, 'status' ), qr/\ASaved\./, 'after the minute it is saved';
+};
+
+subtest 'who sees a page that not everyone can open' => sub {
+    start_again(1);
+    send_form( $mine, open_page( $mine, $DETAILS ), source => details('ours') );
+    like said( $mine, 'status' ), qr/\ASaved\. Staff and admins see this now\./, 'is said after a save';
 };
 
 subtest 'the question names the pages that come back' => sub {

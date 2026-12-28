@@ -457,7 +457,7 @@ subtest 'putting back asks before pages are shown' => sub {
     ok form_for( 'put-back', $newest ), 'and can be answered';
 
     history( $FRONT, revision => $old );
-    is form_for( 'put-back', $old )->{words}, $form->{words}, 'the page of the version asks the same';
+    is 'Tick the box to use your own pages. Nothing is put back yet. ' . form_for( 'put-back', $old )->{words}, $form->{words}, 'the page of the version asks the same';
 
     send_form( $form, make_own => 1 );
     is said('status'), 'Version 1 is put back as version 3. Everyone sees this now. See the page', 'with the tick it is put back';
