@@ -20,6 +20,7 @@ use Test::Registry::Async;
 use Test::Registry::MinionDown qw( minion_down );
 use Registry::DAO::Payment;
 use Registry::DAO::WorkflowRun;
+use Registry::DAO::WorkflowRunStep;
 use Registry::Service::Stripe;
 use Mojo::Promise;
 
@@ -224,6 +225,59 @@ subtest 'a line refund that fails on the return is driven again until it is made
     is $refunds[-1]{amount}, 10000, "the driver refunds Sib's line";
     is Registry::DAO::Payment->find( $db, { id => $payment->id } )->refunded_cents, 10000, 'and it is recorded';
     is step_of($run), 'done', 'the run goes on to done';
+};
+
+subtest 'a return that comes after the run is finished still reaches the payment step' => sub {
+    my ( $run, $payment ) = run_awaiting_payment();
+    my $address = "/session-checkout/@{[ $run->id ]}";
+    my $intent  = $payment->stripe_payment_intent_id;
+    my $rows    = sub { [ map { join ' ', $_->step, $_->outcome } Registry::DAO::WorkflowRunStep->of_run( $db, $run->id )->@* ] };
+    no warnings 'redefine';
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = succeeded($payment);
+
+    $t->get_ok("$address/payment?payment_intent=$intent")->status_is(302);
+    for my $what ( 'where only the last page is left', 'which is over' ) {
+        $db->update( 'workflow_runs', { latest_step_id => Registry::DAO::WorkflowRun->find( $db, { id => $run->id } )->workflow($db)->last_step($db)->id }, { id => $run->id } )
+            if $what eq 'which is over';
+        my $before = $rows->();
+        $t->get_ok("$address/payment?payment_intent=$intent")->status_is(302)->header_is( Location => "$address/done", "a run $what: the parent is sent to its last page" );
+        is_deeply $rows->(), [ @$before, 'payment stayed' ], 'by the step, which was given the return';
+    }
+    is scalar( my @made = Registry::DAO::Entitlement->created_by_payment( $db, $payment->id ) ), 1, 'and the cart is booked once';
+};
+
+# The error page as production shows it.
+subtest 'a return that dies shows the error page' => sub {
+    local $ENV{MOJO_SECRET} = 'payment-return-test-secret';
+    my $live = Test::Registry::Mojo->new( Registry->new( mode => 'production' ) );
+    $live->ua->max_redirects(0);
+    $live->app->log->level('debug');    # the access line has the reference
+    authenticate_as( $live, $parent );
+
+    # The step that takes the return, and one that is passed over after it, once the money is in.
+    for my $dies (qw( payment complete )) {
+        my ( $run, $payment ) = run_awaiting_payment();
+        my $intent = $payment->stripe_payment_intent_id;
+        no warnings 'redefine';
+        local *Registry::Service::Stripe::retrieve_payment_intent_async = succeeded($payment);
+
+        $db->query(qq{CREATE FUNCTION cold_kiln() RETURNS trigger LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'the kiln is cold'; END \$\$});
+        $db->query("CREATE TRIGGER cold_kiln BEFORE INSERT ON workflow_run_steps FOR EACH ROW WHEN (NEW.step = '$dies' AND NEW.outcome = 'moved') EXECUTE FUNCTION cold_kiln()");
+        my $log = '';
+        open my $handle, '>', \$log or die "cannot open scalar handle: $!";
+        $live->app->log->handle($handle);
+        $live->get_ok("/session-checkout/@{[ $run->id ]}/payment?payment_intent=$intent")->status_is( 500, "$dies dies" );
+        $db->query('DROP FUNCTION cold_kiln CASCADE');
+
+        $live->text_is( '.error-page h1' => 'Something went wrong', 'the error page' )
+          ->element_exists( '.error-page a.btn[href]', 'with a way home' )
+          ->text_like( '.error-page .error-reference code' => qr/\S/, 'and a reference to quote' )
+          ->content_unlike( qr/kiln/, 'but not what it died of' );
+        like $log, qr/Workflow step failed: [^\n]*the kiln is cold/, 'which is logged';
+        my $reference = $live->tx->res->dom->at('.error-reference code');
+        like $log, qr/\Q@{[ $reference ? $reference->text : 'no reference' ]}\E/, 'under that reference';
+        is Registry::DAO::Payment->find( $db, { id => $payment->id } )->status, 'completed', 'and the payment is kept';
+    }
 };
 
 done_testing();

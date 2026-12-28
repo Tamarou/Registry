@@ -356,7 +356,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                 sub ($settled) { $self->_render_step_result( $step, $settled ) },
                 sub ($error) {
                     $self->app->log->error("Workflow step failed: $error");
-                    $self->render( text => 'Workflow error', status => 500 );
+                    $self->reply->exception($error);
                 },
             )->finally( sub { undef $tx } );
         }

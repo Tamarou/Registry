@@ -523,6 +523,44 @@ subtest 'a step that wants a retry queues one job' => sub {
     is $jobs->($run), 2, 'queues one of its own';
 };
 
+# A run of a change that was refused, which stands on this step.
+my sub refused_change ($stands_on) {
+    my $run = runner_of($ada)->create_run( workflow_named('entitlement-change') );
+    $db->update( 'workflow_runs', { latest_step_id => $run->workflow($db)->get_step( $db, { slug => $stands_on } )->id }, { id => $run->id } );
+    $run = Registry::DAO::WorkflowRun->find( $db, { id => $run->id } );
+    $run->update_data( $db, { change_refused => 'no room' } );
+    return $run;
+}
+my $RETURN = { page => undef, is_return => 1 };
+
+subtest 'a late return from Stripe reaches its step' => sub {
+    my $sent = { payment_intent_id => 'pi_late' };
+
+    # The card form was still open when the change was refused.
+    my $over   = refused_change('done');
+    my $result = settle( answer( $over, 'pay', $sent, $RETURN ) );
+    is_deeply [ $result->kind, $result->not_taken ], [ 'finished', undef ], 'a run that is over';
+    is_deeply recorded($over), ['pay stayed'], 'its step got the return';
+    ok( Registry::DAO::WorkflowRun->find( $db, { id => $over->id } )->completed($db), 'and it is still over' );
+
+    # For any other step the word changes nothing.
+    my $run = at_two();
+    is answer( $run, 'one', {}, $RETURN )->not_taken, 'elsewhere', 'a step that takes no payment gets nothing by it';
+};
+
+subtest 'a step that is passed over and dies later queues one job' => sub {
+    my $run = refused_change('hold-target');
+    $db->query(q{CREATE FUNCTION cold_kiln() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the kiln is cold'; END $$});
+    $db->query(q{CREATE TRIGGER cold_kiln BEFORE INSERT ON workflow_run_steps FOR EACH ROW WHEN (NEW.step = 'complete-change' AND NEW.outcome = 'moved') EXECUTE FUNCTION cold_kiln()});
+    my $result = answer( $run, 'pay', {} );
+    for ( 1 .. 5 ) { Mojo::IOLoop->timer( 0.01 => sub { } ); Mojo::IOLoop->one_tick }
+    $db->query('DROP FUNCTION cold_kiln CASCADE');
+
+    is $result->step->slug, 'complete-change', 'the run waits at the step that is passed over';
+    is_deeply recorded($run), [ 'pay moved', 'complete-change failed' ], 'whose promise is rejected';
+    is scalar( grep { $_->{args}[0]{run_id} eq $run->id } $app->minion->backend->list_jobs( 0, 100, { tasks => ['continue_workflow_run'] } )->{jobs}->@* ), 1, 'one job goes on with it';
+};
+
 subtest 'whoever submits too often must wait' => sub {
     local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 0;
     local $Registry::Middleware::RateLimit::WINDOW_SECONDS = 600;    # no minute ends in the middle
