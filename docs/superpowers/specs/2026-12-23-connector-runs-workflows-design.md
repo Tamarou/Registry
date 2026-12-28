@@ -116,7 +116,7 @@ A step comes back as structured data:
 
 ```json
 { "run": "7f7e…", "workflow": "offer-publishing", "step": "refund-policy",
-  "position": "6 of 10", "text": "Refund policy. When a booking can be refunded…",
+  "state": 5, "position": "6 of 10", "text": "Refund policy. When a booking can be refunded…",
   "fields": [
     { "name": "refund", "label": "Refund", "type": "choice", "required": true,
       "choices": [ { "value": "none", "label": "None" },
@@ -165,12 +165,15 @@ A step comes back as structured data:
 
 ### Submitting
 
-`submit_step` takes the run, the step's slug and an object of answers.
+`submit_step` takes the run, the step's slug, an object of answers, and `state`:
+a number that every answer about a run gives, which says how many of its steps
+were processed by then. So a call that is sent twice is known, also at a step
+that stays.
 
 1. The person must be the one who started the run, and must pass the same gate
    as a browser request, checked again on every call.
-2. The step named must be the one the run is waiting on. Otherwise nothing is
-   submitted and the answer says where the run stands.
+2. The step named must be the one the run is waiting on, and `state` the number it
+   has now. Otherwise nothing is submitted and the answer says where the run stands.
 3. The form is rendered again. An answer for a field it does not have, or a
    value that is not one of its choices, is refused by name. This is stricter
    than the screens: a browser can post any field.
