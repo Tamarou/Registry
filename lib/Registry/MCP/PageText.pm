@@ -18,7 +18,7 @@ my $PRIVATE  = q{[hidden: a person's details]};
 my $TOO_DEEP = 'This page cannot be read here, because its elements are nested too deeply.';
 
 # Mojo::DOM makes elements below level 512 siblings of the one around them, and
-# their end tags then close what is further out. What is private would get out so.
+# their end tags then close what is further out. What is hidden would get out so.
 my $MAX_DEPTH = 500;
 my $MAX_PART  = 20_000;    # characters
 
@@ -36,8 +36,16 @@ my %BLOCK   = map { $_ => 1 } qw(
 );
 my %TYPE = ( ( map { $_ => $_ } qw( number date time email ) ), range => 'number' );    # every other is text
 
+# How Mojo::DOM finds a tag in HTML, and an attribute in a tag: in a quoted value
+# there may be a "<" or ">". Elements of raw text hold no tags, and those that are
+# empty have no end.
+my $ATTRIBUTE = qr{([^<>=\s/0-9.\-][^<>=\s/]*+|/)(?:\s*=\s*(?:(["'])(?s:.*?)\g{-1}|[^>\s]*+))?+\s*+};
+my $TAG       = qr{<(/\s*+)?+([^<>\s/0-9.\-][^<>\s/]*+)\s*+(?:=\s*+)?+((?:$ATTRIBUTE)*+)>};
+my %RAW       = map { $_ => 1 } qw( script style title textarea );
+my %EMPTY     = map { $_ => 1 } qw( area base br col embed hr image img input keygen link menuitem meta param source track wbr );
+
 sub read ( $class, $html, $opt ) {
-    my $dom  = Mojo::DOM->new( $html // '' );    # holds the tree, whose own links up are weak
+    my $dom  = Mojo::DOM->new( _empty_private( $html // '' ) );    # holds the tree, whose own links up are weak
     my $page = {
         gone    => {},    # what is not read at all, by address: the line that stands for it, or ''
         dropped => {},    # labels and legends, which say nothing without their control
@@ -49,6 +57,13 @@ sub read ( $class, $html, $opt ) {
     for my $control ( @{ $page->{controls} } ) {
         my $form = delete $control->{form};    # each would keep the other in memory
         push @{ $form->{controls} }, $control if $form;
+
+        # Of the radios with one name a browser leaves the last ticked, whatever else is said of it.
+        if ( $form && $control->{kind} eq 'radio' && $control->{is_checked} ) {
+            my $last = \$form->{checked}{ $control->{attr}{name} // '' };
+            $$last->{is_checked} = 0 if $$last;
+            $$last = $control;
+        }
         $page->{dropped}{ refaddr $_ } = 1 for _labels( $page, $control );
     }
 
@@ -84,7 +99,7 @@ sub read ( $class, $html, $opt ) {
 # Part $n of $text, and how many there are. Without $n it is the first, and the
 # text of a part that is not there is undef. Parts are cut between lines, and a
 # line that is longer than a part at a space, or where it must be.
-sub part ( $class, $text, $n ) {
+sub part ( $class, $text, $n = undef ) {
     $n //= 1;
     my ( $at, $length, $in_line, @parts ) = ( 0, length $text, 0 );
     while ( $at < $length || !@parts ) {
@@ -126,8 +141,48 @@ sub _is_hidden ( $tag, $attr ) {
 
 sub _loads_itself ($attr) { return ( $attr->{'hx-trigger'} // '' ) =~ /(?:\A|,)\s*load(?=[\s,\[]|\z)/ }
 
+# The HTML with nothing in its private elements. A parser ends some elements where
+# another starts, a <p> at a <div>, and what follows would then stand outside. So
+# this is done in the text: an element goes on to the end tag that belongs to it,
+# counting those of its name, or to the end of the page. What stays in it are the
+# tags that may be a private answer to a question of the form (see _withheld).
+sub _empty_private ($html) {
+    return $html unless $html =~ /data-private/i;
+    my ( $out, $from, $name, $depth, %unclosed ) = ( '', 0 );
+    pos($html) = 0;
+    while ( $html =~ /\G[^<]*+(?=<)/gc ) {
+        my $at = pos $html;
+        next if !$unclosed{comment} && $html =~ /\G<!--(?:-?|.*?--!?)>/gcs;
+        $unclosed{comment} = 1 if substr( $html, $at, 4 ) eq '<!--';
+        next if $html =~ /\G<[!?][^>]*+>/gc;
+        if ( $html !~ /\G$TAG/gc ) { pos($html) = $at + 1; next }
+        my ( $is_end, $tag, $attributes ) = ( defined $1, lc $2, $3 );
+        my $end = pos $html;
+
+        if ( defined $name ) {
+            $out .= substr $html, $at, $end - $at if !$is_end && $tag eq ( $name eq 'optgroup' ? 'option' : 'input' );
+            $depth += $is_end ? -1 : 1 if $tag eq $name;
+            ( $name, $from ) = ( undef, $at ) unless $depth;
+        }
+        elsif ( !$is_end && !$EMPTY{$tag} && _is_marked($attributes) ) {
+            $out .= substr $html, $from, $end - $from;
+            ( $name, $depth ) = ( $tag, 1 );
+        }
+
+        next if $is_end || !$RAW{$tag} || $unclosed{$tag};
+        $unclosed{$tag} = 1 unless $html =~ m{\G.*?(?=</$tag[\s/>])}gcsi;
+    }
+    return defined $name ? "$out</$name>" : $out . substr $html, $from;
+}
+
+sub _is_marked ($attributes) {
+    return 0 unless $attributes =~ /data-private/i;
+    while ( $attributes =~ /\G$ATTRIBUTE/gc ) { return 1 if lc $1 eq 'data-private' }
+    return 0;
+}
+
 # Marks every private element before anything else is read. Returns the element to
-# read, or undef when elements are nested so deeply that one could get out of it.
+# read, or undef when elements are nested too deeply for the parser.
 sub _take_out_private ( $page, $root ) {
     my ( %found, $too_deep );
     my $walk = sub ( $walk, $node, $depth, $is_private ) {
@@ -158,7 +213,11 @@ sub _collect ( $page, $node, $in ) {
     no warnings 'recursion';
     for my $child ( grep { $_->[0] eq 'tag' } _children($node) ) {
         my ( undef, $tag, $attr ) = @$child;
-        next if $INERT{$tag} || exists $page->{gone}{ refaddr $child };
+        next if $INERT{$tag};
+        if ( exists $page->{gone}{ refaddr $child } ) {
+            push @{ $page->{controls} }, _withheld( $page, $child, $in );
+            next;
+        }
 
         my %in = %$in;
         $in{is_unseen} ||= _is_hidden( $tag, $attr );
@@ -181,10 +240,13 @@ sub _collect ( $page, $node, $in ) {
             push @{ $page->{label}{ $attr->{for} } }, $child if length( $attr->{for} // '' );
         }
         elsif ( $tag eq 'fieldset' || ( $attr->{role} // '' ) =~ /\A(?:radio)?group\z/ ) {
-            $in{group} = { attr => $attr, around => $in{group}, depth => 1 + ( $in{group} ? $in{group}{depth} : 0 ) };
-            $in{is_disabled} ||= exists $attr->{disabled};
+            $in{group} = { node => $child, is_disabled => $in{is_disabled}, attr => $attr, around => $in{group}, depth => 1 + ( $in{group} ? $in{group}{depth} : 0 ) };
+            $in{is_disabled} ||= $tag eq 'fieldset' && exists $attr->{disabled};
         }
-        elsif ( $tag eq 'legend' && $in{group} ) { $in{group}{legend} //= $child }
+        elsif ( $tag eq 'legend' && $in{group} && !$in{group}{legend} ) {
+            $in{group}{legend} = $child;
+            $in{is_disabled} = $in{group}{is_disabled} if $in{group}{node} == $node;    # a fieldset does not disable its own
+        }
         elsif ( $tag eq 'form' ) {
             push @{ $page->{forms} }, $in{form} = { attr => $attr, box => $in{box}, controls => [] };
             $page->{form_id}{ $attr->{id} } //= $in{form} if length( $attr->{id} // '' );
@@ -201,6 +263,14 @@ sub _collect ( $page, $node, $in ) {
     return;
 }
 
+# The ticked radios and checkboxes in a private element: they are what a browser
+# would send, so the question they answer must not seem to have another answer.
+sub _withheld ( $page, $node, $in ) {
+    my @controls = $node->[1] eq 'input' ? _control( $page, $node, $in ) : ();
+    push @controls, map { _withheld( $page, $_, $in ) } grep { $_->[0] eq 'tag' } _children($node);
+    return map { { %$_, is_private => 1 } } grep { $_->{is_checked} } @controls;
+}
+
 sub _control ( $page, $node, $in ) {
     my ( undef, $tag, $attr ) = @$node;
     my $type = lc( $attr->{type} // '' );
@@ -213,6 +283,7 @@ sub _control ( $page, $node, $in ) {
     return {
         node => $node, attr => $attr, kind => $kind, type => $TYPE{$type} // 'text',
         heading     => $page->{heading},
+        is_checked  => ( $kind eq 'radio' || $kind eq 'checkbox' ) && exists $attr->{checked},
         is_disabled => $in->{is_disabled} || exists $attr->{disabled},
         %$in{qw( form group label is_unseen )},
     };
@@ -228,7 +299,7 @@ sub _fields ( $page, $form ) {
         my ( $name, $kind ) = ( $control->{attr}{name}, $control->{kind} );
         next if $kind eq 'none';
         if ( $kind eq 'hidden' || $control->{is_unseen} || ( $kind =~ /\A(?:text|textarea)\z/ && exists $control->{attr}{readonly} ) ) {
-            push @hidden, map { { name => $name, value => $_ } } _sent( $page, $control );
+            push @hidden, map { { name => $name, defined ? ( value => $_ ) : ( withheld => 1 ) } } _sent( $page, $control );
         }
         elsif ( $kind =~ /\A(?:radio|checkbox|button)\z/ ) {
             push @groups, $group{$kind}{$name} = [] unless $group{$kind}{$name};
@@ -236,6 +307,9 @@ sub _fields ( $page, $form ) {
         }
         else { push @groups, [$control] }
     }
+    @groups = grep {
+        any { !$_->{is_private} } @$_
+    } @groups;
     my $has_plain_button = any { $_->{kind} eq 'button' && !$_->{is_disabled} && !length( $_->{attr}{name} // '' ) } @{ $form->{controls} };
     my @fields = map { _field( $page, $_, $has_plain_button ) } @groups;
 
@@ -252,6 +326,9 @@ sub _fields ( $page, $form ) {
 
 # One field, of one control or of several radios, checkboxes or buttons with one name.
 sub _field ( $page, $controls, $has_plain_button ) {
+    my @sent    = map { _sent( $page, $_ ) } @$controls;
+    my $is_one  = @$controls == 1;
+    $controls   = [ grep { !$_->{is_private} } @$controls ];
     my $control = $controls->[0];
     my $attr    = $control->{attr};
     my $kind    = $control->{kind};
@@ -259,22 +336,22 @@ sub _field ( $page, $controls, $has_plain_button ) {
 
     if ( $kind eq 'select' ) {
         my $options = _options( $page, $control->{node} );
-        my @sent    = _sent( $page, $control );
-        $field{choices} = [ map { { value => $_->{value}, label => $_->{label} } } grep { !$_->{is_disabled} } @$options ];
+        $field{choices} = [ map { { value => $_->{value}, label => $_->{label} } } grep { !$_->{is_disabled} && !$_->{is_private} } @$options ];
         @field{qw( type value )} = exists $attr->{multiple} ? ( 'choices', \@sent ) : ( 'choice', $sent[0] );
     }
     elsif ( $kind eq 'text' || $kind eq 'textarea' ) {
-        @field{qw( type value )} = ( $control->{type}, _sent( $page, $control ) );
+        @field{qw( type value )} = ( $control->{type}, $sent[0] );
         $field{type} = 'text' if $kind eq 'textarea';
     }
     else {
         $field{choices} = [ map { { value => _value($_), label => _label( $page, $_ ) // _value($_) } } @$controls ];
-        my @sent = map { _sent( $page, $_ ) } @$controls;
         @field{qw( type value )} = $kind eq 'checkbox' ? ( 'choices', \@sent ) : ( 'choice', $sent[-1] );
         $field{required} = $has_plain_button ? 0 : 1 if $kind eq 'button';
         @field{qw( type value )} = ( 'yes_no', $sent[0] )
-            if $kind eq 'checkbox' && @$controls == 1 && _value($control) =~ /\A(?:1|on|yes)\z/;
+            if $kind eq 'checkbox' && $is_one && _value($control) =~ /\A(?:1|on|yes)\z/;
     }
+
+    @field{qw( value withheld )} = ( undef, 1 ) if any { !defined } @sent;
 
     my $is_group = $kind eq 'radio' || ( $kind eq 'checkbox' && $field{type} ne 'yes_no' ) || ( $kind eq 'button' && @$controls > 1 );
     $field{label} = $is_group ? _question( $page, $controls ) : _label( $page, $control );
@@ -291,35 +368,40 @@ sub _value ($control) {
     return exists $attr->{value} ? $attr->{value} // '' : $control->{kind} eq 'button' ? '' : 'on';
 }
 
-# The values that a browser would send for a control as the page has it. That of a
-# button depends on which is pressed, so there is none.
+# The values that a browser would send for a control as the page has it, with undef
+# for one that is private. That of a button depends on which is pressed, so there is
+# none.
 sub _sent ( $page, $control ) {
     my ( $kind, $attr ) = @$control{qw( kind attr )};
     return () if $kind eq 'button';
-    return exists $attr->{checked} ? _value($control) : () if $kind eq 'radio' || $kind eq 'checkbox';
+    return !$control->{is_checked} ? () : $control->{is_private} ? undef : _value($control) if $kind eq 'radio' || $kind eq 'checkbox';
     return join( '', map { $_->[1] } grep { $_->[0] eq 'text' } _children( $control->{node} ) ) =~ s/\A\r?\n//r if $kind eq 'textarea';
+    return ( $attr->{value} // '' ) =~ s/[\r\n]+//gr if $kind eq 'text';
     return $attr->{value} // '' if $kind ne 'select';
 
     my $options = _options( $page, $control->{node} );
     my @chosen  = grep { $_->{is_chosen} } @$options;
     if ( !exists $attr->{multiple} ) {
-        @chosen = @chosen ? $chosen[-1] : first { !$_->{is_disabled} } @$options;
+        my $is_list = ( $attr->{size} // '' ) =~ /\A\s*([0-9]+)/ && $1 > 1;
+        @chosen = @chosen ? $chosen[-1] : $is_list ? () : first { !$_->{is_disabled} } @$options;
     }
-    return map { $_->{value} } grep { defined && !$_->{is_disabled} } @chosen;
+    return map { $_->{is_private} ? undef : $_->{value} } grep { defined && !$_->{is_disabled} } @chosen;
 }
 
-sub _options ( $page, $node, $is_disabled = 0 ) {
+sub _options ( $page, $node, $is_disabled = 0, $is_private = 0 ) {
     my @options;
-    for my $child ( grep { $_->[0] eq 'tag' && !exists $page->{gone}{ refaddr $_ } } _children($node) ) {
-        my $attr = $child->[2];
-        my $off  = $is_disabled || exists $attr->{disabled};
-        if ( $child->[1] eq 'optgroup' ) { push @options, @{ _options( $page, $child, $off ) } }
+    for my $child ( grep { $_->[0] eq 'tag' } _children($node) ) {
+        my $attr    = $child->[2];
+        my $is_gone = $is_private || exists $page->{gone}{ refaddr $child };
+        my $off     = $is_disabled || exists $attr->{disabled};
+        if ( $child->[1] eq 'optgroup' ) { push @options, @{ _options( $page, $child, $off, $is_gone ) } }
         elsif ( $child->[1] eq 'option' ) {
             my $text = _plain( $page, $child );
             push @options, {
                 value => exists $attr->{value} ? $attr->{value} // '' : $text,
                 label => length( $attr->{label} // '' ) ? _clean( $attr->{label} ) : $text,
                 is_chosen => exists $attr->{selected}, is_disabled => $off,
+                is_private => $is_gone || ( !exists $attr->{value} && index( $text, $PRIVATE ) >= 0 ),
             };
         }
     }

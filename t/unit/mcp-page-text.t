@@ -113,12 +113,61 @@ subtest 'a private element is taken out with its fields' => sub {
     is text_of('<div hidden data-private>Zoe</div><nav><p data-private>Zoe</p></nav>End'), "$PRIVATE\nEnd", 'also when it is hidden';
     is text_of('<div data-private><div data-private>Zoe</div>Zoe</div>End'), "$PRIVATE\nEnd", 'one in another is one';
 
-    # Mojo::DOM makes siblings of elements that are nested too deeply, and their end tags then close what is around them.
-    my $deep = page( '<div data-private>' . '<div>' x 600 . 'Zoe' . '</div>' x 600 . 'Zoe</div><p>End</p>'
-            . qq{<form method="POST" action="$ACTION"><input name="a" value="Zoe"></form>} );
-    unlike explain_all($deep), qr/Zoe/, 'nothing gets out of it by deep nesting';
-    is $deep->{text}, 'This page cannot be read here, because its elements are nested too deeply.', 'and the text says why it is short';
+    # A parser ends a <p> at the next block, and an <a> or <li> with it, so the rest would stand outside.
+    my @blocks = ( map { "<$_>ZOE</$_>" } qw( div p h2 pre section article aside blockquote address details dialog figure footer header hr main menu nav x-new ) );
+    push @blocks, '<ul><li>ZOE</li></ul>', '<ol><li>ZOE', '<dl><dt>ZOE<dd>ZOE</dl>', '<table><tr><td>ZOE</table>', '<fieldset><legend>ZOE</legend><input name="z" value="ZOE"></fieldset>',
+        '<li>ZOE</li>', '<div>ZOE', '<p>ZOE', '<div><div>ZOE</div>', '<b>ZOE<div>ZOE</div>', 'x</div>ZOE', '<div>' x 600 . 'ZOE' . '</div>' x 600 . 'ZOE',
+        '<!-- </p></a></li></div> -->ZOE', '<b title="</p></a></li></div>">ZOE</b>', '<script>"</p></a></li></div>"</script>ZOE', '<textarea></p></a></li></div></textarea><div>ZOE</div>';
+    my %around = ( 'a <p>' => [ '<p %s>x', '</p>' ], ( map { my $in = $_; ( "<$in> in a <p>" => [ "<p>Hi <$in %s>x", "</$in></p>" ] ) } qw( a b span label em ) ),
+        'a <div>' => [ '<div %s>x', '</div>' ], '<li>' => [ '<ul><li %s>x', '</li></ul>' ], '<td>' => [ '<table><tr><td %s>x', '</td></tr></table>' ] );
+    for my $where ( sort keys %around ) {
+        my ( $open, $close ) = @{ $around{$where} };
+        for my $mark ( 'data-private', 'title="a > b" DATA-PRIVATE="1" class=x' ) {
+            my @out = grep { my $page = page( sprintf( $open, $mark ) . $_ . $close . '<p>End</p>' ); $where eq 'a <div>' && /^x<\/div>/ ? 0 : explain_all($page) =~ /ZOE/ } @blocks;
+            is_deeply \@out, [], "no block gets out of $where with $mark";
+        }
+        my $page = page( sprintf( $open, 'data-private' ) . "<div>ZOE</div>$close<p>End</p>" );
+        like $page->{text}, qr/End\z/, 'and what comes after it stays';
+    }
+    is text_of('<!--><p data-private>x<div>ZOE</div></p><!-- -->End'), "$PRIVATE\nEnd", 'also after an empty comment';
+    unlike text_of($_), qr/ZOE/, "one that is never closed hides what follows: $_" for '<p data-private>x<div>ZOE</div>ZOE', '<p>Hi <a data-private>x<div>ZOE</div></p>ZOE';
+    is text_of('<p>a<br data-private>b</p><p title="data-private">c</p><p>&lt;p data-private&gt;d</p><!-- <p data-private> --><p>e</p>'),
+        "a\n${PRIVATE}\nb\nc\n<p data-private>d\ne", 'and what only looks like the mark, or holds nothing, hides nothing more';
+
+    is text_of( '<div>' x 600 . 'Zoe' ), 'This page cannot be read here, because its elements are nested too deeply.', 'a page that no parser keeps in order says why it is not read';
     like text_of( '<div>' x 400 . 'Deep' ), qr/Deep/, 'a page of 400 levels is read';
+};
+
+subtest 'a value that is private is withheld' => sub {
+    my $secret = 'data-private value="5"';
+    my $six    = [ { value => '6', label => 'Six' } ];
+    my %select = (
+        'chosen'                   => qq{<option $secret selected>ZOE</option><option value="6">Six</option>},
+        'the first of none chosen' => qq{<option $secret>ZOE</option><option value="6">Six</option>},
+        'in a private group'       => qq{<optgroup data-private label="ZOE"><option value="5" selected>ZOE</option></optgroup><option value="6">Six</option>},
+        'known by its text alone'  => q{<option selected>5 <b data-private>ZOE</b></option><option value="6">Six</option>},
+    );
+    for my $what ( sort keys %select ) {
+        is_deeply field_of(qq{<label for="s">Who</label><select id="s" name="s">$select{$what}</select>}),
+            { name => 's', label => 'Who', type => 'choice', required => 0, value => undef, withheld => 1, choices => $six }, "an option, $what: no other takes its place";
+        is_deeply form_of(qq{<div hidden><select name="s">$select{$what}</select></div>})->{hidden}, [ { name => 's', withheld => 1 } ], 'nor among the hidden';
+    }
+    is_deeply field_of(qq{<select name="s" multiple><option $secret selected>ZOE</option><option value="6" selected>Six</option></select>}),
+        { name => 's', label => undef, type => 'choices', required => 0, value => undef, withheld => 1, choices => $six }, 'one of several';
+    ok !exists field_of(qq{<select name="s"><option $secret>ZOE</option><option value="6" selected>Six</option></select>})->{withheld}, 'one that is not chosen withholds nothing';
+
+    for ( [ radio => 'choice' ], [ checkbox => 'choices' ] ) {
+        my ( $kind, $type ) = @$_;
+        my $six_box = qq{<label><input type="$kind" name="s" value="6"> Six</label>};
+        for my $box ( qq{<input type="$kind" name="s" $secret checked>}, qq{<div data-private><p>x<div><label>ZOE <input type="$kind" name="s" value="5" checked></label></div></div>} ) {
+            is_deeply field_of("$box$six_box"), { name => 's', label => undef, type => $type, required => 0, value => undef, withheld => 1, choices => $six }, "a $kind";
+            is_deeply form_of("<div hidden>$box$six_box</div>")->{hidden}, [ { name => 's', withheld => 1 } ], 'also where nobody sees it';
+        }
+        ok !exists field_of(qq{<input type="$kind" name="s" $secret>$six_box})->{withheld}, 'one that is not ticked withholds nothing';
+    }
+    is field_of(qq{<input type="checkbox" name="s" $secret><input type="checkbox" name="s" value="1" checked>})->{type}, 'yes_no', 'an unticked one that is private says nothing';
+    is field_of(qq{<input type="checkbox" name="s" $secret checked><input type="checkbox" name="s" value="1">})->{type}, 'choices', 'a box beside a private one is no yes or no';
+    is_deeply fields_of(qq{<div data-private><input type="radio" name="s" value="5" checked></div>}), [], 'a field that is private as a whole is gone';
 };
 
 subtest 'panels and filters are named' => sub {
@@ -179,8 +228,8 @@ subtest 'a form is the one that submits the step' => sub {
         'a page that is no step has no form';
     is_deeply [ @{ Registry::MCP::PageText->read( '<form method="POST"><input name="a"></form><form><input name="a"></form>', {} ) }{qw( forms filters )} ], [ [], [] ],
         'nor does one get those that a script sends';
-    is_deeply [ map { $_->{name} } @{ page( <<~HTML )->{forms}[0]{fields} } ], [qw( a c )], 'a control names its form when it stands outside it';
-        <form id="f" method="POST" action="$ACTION"><input name="a"><input name="b" form="g"></form><form id="g"></form><input name="c" form="f">
+    is_deeply [ map { $_->{name} } @{ page( <<~HTML )->{forms}[0]{fields} } ], [qw( a c )], 'a control names its form when it stands outside it, the first of that id';
+        <form id="f" method="POST" action="$ACTION"><input name="a"><input name="b" form="g"></form><form id="g"></form><form id="f"></form><input name="c" form="f">
         HTML
 };
 
@@ -237,6 +286,11 @@ subtest 'each kind of field' => sub {
 
     is fields_of('<h2>Schedule</h2><button name="confirm" value="1">Create program</button>')->[0]{label}, 'Create program', 'one named button alone is called by its own words';
 
+    is_deeply [ map { $_->{label} } @{ fields_of( '<fieldset><legend>Which?</legend>' . join '', map { qq{<input type="radio" name="$_" value="1">} } qw( a b ) ) } ],
+        [ 'Which?', 'Which?' ], 'but not when it is that legend already';
+    is field_of('<p id="h">Some help</p><input type="radio" name="n" value="1"><input type="radio" name="n" value="2" aria-describedby="h">')->{help}, 'Some help',
+        'the help of a group may be named by any of it';
+    is field_of('<label for="other">Of another <input name="n"></label>')->{label}, undef, 'a label that names another control is not that of the one in it';
     is_deeply [ map { $_->{label} } @{ fields_of( join '', map { qq{<fieldset><legend>$_</legend><label>Seats <input name="$_"></label><label>Notes $_ <input name="n$_"></label></fieldset>} } qw( Hall Annex ) ) } ],
         [ 'Hall: Seats', 'Notes Hall', 'Annex: Seats', 'Notes Annex' ], 'fields with the same label take their legend too';
 };
@@ -247,12 +301,25 @@ subtest 'a value is what a browser would send' => sub {
     is value_of('<optgroup disabled><option>0</optgroup><option>1'), '1', 'one in a disabled group is not enabled';
     is value_of('<option>1<option selected>2<option selected>3<option>4'), '3', 'the last chosen one';
     is value_of('<option value="1" disabled selected>1<option>2'), undef, 'nothing when the chosen one is disabled';
+    is field_of('<select name="n" size="3"><option>1</select>')->{value}, undef, 'nothing when it is a list of several lines';
+    is field_of('<select name="n" size="1"><option>1</select>')->{value}, '1', 'unlike one of a single line';
     is value_of(''), undef, 'nothing when there is none';
     is value_of('<option value>All'), '', 'an empty text for a value without one';
     is_deeply field_of('<select name="n" multiple><option>1</select>')->{value}, [], 'one that takes several gives none by itself';
     is field_of('<input type="radio" name="n" value="1"><input type="radio" name="n" value="2">')->{value}, undef, 'radios without a choice send nothing';
     is field_of('<input name="n">')->{value}, '', 'an empty input sends an empty text';
     is field_of('<input name="n" value="  a&amp;b &lt;i&gt;  # ">')->{value}, '  a&b <i>  # ', 'a value is not cleaned';
+
+    is field_of(qq{<input name="n" value="a\r\nb\nc">})->{value}, 'abc', 'an input drops line breaks';
+    is_deeply [ map { $_->{name} } @{ fields_of( <<~'HTML' ) } ], [qw( one five six )], 'what a disabled fieldset holds is not sent, but for its first legend';
+        <fieldset disabled><legend><input name="one"></legend><legend><input name="two"></legend><input name="three"></fieldset><fieldset disabled><div><legend><input name="four"></legend></div></fieldset>
+        <div role="group" disabled><input name="five"></div><input name="six">
+        <fieldset disabled><fieldset disabled><legend><input name="seven"></legend></fieldset></fieldset>
+        HTML
+    my $two = '<input type="radio" name="n" value="1" checked><input type="radio" name="n" value="2" checked';
+    is field_of("$two>")->{value}, '2', 'of two ticked radios the last';
+    is field_of("$two disabled>")->{value}, undef, 'also when it is disabled, and then none';
+    is_deeply form_of("<div hidden>$two></div>")->{hidden}, [ { name => 'n', value => '2' } ], 'also where nobody sees them';
 
     my $form = form_of( <<~'HTML' );
         <input name="off" value="1" disabled><fieldset disabled><input name="off_too" value="1"></fieldset><input value="no name">
@@ -294,6 +361,7 @@ subtest 'a long text comes in parts and a value is never cut' => sub {
     }
     is_deeply Registry::MCP::PageText->part( $_, undef ), { text => $_, part => 1, parts => 1 }, 'a short text is one part'
         for '', 'a line', 'x' x $MOST;
+    is Registry::MCP::PageText->part('a line')->{text}, 'a line', 'without a number it is the first';
     is_deeply Registry::MCP::PageText->part( 'a line', $_ ), { text => undef, part => $_, parts => 1 }, "there is no part $_" for 0, 2, -1, 'last', '1.5';
 
     my $lines = join "\n", map { "Line $_ " . 'é' x 90 } 1 .. 1_000;
@@ -386,6 +454,8 @@ subtest 'a hostile size costs no more than its length' => sub {
         '5,000 forms in one item'          => '<ul><li>' . 'Hall ' x 200 . form('<button>Edit</button>') x 5_000 . '</li></ul>',
         '5,000 fields that share a help'   => form( '<p id="h">' . 'x ' x 5_000 . '</p>' . '<input name="n" aria-describedby="h">' x 5_000 ),
         '5,000 labels of one name'         => form( '<label for="a">Hall</label><input id="a" name="n">' x 5_000 ),
+        'a private element of 20,000 tags' => '<p data-private>' . "<b>\x{e9}</b>" x 20_000 . '</p>',
+        '100,000 comments without an end'  => '<p data-private>Zoe</p>' . '<!-- ' x 100_000,
         '20,000 private elements'          => '<p data-private>Zoe</p>' x 20_000,
     );
     for my $what ( sort keys %page ) {
