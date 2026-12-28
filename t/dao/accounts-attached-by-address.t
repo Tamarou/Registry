@@ -31,6 +31,9 @@ my ($signup) = Registry::DAO::Workflow->find( $db, { slug => 'tenant-signup' } )
 my ($review) = $signup->get_step( $db, { slug => 'review' } );
 my ($offer)  = Registry::DAO::WorkflowSteps::TenantPayment::platform_offers_to_tenants($db)->@*;
 
+# More tenants are made here than a day has places for.
+$db->query( q{UPDATE resources SET limits = jsonb_set(limits, '{0,units}', '1000') WHERE name = 'new studio signup'} );
+
 # Presses the button of a signup's review page.
 my sub sign_up ( $slug, %data ) {
     my $run = Registry::DAO::WorkflowRun->create( $db, { workflow_id => $signup->id, data => {
@@ -61,23 +64,86 @@ subtest 'team members get accounts of their own' => sub {
     is_deeply $db->query( 'SELECT count(*) FROM tenant_users WHERE user_id = ?', $chris->id )->array, [0], 'who had the username belongs to no tenant';
 };
 
-subtest 'a typed username that is taken is refused' => sub {
-    my $before = count_users();
-    for my $data (
-        { admin_name => 'New', admin_email => 'new@one.example', admin_username => 'chris' },
-        { admin_name => 'New', admin_email => 'new@one.example', admin_username => ' chris ' },
-        { admin_name => 'New', admin_username => 'chris' },
-        { users => [ { name => 'New', email => 'new@one.example', username => 'chris' } ] },
-    ) {
-        my $result = sign_up( 'typedhouse', %$data );
-        is $result->{next_step}, $review->id, 'the review page stays';
-        is_deeply $result->{errors}, [q{The username 'chris' is taken. Please choose another one.}], 'and says so';
-        ok !Registry::DAO::Tenant->find( $db, { slug => 'typedhouse' } ), 'no tenant is made';
-        is count_users(), $before, 'and no account';
+# What the new tenant holds of its people: all of its own rows, by address, but for the id and the time.
+my sub copies ($slug) {
+    return { map { my $row = $_; delete $row->@{qw( id user_id created_at )}; ( $row->{email} => $row ) }
+        $db->query("SELECT * FROM $slug.users u JOIN $slug.user_profiles p ON p.user_id = u.id")->hashes->@* };
+}
+my sub copy_of ( $name, $email, $username, $role, $pending ) {
+    return { name => $name, email => $email, username => $username, user_type => $role, invite_pending => $pending, finances => 0,
+        map { $_ => undef } qw( passhash birth_date grade email_verified_at deactivated_at phone data ) };
+}
+
+subtest 'a typed username that is taken gets a number' => sub {
+    is sign_up( 'typedhouse', admin_name => 'New', admin_email => 'new@one.example', admin_username => ' chris ' )->{next_step}, 'complete';
+    like members('typedhouse')->[0][0], qr/\Achris\d+\z/;
+    is sign_up( 'freehouse', admin_name => 'New', admin_email => 'free@one.example', admin_username => 'My Name' )->{next_step}, 'complete';
+    is members('freehouse')->[0][0], 'My Name', 'a free one is kept as typed';
+    my $long = 'x' x 255;
+    is sign_up( "long$_", admin_name => 'New', admin_email => "long$_\@one.example", admin_username => $long )->{next_step}, 'complete', 'also the longest' for 1, 2;
+};
+
+subtest 'signup answers the same whether an address has an account or not' => sub {
+    make( 'known', 'known@old.example', phone => '555-1234', data => '{"private":"note"}', birth_date => '1980-01-01', grade => '5' );
+    $db->query( q{UPDATE users SET email_verified_at = now(), finances = true, deactivated_at = now(), passhash = 'x' WHERE username = 'known'} );
+    my ( $n, @answers ) = (0);
+    for my $email ( 'KNOWN@old.example', 'unknown@old.example' ) {
+        my %answer;
+        for my $username (qw( known free_one )) {
+            my $slug   = 'same' . ++$n;
+            my $result = sign_up( $slug, admin_name => 'Typed', admin_email => $email, admin_username => $username );
+            $answer{"admin $username"} = { ( map { $_ => $result->{$_} } qw( next_step errors tenant_created ) ), copy => copies($slug)->{$email} };
+            is_deeply $answer{"admin $username"}{copy}, copy_of( 'Typed', $email, $username, 'admin', 0 ), 'the tenant holds what was typed';
+        }
+        my $slug = 'same' . ++$n;
+        $answer{member} = [ sign_up( $slug, admin_name => 'Ada', admin_email => 'ada@one.example', admin_username => 'ada',
+            team_members => [ { name => 'Typed', email => $email, user_type => 'staff' } ] )->{next_step}, copies($slug)->{$email} ];
+        is_deeply $answer{member}[1], copy_of( 'Typed', $email, lc $email =~ s/\@.*//r, 'staff', 1 ), 'a member is not invited yet';
+        for my $wrong ( [ user_type => 'bogus' ], [ user_type => 'parent' ], [ name => 'x' x 256 ] ) {
+            push $answer{wrong}->@*, sign_up( 'wrong', admin_name => 'Typed', admin_email => $email, admin_username => 'known',
+                team_members => [ { name => 'Tim', email => 'tim@old.example', @$wrong } ] );
+        }
+        push $answer{wrong}->@*, sign_up( 'wrong', admin_name => 'Typed', admin_email => $email, admin_username => 'x' x 256 );
+        ok !( grep { !$_->{errors} } $answer{wrong}->@* ), 'what is wrong is refused';
+        delete $_->{copy} for grep { ref eq 'HASH' } values %answer;
+        pop $answer{member}->@*;
+        push @answers, \%answer;
     }
-    my $result = sign_up( 'typedhouse', admin_name => 'New', admin_email => 'new@one.example', admin_username => 'new_one' );
-    is $result->{next_step}, 'complete', 'another one is accepted' or diag explain $result;
-    is_deeply members('typedhouse'), [ [ 'new_one', 'new@one.example', 'admin' ] ];
+    is_deeply $answers[0], $answers[1];
+    is $db->query(q{SELECT phone FROM user_profiles WHERE email = 'known@old.example'})->array->[0], '555-1234', 'the account itself is as it was';
+};
+
+subtest 'who is attached can be sent an invitation' => sub {
+    my $tenant = Registry::DAO::Tenant->find( $db, { slug => 'same3' } );
+    my ($person) = $USER->find( my $there = $tenant->dao($db)->db, { email => 'known@old.example' } );
+    ok $person->invite_pending, 'nobody has told them yet';
+    ok $tenant->invite_user( $db, $person, 'Ada' ), 'the invitation goes out';
+    ok !$USER->find( $there, { id => $person->id } )->invite_pending, 'and now they are told';
+};
+
+subtest 'nobody is looked for before what was typed is found right' => sub {
+    my $before = count_users();
+    for my $email ( '', '  ' ) {
+        my $result = sign_up( 'emptyhouse', admin_name => 'Ada', admin_email => $email, admin_username => 'ada' );
+        is_deeply $result->{errors}, ['Give an email address for the administrator.'], "'$email' is no address";
+        $result = sign_up( 'emptyhouse', admin_name => 'Ada', admin_email => 'ada@one.example', team_members => [ { name => 'Tim', email => $email } ] );
+        is_deeply $result->{errors}, ['Give an email address for Tim.'], 'nor for a member';
+    }
+    is count_users(), $before;
+    is sign_up( 'rowhouse', admin_name => 'Ada', admin_email => 'ada@one.example', team_members => [ { name => '', email => '' } ] )->{next_step}, 'complete', 'an empty row is nobody';
+};
+
+subtest 'two accounts that differ only in capitals, and a third way to write it' => sub {
+    for ( [ 'two_a', 'two@one.example' ], [ 'two_b', 'Two@one.example' ] ) {
+        my $id = $db->insert( 'users', { username => $_->[0] }, { returning => 'id' } )->hash->{id};
+        $db->insert( 'user_profiles', { user_id => $id, email => $_->[1], name => $_->[0] } );
+    }
+    local $SIG{__WARN__} = sub { };    # that neither is used is logged
+    is sign_up( 'twohouse', admin_name => 'Tess', admin_email => 'TWO@one.example', admin_username => 'two_a' )->{next_step}, 'complete';
+    my ($made) = members('twohouse')->@*;
+    is $made->[1], 'TWO@one.example', 'nobody is found, so it gets an account';
+    unlike $made->[0], qr/\Atwo_[ab]\z/, 'with a free username';
+    is sign_up( 'twoteam', admin_name => 'Ada', admin_email => 'ada@one.example', team_members => [ { name => 'Tess', email => 'tWO@one.example' } ] )->{next_step}, 'complete', 'and so does a member';
 };
 
 subtest 'whoever has the address is attached, whatever username was typed' => sub {
@@ -95,7 +161,7 @@ subtest 'the role is the one chosen at signup, not that of the account elsewhere
         my %role = map { $_->[0] => $_->[2] } members("$was\_led")->@*;
         my %want = ( old_admin => 'staff', "old_$was" => 'admin', chris => 'admin' );
         is_deeply \%role, \%want, 'each has the role of the form';
-        is_deeply { $db->query("SELECT username, user_type FROM $was\_led.users")->arrays->map( sub { @$_ } )->@* }, \%want, 'and the same one in the schema of the tenant';
+        is_deeply { map { $_->[0] => $_->[1] } $db->query("SELECT r.username, u.user_type FROM $was\_led.users u JOIN users r ON r.id = u.id")->arrays->@* }, \%want, 'and the same one in the schema of the tenant';
     }
     is $USER->find( $db, { id => $old{$_}->id } )->user_type, $_, "the $_ account itself is as it was" for keys %old;
 };
@@ -120,7 +186,9 @@ subtest 'an account made in a checkout' => sub {
     my @warned;
     local $SIG{__WARN__} = sub { push @warned, @_ };
     my $result = $step->process( $db, { action => 'create_account', username => 'chris', name => 'Pat', email => 'pat@one.example' }, {} );
-    is_deeply $result, { errors => [q{The username 'chris' is taken. Please choose another one.}] };
+    my $said   = { errors => ['An account with that username or email already exists. Please log in instead.'] };
+    is_deeply $result, $said, 'a username that is taken';
+    is_deeply $step->process( $db, { action => 'create_account', username => $_, name => 'Pat', email => 'CHRIS@two.example' }, {} ), $said, "an address that is, with $_" for qw( chris free );
     is count_users(), $before, 'no account is made';
     is_deeply \@warned, [], 'and nothing is logged';
 };
@@ -150,7 +218,7 @@ subtest 'the first admin of the platform' => sub {
 subtest 'an account made in the schema of another tenant' => sub {
     make( 'dee', 'dee@one.example' );
     is $USER->username_for_email( $db, 'dee@x.example', schema => 'teamhouse' ), 'dee', 'is compared with the accounts there';
-    is $USER->username_for_email( $db, 'chris@x.example', schema => 'teamhouse' ), 'chris', 'and only with those';
+    is $USER->username_for_email( $db, 'chris@x.example', schema => 'freehouse' ), 'chris', 'and only with those';
     is $USER->username_for_email( $db, 'ada@x.example', schema => 'teamhouse' ), 'ada3';
 };
 

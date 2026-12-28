@@ -118,12 +118,17 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
         my $typed = trim( $filter->{email} );
         return unless length $typed;
         my @found = $class->list( $db, $filter )->@*;
-        my ($exact) = grep { $_->email eq $typed } @found;
-        return $exact if $exact;
-        return @found if @found < 2;
+        my ($one) = $class->_meant( $typed, @found );
+        return $one // () if $one || !@found;
         carp @found . ' accounts have an email address that differs only in capitals or spaces, and none has it as it was typed, so none is used: '
             . join ', ', map { $_->id } @found;
         return;
+    }
+
+    # Which of @found, the accounts that have the address $typed, it means.
+    sub _meant ( $class, $typed, @found ) {
+        my ($exact) = grep { $_->email eq $typed } @found;
+        return $exact // ( @found == 1 ? $found[0] : () );
     }
 
     sub find ( $class, $db, $filter, $order = { -desc => 'u.created_at' } ) {
@@ -202,8 +207,11 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
           @{ $class->list( $db, { user_type => [ 'admin', 'staff' ] } ) };
     }
 
+    # No second account is made for an address. With beside_similar, for somebody that find() did not find,
+    # one is made where several have it in other capitals and none of them is meant.
     sub create ( $class, $db, $data //= carp "must provide data" ) {
         $db = $db->db if $db isa Registry::DAO;
+        my $beside_similar = delete $data->{beside_similar};
         
         # Check for tenant context to use schema-qualified table names
         my $tenant_slug = delete $data->{__tenant_slug};
@@ -251,7 +259,9 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
                 $db->query( q{SELECT pg_advisory_xact_lock(hashtext(COALESCE(?, current_schema()) || ':email:' || ?))},
                     $tenant_slug, $class->same_address( $profile_data{email} ) );
                 croak 'An account with this email address already exists'
-                    if $class->email_taken( $db, $profile_data{email}, schema => $tenant_slug );
+                    if $beside_similar
+                    ? $class->_meant( $profile_data{email}, $class->list( $db, { email => $profile_data{email} } )->@* )
+                    : $class->email_taken( $db, $profile_data{email}, schema => $tenant_slug );
             }
 
             # Insert into users table (potentially schema-qualified)
@@ -290,20 +300,19 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
         return !!$db->query( "SELECT 1 FROM $table WHERE username = ?", $username )->rows;
     }
 
-    # What is said to somebody who typed a username that is taken, or undef when it is free.
-    sub username_refusal ( $class, $db, $username ) {
-        return $class->username_taken( $db, $username ) ? "The username '$username' is taken. Please choose another one." : undef;
-    }
-
-    # A username nobody has, from the part of $email before the @. %in is that of username_taken.
-    sub username_for_email ( $class, $db, $email, %in ) {
-        $db = $db->db if $db isa Registry::DAO;
-        my $base = lc( $email =~ s/\@.*\z//sr ) =~ s/[^a-z0-9._-]//gr;
-        $base = 'user' unless length $base;
-        my ( $name, $n ) = ( $base, 1 );
-        $name = $base . ++$n while $class->username_taken( $db, $name, %in );
+    # $wanted when nobody has it, else $wanted with a number. %in is that of username_taken.
+    sub free_username ( $class, $db, $wanted, %in ) {
+        my ( $name, $n ) = ( $wanted, 1 );
+        while ( $class->username_taken( $db, $name, %in ) ) { $n++; $name = substr( $wanted, 0, 255 - length $n ) . $n }
         return $name;
     }
+
+    # A username from the part of $email before the @, and one that nobody has.
+    sub username_wanted ( $class, $email ) {
+        my $wanted = lc( $email =~ s/\@.*\z//sr ) =~ s/[^a-z0-9._-]//gr;
+        return length $wanted ? $wanted : 'user';
+    }
+    sub username_for_email ( $class, $db, $email, %in ) { return $class->free_username( $db, $class->username_wanted($email), %in ) }
 
     # Whether this account may be used at all.
     #

@@ -50,6 +50,10 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
     # time each keep the record they were opened for.
     method is_list () { 0 }
 
+    # What is wrong with the answers $data to the step $slug just before this one, where that is a plain
+    # step, which knows nothing of what it asks. Said there, where they were typed.
+    method refuse_answers ( $slug, $data ) { return }
+
     method outcome_definition($db) {
         return unless $outcome_definition_id;
         Registry::DAO::OutcomeDefinition->find($db, { id => $outcome_definition_id });
@@ -263,6 +267,10 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
         if (!$validation->{valid}) {
             return { _validation_errors => $validation->{errors} };
         }
+
+        # What the step after this one, which uses the answers, has against them.
+        my $next = $self->next_step($db);
+        if ( my @wrong = $next ? $next->refuse_answers( $slug, $data ) : () ) { return { errors => \@wrong } }
 
         # Default implementation - simple passthrough
         return $data;

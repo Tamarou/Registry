@@ -24,9 +24,9 @@ class Registry::DAO::WorkflowSteps::AccountCheck :isa(Registry::DAO::WorkflowSte
         }
         elsif ($action eq 'create_account') {
             my $username = trim( $form_data->{username} // '' );
-            return { errors => ['An account with that email address already exists. Please log in instead.'] }
-                if Registry::DAO::User->email_taken( $db, $form_data->{email} );
-            if ( my $why = Registry::DAO::User->username_refusal( $db, $username ) ) { return { errors => [$why] } }
+            # One answer, which does not say which of the two it is.
+            my $exists = { errors => ['An account with that username or email already exists. Please log in instead.'] };
+            return $exists if Registry::DAO::User->email_taken( $db, $form_data->{email} ) || Registry::DAO::User->username_taken( $db, $username );
 
             # Create a new user without a password (passwordless system).
             my $user;
@@ -42,9 +42,7 @@ class Registry::DAO::WorkflowSteps::AccountCheck :isa(Registry::DAO::WorkflowSte
             }
             catch ($e) {
                 if ($e =~ /duplicate key|unique constraint|already exists/i) {
-                    return {
-                        errors => ['An account with that username or email already exists. Please log in instead.'],
-                    };
+                    return $exists;
                 }
                 die $e;
             }

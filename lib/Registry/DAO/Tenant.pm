@@ -1324,7 +1324,8 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     #
     # $data must contain: name (required), slug (optional), users (arrayref of
     # Registry::DAO::User objects or hashrefs with {id}, the first the primary admin),
-    # roles (optional, user id => role in this tenant).
+    # people (optional, user id => what this tenant was told of them: name, email,
+    # username, role, invite_pending).
     sub provision($class, $db, $data) {
         $db = $db->db if $db isa Registry::DAO;    # its transaction check needs the database handle
         my $users    = delete $data->{users} // [];
@@ -1409,15 +1410,26 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         # Copy each supplied user into the tenant schema, and make them a
         # member: their role in the tenant is the membership's (ruling 4), so a
         # team member copied in without one would have none. The role is the one
-        # $data->{roles} has for their id, else their user_type; an account that
-        # was there before may be something else elsewhere. The primary's
+        # $data->{people} has for their id, else their user_type; an account that
+        # was there before may be something else elsewhere. Who is in it is copied
+        # with what it says and nothing more of the account. The primary's
         # membership is already there and is kept: a tenant has an admin. The copy
         # in the tenant's schema says the same as the membership.
         for my $user (@$users) {
             my $user_id = ref $user eq 'HASH' ? $user->{id} : $user->id;
-            $db->query('SELECT copy_user(dest_schema => ?, user_id => ?)',
-                $tenant->slug, $user_id);
-            $db->query( <<~'SQL', $tenant->id, ( $data->{roles} // {} )->{$user_id}, $user_id );
+            my $told    = ( $data->{people} // {} )->{$user_id};
+            if ($told) {
+                $db->query( qq{INSERT INTO ${schema}.users (id, username, user_type, invite_pending) VALUES (?, ?, ?, ?)},
+                    $user_id, Registry::DAO::User->free_username( $db, $told->{username}, schema => $tenant->slug ),
+                    $told->{role}, $told->{invite_pending} ? 1 : 0 );
+                $db->query( qq{INSERT INTO ${schema}.user_profiles (user_id, email, name) VALUES (?, ?, ?)},
+                    $user_id, $told->@{qw( email name )} );
+            }
+            else {
+                $db->query('SELECT copy_user(dest_schema => ?, user_id => ?)',
+                    $tenant->slug, $user_id);
+            }
+            $db->query( <<~'SQL', $tenant->id, $told && $told->{role}, $user_id );
                 INSERT INTO registry.tenant_users (tenant_id, user_id, is_primary, role)
                 SELECT ?, u.id, false, COALESCE(?, u.user_type) FROM registry.users u WHERE u.id = ?
                 ON CONFLICT (tenant_id, user_id) DO NOTHING
