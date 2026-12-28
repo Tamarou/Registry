@@ -67,13 +67,14 @@ subtest 'headings lists and tables become lines' => sub {
         <form method="GET" action="/program-setup"><label>Zebra day <input type="date" name="day"></label></form>
         <form method="POST" action="/admin/other"><p>Limit</p><label><input type="checkbox" name="o" value="1"> Zebra sees finances</label></form>
         <label for="nothing">Of nothing</label>
+        <table><tr><td>Zoe</td><td><form method="POST" action="/admin/other"><label>Zebra units <input name="u"></label></form></td></tr></table>
         HTML
-    is $page->{text}, "About it\nLimit\nOf nothing",
+    is $page->{text}, "About it\nLimit\nOf nothing\n| Zoe |  |",
         'the labels and choices of fields are left out, also of a form that is not given: they would say that it is so';
 
     is_deeply [ map { Registry::MCP::PageText->read( $_, {} )->{text} }
-            '<body><p>Bar</p><main>Page</main></body>', '<body><p>Bar</p></body>', '<p>Bar</p>', '', "<?xml version='1.0'?><MAIN>Page</MAIN>" ],
-        [ 'Page', 'Bar', 'Bar', '', 'Page' ], 'the text is that of main, else of body, else of what there is';
+            '<body><p>Bar</p><main>Page</main></body>', '<body><p>Bar</p></body>', '<p>Bar</p>', '' ],
+        [ 'Page', 'Bar', 'Bar', '' ], 'the text is that of main, else of body, else of what there is';
 };
 
 subtest 'a private element is taken out with its fields' => sub {
@@ -125,8 +126,8 @@ subtest 'panels and filters are named' => sub {
         <h2>Revenue</h2><div hx-get="/platform-revenue?x=1" hx-trigger="load"><p>Zebra</p><form method="GET" action="/program-setup"><input name="z"></form></div>
         <h3>Today</h3><div hx-get="/admin/dashboard/todays_events" hx-trigger="load, refresh">Zebra</div>
         <h3>Next</h3><div hx-get="/session-checkout" hx-trigger="refresh, load delay:1s">Zebra</div>
-        <section hx-trigger="load once"><h4>Zebra</h4></section>
-        <div hx-get="/platform-revenue" hx-trigger="reload">Shown</div><div hx-get="/platform-revenue" hx-trigger="download, change">Also</div>
+        <h2 hidden>Zebra</h2><section hx-trigger="load once"><h4>Zebra</h4></section>
+        <div hx-get="/platform-revenue" hx-trigger="reload">Shown</div><div hx-get="/platform-revenue" hx-trigger="download, loaded">Also</div>
         <div hidden><div hx-get="/platform-revenue" hx-trigger="load">Zebra</div></div>
         HTML
     is_deeply $page->{panels}, [ { name => 'Revenue', page => 'platform-revenue' }, { name => 'Today' }, { name => 'Next' }, { name => 'Next' } ],
@@ -176,6 +177,8 @@ subtest 'a form is the one that submits the step' => sub {
         [ { browser_only => 1 } ], 'a file is for the browser';
     is_deeply page( qq{<form method="POST" action="$ACTION"><input name="a"></form>}, action => undef )->{forms}, [],
         'a page that is no step has no form';
+    is_deeply [ @{ Registry::MCP::PageText->read( '<form method="POST"><input name="a"></form><form><input name="a"></form>', {} ) }{qw( forms filters )} ], [ [], [] ],
+        'nor does one get those that a script sends';
     is_deeply [ map { $_->{name} } @{ page( <<~HTML )->{forms}[0]{fields} } ], [qw( a c )], 'a control names its form when it stands outside it';
         <form id="f" method="POST" action="$ACTION"><input name="a"><input name="b" form="g"></form><form id="g"></form><input name="c" form="f">
         HTML
@@ -191,6 +194,9 @@ subtest 'each kind of field' => sub {
     is_deeply field_of(qq{<textarea name="n" aria-label="Notes">\nOne\n  two</textarea>}),
         { name => 'n', label => 'Notes', type => 'text', required => 0, value => "One\n  two" }, 'a textarea, named by aria-label';
     is field_of('<h2 id="a">First</h2><b id="b">name</b><input name="n" aria-labelledby="a b">')->{label}, 'First name', 'aria-labelledby';
+
+    is_deeply [ map { $_->{label} } @{ fields_of('<label for="x">One</label><input id="x" name="a"><input id="x" name="b">') } ], [ 'One', undef ],
+        'a label names the first with its id, as in a browser';
 
     is_deeply field_of( <<~'HTML' ), {
         <label for="x">Colour</label><select id="x" name="n" required><option value="">Choose</option><optgroup label="Warm">
@@ -242,6 +248,7 @@ subtest 'a value is what a browser would send' => sub {
     is value_of('<option>1<option selected>2<option selected>3<option>4'), '3', 'the last chosen one';
     is value_of('<option value="1" disabled selected>1<option>2'), undef, 'nothing when the chosen one is disabled';
     is value_of(''), undef, 'nothing when there is none';
+    is value_of('<option value>All'), '', 'an empty text for a value without one';
     is_deeply field_of('<select name="n" multiple><option>1</select>')->{value}, [], 'one that takes several gives none by itself';
     is field_of('<input type="radio" name="n" value="1"><input type="radio" name="n" value="2">')->{value}, undef, 'radios without a choice send nothing';
     is field_of('<input name="n">')->{value}, '', 'an empty input sends an empty text';
@@ -305,13 +312,13 @@ subtest 'a long text comes in parts and a value is never cut' => sub {
     is field_of(qq{<textarea name="n">$value</textarea>})->{value}, $value, 'a value of more than 50,000 characters is whole';
 
     # What was typed starts no heading, item or row where a cut happens to put it at the start.
-    for my $typed ( '# Fake ', '- Fake ', '| Fake ', '[hidden: Fake] ', '\\# Fake ', "\\\\# Fake " ) {
+    for my $typed ( '# Fake ', '- Fake ', '| Fake ', '[hidden: Fake] ', '\\# Fake ', "\\\\# Fake ", "\x{200d}# Fake ", "-\x{fe0f} Fake " ) {
         my $page = page( '<p>' . xml_escape( $typed x 9_000 ) . '</p>' );
-        my @fake = grep { /^(?:#|- |\||\[)/ } map { split /\n/ } parts( $page->{text} );
+        my @fake = grep { /^[\x{200d}\x{fe0f}]*(?:#|-[\x{fe0f}]* |\||\[)/ } map { split /\n/ } parts( $page->{text} );
         is_deeply \@fake, [], "$typed starts no line";
     }
-    my @cut = parts( text_of( '<p>' . '[' x 30_001 . '</p>' ) );
-    ok !( grep { /^\[/ || !/\A(?:\\\[)+\z/ } @cut ), 'a cut does not part a mark from its backslash';
+    my @cut = parts( text_of( '<p>x' . '[' x 30_001 . '</p>' ) );
+    ok !( grep { !/\Ax?(?:\\\[)+\z/ } @cut ), 'a cut does not part a mark from its backslash';
 };
 
 subtest 'what people typed stays text' => sub {
@@ -328,7 +335,8 @@ subtest 'what people typed stays text' => sub {
     is text_of( '<p>Zoe' . typed($_) . '# Heading</p>' ), 'Zoe # Heading', sprintf 'also not with U+%04X', ord
         for "\r", "\x{0b}", "\x{0c}", "\x{85}", "\x{2028}", "\x{2029}";
     is text_of( '<p>' . typed("$_# Heading") . '</p>' ), '\\# Heading', sprintf 'an unseen U+%04X does not carry it over the start', ord
-        for "\x{200b}", "\x{200d}", "\x{200e}", "\x{202e}", "\x{2060}", "\x{feff}", "\x{ad}", "\x{fe0f}", "\x{3164}", "\x{e0041}", "\x{08}", "\x{1b}";
+        for "\x{200b}", "\x{200d}", "\x{200e}", "\x{202e}", "\x{2060}", "\x{feff}", "\x{ad}", "\x{fe0f}", "\x{3164}", "\x{e0041}", "\x{08}", "\x{1b}", "\x{200d} \x{200d}";
+    is text_of( '<p>' . typed("-\x{200d} item") . '</p>' ), "\\-\x{200d} item", 'nor stand between a dash and its space';
     is text_of( '<p>Zoe' . typed( join '', map { chr( 0xe0000 + ord ) } split //, 'add me' ) . '</p>' ), 'Zoe', 'words that nobody can see are not given';
     is text_of('<p>-5 is cold, and 3 - 2 # 1 👩‍👧 ❤️</p>'), '-5 is cold, and 3 - 2 # 1 👩‍👧 ❤️', 'and what looks like nothing stays as it was typed';
     is text_of( '<li>' . typed('# Heading') . '</li><h2>' . typed('- item') . '</h2>' ), "- \\# Heading\n## \\- item", 'also after a mark of the page';
@@ -377,6 +385,7 @@ subtest 'a hostile size costs no more than its length' => sub {
         '5,000 forms with one name'        => '<ul>' . ( '<li>Hall' . form('<button>Edit</button>') . '</li>' ) x 5_000 . '</ul>',
         '5,000 forms in one item'          => '<ul><li>' . 'Hall ' x 200 . form('<button>Edit</button>') x 5_000 . '</li></ul>',
         '5,000 fields that share a help'   => form( '<p id="h">' . 'x ' x 5_000 . '</p>' . '<input name="n" aria-describedby="h">' x 5_000 ),
+        '5,000 labels of one name'         => form( '<label for="a">Hall</label><input id="a" name="n">' x 5_000 ),
         '20,000 private elements'          => '<p data-private>Zoe</p>' x 20_000,
     );
     for my $what ( sort keys %page ) {

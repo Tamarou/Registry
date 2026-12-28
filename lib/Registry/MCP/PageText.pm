@@ -5,7 +5,7 @@ use warnings;
 
 package Registry::MCP::PageText;
 
-use List::Util   qw(all any first);
+use List::Util   qw(any first);
 use Scalar::Util qw(refaddr);
 use Mojo::DOM;
 use Registry::MCP::Stops;
@@ -14,7 +14,7 @@ use Registry::MCP::Stops;
 # "|" around the cells of a row, and "[hidden: ...]" for what is private. In words
 # from the page a backslash stands before each "|", "[" and "\", and before a "#"
 # or "- " that starts a line, so nothing that a person typed can look like one.
-my $PRIVATE = q{[hidden: a person's details]};
+my $PRIVATE  = q{[hidden: a person's details]};
 my $TOO_DEEP = 'This page cannot be read here, because its elements are nested too deeply.';
 
 # Mojo::DOM makes elements below level 512 siblings of the one around them, and
@@ -25,6 +25,7 @@ my $MAX_PART  = 20_000;    # characters
 # Characters that show nothing, which could carry words that no person sees, or
 # hide that a "#" starts the line. Emoji and some scripts need the three left here.
 my $JOINER = qr/[\x{200c}\x{200d}\x{fe0f}]/;
+my $STARTS = qr/$JOINER*+(?:#|-$JOINER*+(?:\s|\z))/;    # words that would look like a heading or an item
 my $UNSEEN = qr/(?!$JOINER)[\p{Default_Ignorable_Code_Point}\p{Cf}]|(?!\s)\p{Cc}/;
 
 my %INERT   = map { $_ => 1 } qw( script style template svg noscript datalist );
@@ -36,7 +37,7 @@ my %BLOCK   = map { $_ => 1 } qw(
 my %TYPE = ( ( map { $_ => $_ } qw( number date time email ) ), range => 'number' );    # every other is text
 
 sub read ( $class, $html, $opt ) {
-    my $dom  = Mojo::DOM->new->xml(0)->parse( $html // '' );    # holds the tree, whose own links up are weak
+    my $dom  = Mojo::DOM->new( $html // '' );    # holds the tree, whose own links up are weak
     my $page = {
         gone    => {},    # what is not read at all, by address: the line that stands for it, or ''
         dropped => {},    # labels and legends, which say nothing without their control
@@ -46,7 +47,8 @@ sub read ( $class, $html, $opt ) {
         // return { text => $TOO_DEEP, map { $_ => [] } qw( forms filters panels follow_ups ) };
     _collect( $page, $from, {} );
     for my $control ( @{ $page->{controls} } ) {
-        push @{ $control->{form}{controls} }, $control if $control->{form};
+        my $form = delete $control->{form};    # each would keep the other in memory
+        push @{ $form->{controls} }, $control if $form;
         $page->{dropped}{ refaddr $_ } = 1 for _labels( $page, $control );
     }
 
@@ -87,7 +89,7 @@ sub part ( $class, $text, $n ) {
     my ( $at, $length, $in_line, @parts ) = ( 0, length $text, 0 );
     while ( $at < $length || !@parts ) {
         # What was typed inside a line may not start a heading or an item now.
-        my $mark  = $in_line && substr( $text, $at, 2 ) =~ /\A(?:#|-(?:\s|\z))/ ? '\\' : '';
+        my $mark  = $in_line && substr( $text, $at, $MAX_PART ) =~ /\A$STARTS/ ? '\\' : '';
         my $most  = $MAX_PART - length $mark;
         my $piece = substr $text, $at, $most + 1;
         my $cut   = length $piece;
@@ -113,10 +115,16 @@ sub part ( $class, $text, $n ) {
 # the root [ 'root', children ... ], and a text [ 'text', characters, parent ].
 sub _children ($node) { return @$node[ ( $node->[0] eq 'root' ? 1 : 4 ) .. $#$node ] }
 
-sub _words ($value)              { return split ' ', $value // '' }
-sub _path ($address)             { return ( $address // '' ) =~ s/[?#].*//sr }
-sub _is_hidden ( $tag, $attr )   { return $tag eq 'nav' || exists $attr->{hidden} || any { $_ eq 'hidden' } _words( $attr->{class} ) }
-sub _loads_itself ($attr)        { return ( $attr->{'hx-trigger'} // '' ) =~ /(?:\A|,)\s*load(?=[\s,\[]|\z)/ }
+sub _words ($value) { return split ' ', $value // '' }
+
+sub _path ($address) { return ( $address // '' ) =~ s/[?#].*//sr }
+
+# Whether an element and all that is in it is left out of the text.
+sub _is_hidden ( $tag, $attr ) {
+    return $tag eq 'nav' || exists $attr->{hidden} || any { $_ eq 'hidden' } _words( $attr->{class} );
+}
+
+sub _loads_itself ($attr) { return ( $attr->{'hx-trigger'} // '' ) =~ /(?:\A|,)\s*load(?=[\s,\[]|\z)/ }
 
 # Marks every private element before anything else is read. Returns the element to
 # read, or undef when elements are nested so deeply that one could get out of it.
@@ -197,12 +205,11 @@ sub _control ( $page, $node, $in ) {
     my ( undef, $tag, $attr ) = @$node;
     my $type = lc( $attr->{type} // '' );
     my $kind
-        = $tag eq 'button' ? ( $type eq 'button' || $type eq 'reset' ? 'none' : 'button' )
-        : $tag ne 'input'                          ? $tag
-        : $type eq 'submit' || $type eq 'image'    ? 'button'
-        : $type eq 'button' || $type eq 'reset'    ? 'none'
+        = $type eq 'button' || $type eq 'reset'            ? 'none'
+        : $tag ne 'input'                                  ? $tag
+        : $type eq 'submit' || $type eq 'image'            ? 'button'
         : $type =~ /\A(?:hidden|file|radio|checkbox)\z/ ? $type
-        :                                            'text';
+        :                                                    'text';
     return {
         node => $node, attr => $attr, kind => $kind, type => $TYPE{$type} // 'text',
         heading     => $page->{heading},
@@ -280,7 +287,8 @@ sub _field ( $page, $controls, $has_plain_button ) {
 
 # The value of a radio, checkbox or button, whether or not it is sent.
 sub _value ($control) {
-    return $control->{attr}{value} // ( $control->{kind} eq 'button' ? '' : 'on' );
+    my $attr = $control->{attr};
+    return exists $attr->{value} ? $attr->{value} // '' : $control->{kind} eq 'button' ? '' : 'on';
 }
 
 # The values that a browser would send for a control as the page has it. That of a
@@ -309,7 +317,8 @@ sub _options ( $page, $node, $is_disabled = 0 ) {
         elsif ( $child->[1] eq 'option' ) {
             my $text = _plain( $page, $child );
             push @options, {
-                value => $attr->{value} // $text, label => length( $attr->{label} // '' ) ? _clean( $attr->{label} ) : $text,
+                value => exists $attr->{value} ? $attr->{value} // '' : $text,
+                label => length( $attr->{label} // '' ) ? _clean( $attr->{label} ) : $text,
                 is_chosen => exists $attr->{selected}, is_disabled => $off,
             };
         }
@@ -319,10 +328,11 @@ sub _options ( $page, $node, $is_disabled = 0 ) {
 
 # The <label> elements of a control: those that name it, and the one around it.
 sub _labels ( $page, $control ) {
-    my $id     = $control->{attr}{id} // '';
-    my $around = $control->{label};
+    my $id       = $control->{attr}{id} // '';
+    my $is_first = length $id && $page->{id}{$id} == $control->{node};    # of the elements with this id
+    my $around   = $control->{label};
     return (
-        length $id                               ? @{ $page->{label}{$id} // [] } : (),
+        $is_first                             ? @{ $page->{label}{$id} // [] } : (),
         $around && !defined $around->[2]{for} ? $around                         : (),
     );
 }
@@ -435,9 +445,9 @@ sub _end_line ($out) {
     $out->{buffer} = '';
     return unless length $text;
     if ( !$out->{is_plain} ) {
-        $text =~ s/\A$JOINER+ ?//;
+        $text =~ s/\A(?:$JOINER| )+//;
         return unless length $text;
-        $text = "\\$text" if $text =~ /\A(?:#|-(?: |\z))/;
+        $text = "\\$text" if $text =~ /\A$STARTS/;
         $text = ( delete $out->{mark} // '' ) . $text;
     }
     push @{ $out->{lines} }, $text;
@@ -466,7 +476,7 @@ sub _write ( $out, $node ) {
             next;
         }
         next if $INERT{$tag} || $CONTROL{$tag} || _is_hidden( $tag, $attr );
-        next if $page->{dropped}{ refaddr $child } && !$out->{is_flat};
+        next if $page->{dropped}{ refaddr $child };
 
         if ( $tag eq 'tr' && !$out->{is_flat} ) {
             _end_line($out);
