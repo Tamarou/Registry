@@ -64,6 +64,49 @@ subtest 'an unfinished run goes on' => sub {
     }
 };
 
+subtest 'what is paid and not finished goes on' => sub {
+    for my $slug (qw( in-studio-booking session-checkout )) {
+        my $workflow = workflow($slug);
+        my @steps    = map { $_->{slug} } $workflow->get_ordered_steps($db)->@*;
+        is_deeply [ @steps[ -3 .. -1 ] ], [qw( payment complete done )], "$slug: the steps from the payment on";
+        my ( undef, $id ) = stand_at( $workflow, -2 );
+        $t->get_ok("/$slug")->status_is(200);
+        is step_shown(), @steps - 1, 'the step that finishes it is shown';
+        is runs($workflow)->[-1], $id, 'of the run that was paid';
+    }
+};
+
+subtest 'a last page that has answers defined is answered' => sub {
+    my $workflow = workflow('program-creation');
+    my $last     = $workflow->last_step($db);
+    my $defined  = $db->insert( 'outcome_definitions', { name => 'Last words', schema => '{"fields":[]}' }, { returning => 'id' } )->hash->{id};
+    $db->update( 'workflow_steps', { outcome_definition_id => $defined }, { id => $last->id } );
+    my ( undef, $id ) = stand_at( $workflow, -1 );
+    $t->get_ok('/program-creation')->status_is(200);
+    is step_shown(), 5, 'so the run goes on with it';
+    is runs($workflow)->[-1], $id;
+    $db->update( 'workflow_steps', { outcome_definition_id => undef }, { id => $last->id } );
+};
+
+subtest 'a form that is sent again when all is saved' => sub {
+    my $said = 'This was saved before, so nothing was changed. Open it from the list to change it.';
+    for my $slug (qw( program-creation session-setup in-studio-schedule makeup-booking session-checkout )) {
+        my $workflow = workflow($slug);
+        my ( undef, $id ) = stand_at( $workflow, -1 );
+        my $steps  = $workflow->get_ordered_steps($db);
+        my $before = $db->select( 'workflow_runs', '*', { id => $id } )->hash;
+        $t->post_ok( "/$slug/$id/$steps->[-2]{slug}" => form => { name => 'Again' } )->status_is(200)
+          ->text_is( '#workflow-content p', $said, $slug )->text_is( h1 => 'Nothing was changed' );
+        is_deeply $db->select( 'workflow_runs', '*', { id => $id } )->hash, $before, 'and nothing was';
+        my %link = map { $_->text => $_->attr('href') } $t->tx->res->dom->find('#workflow-content a')->each;
+        is_deeply \%link, { 'Begin again' => "/$slug", 'See what was done' => "/$slug/$id/$steps->[-1]{slug}" }, 'with the ways on';
+    }
+    my $workflow = workflow('program-creation');
+    my ( undef, $id ) = stand_at( $workflow, -2 );
+    $t->post_ok( "/program-creation/$id/program-type-selection" => form => {} )->status_is(200);
+    is step_shown(), 4, 'one that is not finished shows where it stands';
+};
+
 # The workflows that begin with a list, and how each names, makes and finds what is in it.
 my %LIST = (
     'location-management' => {
@@ -115,6 +158,11 @@ for my $slug ( sort keys %LIST ) {
 
         save( $form, 'Wheel Room' );
         my $back = $t->tx->res->dom->at('#workflow-content a')->attr('href');
+        my $now  = $is{all}->();
+        $t->post_ok( $form => form => { name => 'Wheel Hall', $is{more}->%* } )->status_is(200)
+          ->content_like( qr/This was saved before, so nothing was changed\. Open it from the list to change it\./, 'its form sent again' )
+          ->content_unlike( qr/has been saved/, 'is not said to be saved' )->text_is( '#workflow-content a', 'Open the list' );
+        is_deeply $is{all}->(), $now, 'and changes nothing';
         $t->get_ok($back);
         is_list('by the link on the last page');
         $t->content_like( qr/Wheel Room/, 'with what was saved' );

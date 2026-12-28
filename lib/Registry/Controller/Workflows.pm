@@ -563,6 +563,12 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             # Another choice from the list that this run began with.
             return $self->start_workflow( continuation_id => $run->continuation_id ) if $asked && $asked->is_list;
 
+            # A form that is sent again when all is saved, as from a page the Back button showed.
+            if ( $run->rests( $dao->db ) ) {
+                return $self->render( template => 'saved-before', last_step => $step->slug,
+                    is_list => $self->workflow->first_step( $dao->db )->is_list );
+            }
+
             if ( $step->can('revises') ) {
                 my $data = $self->req->params->to_hash;
                 my $page = $asked && $self->_page_posted_from;

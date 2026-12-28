@@ -1,0 +1,12 @@
+%# ABOUTME: What a form that is sent again says once its run is finished: it was saved before, and this changed nothing.
+%# ABOUTME: Shown in place of the workflow's last page, which says that something was saved.
+% extends 'layouts/workflow';
+% title 'Nothing was changed';
+
+<section class="card" role="status">
+  <p>This was saved before, so nothing was changed. Open it from the list to change it.</p>
+  <div class="form-actions">
+    <a class="btn btn-primary" href="<%= url_for('workflow_index') %>"><%= stash('is_list') ? 'Open the list' : 'Begin again' %></a>
+    <a class="btn btn-secondary" href="<%= url_for( 'workflow_step', step => stash('last_step') ) %>">See what was done</a>
+  </div>
+</section>
