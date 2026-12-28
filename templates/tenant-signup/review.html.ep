@@ -23,13 +23,13 @@
         </div>
     % }
 
-    <form id="review-form" action="<%= url_for 'workflow_process_step' %>" method="post">
+    <form id="review-form" action="<%= $action %>" method="post">
     <div class="review-sections">
         <!-- Organization Information -->
         <div class="review-section">
             <div class="section-header">
                 <h3>Organization Information</h3>
-                <a href="<%= url_for('workflow_step', step => 'profile') %>"
+                <a href="<%= url_for('workflow_step', workflow => $workflow, run => $run->id, step => 'profile') %>"
                    class="edit-btn">
                     Edit
                 </a>
@@ -66,7 +66,7 @@
         <div class="review-section">
             <div class="section-header">
                 <h3>Team Setup</h3>
-                <a href="<%= url_for('workflow_step', step => 'users') %>"
+                <a href="<%= url_for('workflow_step', workflow => $workflow, run => $run->id, step => 'users') %>"
                    class="edit-btn">
                     Edit
                 </a>

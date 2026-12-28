@@ -142,7 +142,7 @@ subtest 'the layout decides when there is progress worth showing' => sub {
     unlike $one, qr/<workflow-progress/,
         'one step is not progress worth indicating';
 
-    # _get_workflow_progress returns {} for a workflow with no ordered steps.
+    # Registry::WorkflowScreen::progress returns {} for a workflow with no ordered steps.
     my $empty = layout_with( workflow_progress => {} );
     like $empty, qr/workflow-content/, 'the layout really rendered';
     unlike $empty, qr/<workflow-progress/, 'and an empty hash shows nothing';

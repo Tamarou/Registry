@@ -7,6 +7,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
     use Mojo::Promise ();
     use Registry::Refusal;
     use Registry::Utility::BaseDomain ();
+    use Registry::WorkflowScreen;
 
     method workflow ( $slug = $self->param('workflow') ) {
         my $dao = $self->dao;
@@ -65,18 +66,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # use the old rendering path (no auto-run).
         my $index_template = $workflow_slug . '/index';
         if ($self->app->renderer->template_path({ template => $index_template, format => 'html', handler => 'ep' })) {
-            # A first step that knows what its page says before any run exists
-            # (signup's waitlist and held place) says it, to the requester it is
-            # told of; it answers a requester it refuses with a refusal alone.
-            my $first = $workflow->first_step($dao->db);
-            my $landing = $first && $first->can('landing_data')
-                ? $first->landing_data( $dao->db, $self->req->params->to_hash, requester => $self->requester, log => $self->app->log ) : {};
-            return $self->render_forbidden if $landing isa Registry::Refusal;
-            return $self->render(
-                template => $index_template,
-                action   => $self->url_for('workflow_start'),
-                %$landing,
-            );
+            my $page = Registry::WorkflowScreen::of_landing( $self, $workflow, scalar $workflow->first_step( $dao->db ) );
+            return $page isa Registry::Refusal ? $self->render_forbidden : $self->render(%$page);
         }
 
         # Auto-run path: find or create a run and render the first step
@@ -106,9 +97,6 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # session-checkout starts at its account step.
         $run = $self->runner->record_signed_in_user( $run, $step );
 
-        my $data_json = Mojo::JSON::encode_json($run->data || {});
-        my $errors_json = Mojo::JSON::encode_json($self->flash('validation_errors') || []);
-
         # The request's params, the way get_workflow_run_step passes them. Without
         # them the storefront's filter bar did nothing: it submits GET to "/",
         # which lands here, and ProgramListing reads `location` and
@@ -116,34 +104,16 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # the chosen option, because the template reads param() directly -- so the
         # screen showed a location selected above a list that had not been
         # narrowed at all.
-        my $params = $self->req->params->to_hash;
-        my $template_data = $self->runner->page_data( $step, $run, $params );
-        return $self->reply->not_found if delete $template_data->{_not_found};
-        $self->runner->drive_waiting($template_data);
-        my $workflow_progress = $self->_get_workflow_progress($run, $step);
-
-        $self->render(
-            template => $workflow_slug . '/' . $step->slug,
-            workflow => $workflow_slug,
-            step     => $step->slug,
-            status   => 200,
-            action   => $self->url_for('workflow_process_step',
-                workflow => $workflow_slug,
-                run      => $run->id,
-                step     => $step->slug),
-            run      => $run,
-            data_json => $data_json,
-            errors_json => $errors_json,
-            workflow_progress => $workflow_progress,
-            $self->_given_step_data( $workflow_slug . '/' . $step->slug, $template_data ),
-        );
+        return $self->_render_step( $run, $step, params => $self->req->params->to_hash );
     }
 
-    # How the template $name is given what its step prepared. A page of the theme gets it whole, under one
-    # key, so that no field called status, title or action takes the place of the page's own. An .ep file
-    # reads each field from the stash, so it gets those that may be there.
-    method _given_step_data ( $name, $data ) {
-        return $self->page_for($name) ? ( step_data => $data ) : $self->_as_variables($data);
+    # Renders the page of $step. %opt is that of Registry::WorkflowScreen::of_step.
+    method _render_step ( $run, $step, %opt ) {
+        my $runner = $self->runner;
+        my $data   = $opt{template_data} // $runner->page_data( $step, $run, delete $opt{params} // {} );
+        my $page   = Registry::WorkflowScreen::of_step( $self, $runner, $run, $step, %opt, template_data => $data ) // return $self->reply->not_found;
+        $runner->drive_waiting($data);
+        return $self->render(%$page);
     }
 
     method _find_or_create_run ($workflow) {
@@ -257,51 +227,12 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
 
         # Pass query params to prepare_template_data so step classes can
         # load section-specific data (e.g., admin dashboard filters).
-        return $self->_render_asked_step( $run, $step, $errors, $self->req->params->to_hash );
+        return $self->_render_step( $run, $step, errors => $errors, params => $self->req->params->to_hash );
     }
 
-    # The step that the address names, with these errors. %also is what its template is given besides, and
-    # typed => what was typed there, which the page then shows again.
-    method _render_asked_step ( $run, $step, $errors, $params = {}, %also ) {
-        my $typed = delete $also{typed};
-        my $dao = $self->dao;
-        my $data_json = Mojo::JSON::encode_json($run->data || {});
-        my $errors_json = Mojo::JSON::encode_json($errors);
-
-        # Get workflow progress data
-        my $workflow_progress = $self->_get_workflow_progress($run, $step);
-        my $template_data = $typed ? $self->runner->page_data_typed( $step, $run, $typed ) : $self->runner->page_data( $step, $run, $params );
-        # A step answers _not_found for a request it has nothing for (an unknown section).
-        return $self->reply->not_found if delete $template_data->{_not_found};
-        $self->runner->drive_waiting($template_data);
-
-        # If the step returned a _section key, render that section's
-        # sub-template instead of the main step template.
-        my $section = delete $template_data->{_section};
-        my $workflow_slug = $self->param('workflow');
-        my $step_slug = $self->param('step');
-        my $template = $section
-            ? $workflow_slug . '/' . $section
-            : $workflow_slug . '/' . $step_slug;
-
-        return $self->render(
-            template => $template,
-            workflow => $workflow_slug,
-            step     => $step_slug,
-            errors   => $errors,
-            status   => 200,
-            action   => $self->url_for('workflow_process_step',
-                workflow => $workflow_slug,
-                run => $self->param('run'),
-                step => $step_slug),
-            outcome_definition_id => $step->outcome_definition_id,
-            run => $run,
-            data_json => $data_json,
-            errors_json => $errors_json,
-            workflow_progress => $workflow_progress,
-            %also,
-            $self->_given_step_data( $template, $template_data ),
-        );
+    # The page of $step again, with these errors and with what was typed.
+    method _render_typed ( $run, $step, $errors, $typed ) {
+        return $self->_render_step( $run, $step, errors => $errors, template_data => $self->runner->page_data_typed( $step, $run, $typed ) );
     }
 
     # The theme's page whose form this request sent, or undef: for an .ep page, and for a GET, because
@@ -319,13 +250,13 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         my $typed  = $self->req->params->to_hash;
         my $note   = $self->runner->note_sent( $run, $page, $typed );
         delete $typed->@{qw( csrf_token _page_note )};
-        return $self->_render_asked_step( $run, $step, \@errors, {}, refused => {
+        return $self->_render_step( $run, $step, errors => \@errors, also => { refused => {
             form         => $note && $note->{form},
             shown        => $note && $note->{fields},
             errors       => \@errors,
             field_errors => $result->field_errors,
             typed        => $typed,
-        } );
+        } } );
     }
 
     method process_workflow_run_step {
@@ -386,7 +317,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             if ( my $errors = _refusal($revised) ) {
                 return $self->_render_refusal( $asked, $page, $revised ) if $page;
                 my $typed = $revised->given->{typed};
-                return $self->_render_asked_step( $revised->run, $asked, $errors, {}, typed => $typed ) if $typed;
+                return $self->_render_typed( $revised->run, $asked, $errors, $typed ) if $typed;
                 $self->flash( validation_errors => $errors );
                 $show = $asked->slug;
             }
@@ -399,22 +330,6 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
     # of its own (template_data) did not.
     sub _refusal ($result) { return $result->given->{_validation_errors} || $result->given->{errors} }
 
-    # Names that say what is rendered and how, or that this controller gives a page itself. Mojolicious runs
-    # an argument named inline as Perl, and self and c are the controller in every template. The last line is
-    # what the application keeps in the stash about the request and the page: current_user says who is asking.
-    my %IS_NO_DATA = map { $_ => 1 } qw(
-        action app cb controller data extends format handler inline json layout namespace path template text variant
-        run step workflow errors_json data_json workflow_progress outcome_definition_id self c
-        current_user tenant request_started title_html refused
-    );
-
-    # The entries of $data that may be arguments of render: those that a template can have as variables, and
-    # that take the place of nothing. An answer posted under another name is still in data_json.
-    method _as_variables ($data) {
-        my $stash = $self->stash;
-        return map { $_ => $data->{$_} } grep { /\A[a-zA-Z]\w*\z/a && !$IS_NO_DATA{$_} && !exists $stash->{$_} } keys %$data;
-    }
-
     method _render_step_result ( $step, $result ) {
         return $self->_render_not_taken( $step, $result ) if $result->not_taken;
         my $run   = $result->run;
@@ -424,24 +339,10 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             if ( my $page = $self->_page_posted_from ) {
                 return $self->_render_refusal( $step, $page, $result );
             }
-            return $self->_render_asked_step( $run, $step, $validation_errors, {}, typed => $given->{typed} ) if $given->{typed};
+            return $self->_render_typed( $run, $step, $validation_errors, $given->{typed} ) if $given->{typed};
 
-            if ($self->is_htmx_request) {
-                # HTMX: re-render current step (a fragment) with errors
-                my $workflow_slug = $self->param('workflow');
-                my $step_slug    = $self->param('step');
-                my $template_data = $self->runner->page_data( $step, $run );
-                return $self->render(
-                    template    => $workflow_slug . '/' . $step_slug,
-                    errors_json => Mojo::JSON::encode_json($validation_errors),
-                    action      => $self->url_for('workflow_process_step',
-                        workflow => $workflow_slug,
-                        run      => $self->param('run'),
-                        step     => $step_slug),
-                    run         => $run,
-                    $self->_given_step_data( $workflow_slug . '/' . $step_slug, $template_data ),
-                );
-            }
+            # HTMX: the same step again (a fragment), with its errors
+            return $self->_render_step( $run, $step, errors => $validation_errors ) if $self->is_htmx_request;
 
             # No JS: store errors in flash for retrieval on redirect
             $self->flash(validation_errors => $validation_errors);
@@ -459,32 +360,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # Render directly instead of redirecting so template_data from
         # the step result reaches the template (redirect loses POST context).
         if ($given->{stay}) {
-            my $template_data = {
-                %{ $self->runner->page_data( $step, $run ) },
-                %{ $given->{template_data} || {} },
-            };
-            my $workflow_slug = $self->param('workflow');
-            my $step_slug = $self->param('step');
-
-            my $data_json = Mojo::JSON::encode_json($run->data || {});
-            my $errors_json = Mojo::JSON::encode_json( $self->flash('validation_errors') || [] );
-            my $workflow_progress = $self->_get_workflow_progress($run, $step);
-
-            return $self->render(
-                template          => $workflow_slug . '/' . $step_slug,
-                workflow          => $workflow_slug,
-                step              => $step_slug,
-                status            => 200,
-                action            => $self->url_for('workflow_process_step',
-                    workflow => $workflow_slug,
-                    run      => $self->param('run'),
-                    step     => $step_slug),
-                run               => $run,
-                data_json         => $data_json,
-                errors_json       => $errors_json,
-                workflow_progress => $workflow_progress,
-                $self->_given_step_data( $workflow_slug . '/' . $step_slug, $template_data ),
-            );
+            return $self->_render_step( $run, $step,
+                template_data => { $self->runner->page_data( $step, $run )->%*, ( $given->{template_data} || {} )->%* } );
         }
 
         # if we're still not done, redirect to the next step
@@ -494,23 +371,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             if ($self->is_htmx_request) {
                 # HTMX: render next step (a fragment), push URL
                 $self->htmx->res->push_url($next_url);
-                my $workflow_slug = $self->param('workflow');
-                my $template_data = $self->runner->page_data( $next, $run );
-                my $workflow_progress = $self->_get_workflow_progress($run, $next);
-                return $self->render(
-                    template          => $workflow_slug . '/' . $next->slug,
-                    workflow          => $workflow_slug,
-                    step              => $next->slug,
-                    action            => $self->url_for('workflow_process_step',
-                        workflow => $workflow_slug,
-                        run      => $self->param('run'),
-                        step     => $next->slug),
-                    run               => $run,
-                    data_json         => Mojo::JSON::encode_json($run->data || {}),
-                    errors_json       => Mojo::JSON::encode_json([]),
-                    workflow_progress => $workflow_progress,
-                    $self->_given_step_data( $workflow_slug . '/' . $next->slug, $template_data ),
-                );
+                return $self->_render_step( $run, $next );
             }
 
             # No JS: traditional redirect
@@ -620,91 +481,6 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         );
     }
 
-    method _get_workflow_progress($run, $current_step) {
-        my $dao = $self->dao;
-        my $workflow = $run->workflow($dao->db);
-        
-        # Get all workflow steps in order
-        my $steps = $workflow->get_ordered_steps($dao->db);
-        
-        return {} unless @$steps;
-        
-        # Find current step position
-        my $current_position = 1;
-        my $current_step_id = $current_step ? $current_step->id : undef;
-        
-        for my $i (0 .. $#$steps) {
-            if ($steps->[$i]{id} eq $current_step_id) {
-                $current_position = $i + 1;
-                last;
-            }
-        }
-        
-        # Generate step names and URLs
-        my @step_names;
-        my @step_urls;
-        my @completed_steps;
-        
-        for my $i (0 .. $#$steps) {
-            my $step = $steps->[$i];
-            my $step_number = $i + 1;
-            
-            # `label` is written for the person being walked through the
-            # workflow. `description` is the note for whoever maintains it --
-            # "Tenant users page" -- so it is only the fallback, ahead of a
-            # title-cased slug.
-            my $step_name = $step->{label};
-            $step_name = $step->{description}
-              unless defined $step_name && $step_name =~ /\S/;
-            if (!$step_name) {
-                $step_name = $self->_generate_step_name($step->{slug});
-            }
-
-            # ponytail: the component splits these on ',' (workflow-progress.js),
-            # so one name carrying a comma would render as two steps and every
-            # label after it would belong to the wrong one. Replacing it keeps
-            # name and step aligned, which is the part that matters. Upgrade path
-            # is a JSON attribute, which means changing both ends.
-            $step_name =~ s/,/ /g;
-            push @step_names, $step_name;
-            
-            # Generate URL for navigation (only for completed steps)
-            my $step_url = '';
-            if ($step_number < $current_position) {
-                $step_url = $self->url_for(
-                    'workflow_step',
-                    workflow => $workflow->slug,
-                    run => $run->id,
-                    step => $step->{slug}
-                );
-                push @completed_steps, $step_number;
-            } elsif ($step_number == $current_position) {
-                # Current step - no URL needed but mark as accessible
-                $step_url = '';
-            } else {
-                # Future step - no URL
-                $step_url = '';
-            }
-            push @step_urls, $step_url;
-        }
-        
-        return {
-            current_step => $current_position,
-            total_steps => scalar(@$steps),
-            step_names => join(',', @step_names),
-            step_urls => join(',', @step_urls),
-            completed_steps => join(',', @completed_steps),
-        };
-    }
-    
-    method _generate_step_name($slug) {
-        # Convert slug to human-readable name
-        my $name = $slug;
-        $name =~ s/-/ /g;
-        $name =~ s/\b(\w)/\u$1/g;  # Title case
-        return $name;
-    }
-    
     method start_continuation {
         # The target is a workflow slug in its own right, so it needs the same
         # role check the /:workflow guard applies -- otherwise a callcc out of
