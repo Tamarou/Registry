@@ -344,32 +344,38 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
                 name      => $data->{admin_name},
                 email     => $data->{admin_email},
                 username  => $data->{admin_username},
-                user_type => $data->{admin_user_type} || 'admin',
+                user_type => 'admin',
             };
             my $team = $data->{team_members} || [];
             @user_data = ($admin);
             for my $member (@$team) {
                 next unless $member->{name} && $member->{email};
-                my $username = $member->{email} =~ s/\@.*\z//sr =~ s/[^a-zA-Z0-9]//gr;
                 push @user_data, {
                     name          => $member->{name},
                     email         => $member->{email},
-                    username      => $username,
                     user_type     => $member->{user_type} || 'staff',
                     invite_pending => 1,
                 };
             }
         }
 
-        # Resolve user objects: find existing or create. Whoever has the address is
-        # meant, whatever username was typed beside it. Someone named twice, as the
-        # admin and in the team, is one person.
-        my ( @user_objects, %named );
+        # Whoever has the address is meant, whatever username was typed beside it.
+        # Anyone else gets a new account: a typed username has to be free, and one
+        # is made where none was typed. Someone named twice, as the admin and in
+        # the team, is one person, with the role named first.
+        my ( @user_objects, %roles );
         for my $ud (@user_data) {
             my ($user) = defined $ud->{email} ? Registry::DAO::User->find($db, { email => $ud->{email} }) : ();
-            $user //= Registry::DAO::User->find($db, { username => $ud->{username} })
-                   // Registry::DAO::User->find_or_create($db, $ud);
-            push @user_objects, $user if $user && !$named{ $user->id }++;
+            if ( !$user ) {
+                my $username = trim( $ud->{username} // '' );
+                if ( my $why = length $username && Registry::DAO::User->username_refusal( $db, $username ) ) {
+                    return { next_step => $self->id, errors => [$why] };
+                }
+                $username = Registry::DAO::User->username_for_email( $db, $ud->{email} // '' ) unless length $username;
+                $user = Registry::DAO::User->create( $db, { %$ud, username => $username } );
+            }
+            push @user_objects, $user unless exists $roles{ $user->id };
+            $roles{ $user->id } //= $ud->{user_type};
         }
 
         my $org_name = $profile->{name} || $data->{name} || 'Organization';
@@ -386,6 +392,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         my %provision_data = (
             name  => $org_name,
             users => \@user_objects,
+            roles => \%roles,
         );
 
         # Server-derived, from _apply_server_owned_data -- see the rate limit

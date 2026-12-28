@@ -280,13 +280,28 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
         };
     }
     
-    # A username nobody in this schema has, from the part of $email before the @.
-    sub username_for_email ( $class, $db, $email ) {
+    # A username says nothing about who somebody is: an account is found for a person
+    # by its email address (or its id), never by a username that was typed or made.
+    # Whether somebody has $username: in the tenant whose schema is given, else in
+    # the one $db is in.
+    sub username_taken ( $class, $db, $username, %in ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $table = join '.', map { $db->dbh->quote_identifier($_) } grep { defined } $in{schema}, 'users';
+        return !!$db->query( "SELECT 1 FROM $table WHERE username = ?", $username )->rows;
+    }
+
+    # What is said to somebody who typed a username that is taken, or undef when it is free.
+    sub username_refusal ( $class, $db, $username ) {
+        return $class->username_taken( $db, $username ) ? "The username '$username' is taken. Please choose another one." : undef;
+    }
+
+    # A username nobody has, from the part of $email before the @. %in is that of username_taken.
+    sub username_for_email ( $class, $db, $email, %in ) {
         $db = $db->db if $db isa Registry::DAO;
         my $base = lc( $email =~ s/\@.*\z//sr ) =~ s/[^a-z0-9._-]//gr;
         $base = 'user' unless length $base;
         my ( $name, $n ) = ( $base, 1 );
-        $name = $base . ++$n while $db->select( 'users', 'id', { username => $name } )->rows;
+        $name = $base . ++$n while $class->username_taken( $db, $name, %in );
         return $name;
     }
 

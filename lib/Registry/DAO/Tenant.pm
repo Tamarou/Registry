@@ -307,7 +307,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
 
         if ( !$admin ) {
             my $user = Registry::DAO::User->create( $db, {
-                username  => $email,
+                username  => Registry::DAO::User->username_for_email( $db, $email, schema => 'registry' ),
                 user_type => 'admin',
                 email     => $email,
                 name      => 'Platform Admin',
@@ -683,14 +683,14 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
 
     # A new membership takes the user's user_type as its role, as add_user's
     # does; an existing one keeps the role it has.
-    method set_primary_user ( $db, $user ) {
+    method set_primary_user ( $db, $user, $role = undef ) {
         $db->insert(
             'registry.tenant_users',
             {
                 tenant_id  => $id,
                 user_id    => $user->id,
                 is_primary => 1,
-                role       => $user->user_type,
+                role       => $role // $user->user_type,
             },
             {
                 on_conflict => [
@@ -1323,7 +1323,8 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     # schema.  Returns the created Tenant object.
     #
     # $data must contain: name (required), slug (optional), users (arrayref of
-    # Registry::DAO::User objects or hashrefs with {id}).
+    # Registry::DAO::User objects or hashrefs with {id}, the first the primary admin),
+    # roles (optional, user id => role in this tenant).
     sub provision($class, $db, $data) {
         $db = $db->db if $db isa Registry::DAO;    # its transaction check needs the database handle
         my $users    = delete $data->{users} // [];
@@ -1402,23 +1403,29 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             my $first = $users->[0];
             my $first_id = ref $first eq 'HASH' ? $first->{id} : $first->id;
             my ($primary_user) = Registry::DAO::User->find($db, { id => $first_id });
-            $tenant->set_primary_user($db, $primary_user) if $primary_user;
+            $tenant->set_primary_user( $db, $primary_user, 'admin' ) if $primary_user;
         }
 
         # Copy each supplied user into the tenant schema, and make them a
         # member: their role in the tenant is the membership's (ruling 4), so a
-        # team member copied in without one would have none. The role is the
-        # user_type chosen for them at signup; the primary's membership is
-        # already there and is kept.
+        # team member copied in without one would have none. The role is the one
+        # $data->{roles} has for their id, else their user_type; an account that
+        # was there before may be something else elsewhere. The primary's
+        # membership is already there and is kept: a tenant has an admin. The copy
+        # in the tenant's schema says the same as the membership.
         for my $user (@$users) {
             my $user_id = ref $user eq 'HASH' ? $user->{id} : $user->id;
             $db->query('SELECT copy_user(dest_schema => ?, user_id => ?)',
                 $tenant->slug, $user_id);
-            $db->query( <<~'SQL', $tenant->id, $user_id );
+            $db->query( <<~'SQL', $tenant->id, ( $data->{roles} // {} )->{$user_id}, $user_id );
                 INSERT INTO registry.tenant_users (tenant_id, user_id, is_primary, role)
-                SELECT ?, u.id, false, u.user_type FROM registry.users u WHERE u.id = ?
+                SELECT ?, u.id, false, COALESCE(?, u.user_type) FROM registry.users u WHERE u.id = ?
                 ON CONFLICT (tenant_id, user_id) DO NOTHING
                 SQL
+            $db->query( qq{
+                UPDATE ${schema}.users u SET user_type = tu.role FROM registry.tenant_users tu
+                 WHERE tu.tenant_id = ? AND tu.user_id = u.id AND u.id = ? AND u.user_type <> tu.role
+            }, $tenant->id, $user_id );
         }
 
         # $data->{platform_entitlement} names { offer_version_id,

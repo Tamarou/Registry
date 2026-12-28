@@ -55,11 +55,10 @@ method process ($db, $form_data, $run = undef) {
                   . "Pick them from the existing-contact list instead.";
             }
             else {
-                my $username = lc($email) =~ s/[^a-z0-9_]+/_/gr;
                 my $user = eval {
                     Registry::DAO::User->create($db, {
                         name      => $name,
-                        username  => $username,
+                        username  => Registry::DAO::User->username_for_email( $db, $email ),
                         email     => $email,
                         user_type => 'staff',
                     });
@@ -72,7 +71,7 @@ method process ($db, $form_data, $run = undef) {
                     my $msg = "$e";
                     if ($msg =~ /duplicate key|unique constraint|already exists/i) {
                         push @errors,
-                          "A user with that email or username already exists. "
+                          "A user with that email already exists. "
                           . "Pick them from the existing-contact list instead.";
                     }
                     else {

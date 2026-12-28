@@ -23,11 +23,16 @@ class Registry::DAO::WorkflowSteps::AccountCheck :isa(Registry::DAO::WorkflowSte
             return { redirect => '/auth/login' };
         }
         elsif ($action eq 'create_account') {
+            my $username = trim( $form_data->{username} // '' );
+            return { errors => ['An account with that email address already exists. Please log in instead.'] }
+                if Registry::DAO::User->email_taken( $db, $form_data->{email} );
+            if ( my $why = Registry::DAO::User->username_refusal( $db, $username ) ) { return { errors => [$why] } }
+
             # Create a new user without a password (passwordless system).
             my $user;
             try {
                 $user = Registry::DAO::User->create($db, {
-                    username  => $form_data->{username},
+                    username  => $username,
                     email     => $form_data->{email},
                     name      => $form_data->{name},
                     user_type => 'parent',
@@ -135,7 +140,7 @@ class Registry::DAO::WorkflowSteps::AccountCheck :isa(Registry::DAO::WorkflowSte
         if ($action eq 'create_account') {
             my @errors;
             push @errors, 'Email is required'    unless trim( $form_data->{email} // '' );
-            push @errors, 'Username is required'  unless $form_data->{username};
+            push @errors, 'Username is required'  unless length trim( $form_data->{username} // '' );
             return { errors => \@errors } if @errors;
         }
 
