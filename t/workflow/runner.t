@@ -99,7 +99,7 @@ subtest 'names that only the server sets are dropped' => sub {
         change_approved change_declined change_refused decision_state decision_run_id
         booking_hold agreed_terms_version booking_refund cart_lines cart_holds checkout_outcome waitlist_entry_id offered_line checkout_requeued
         subscription setup_intent_id payment_method_id payment_attempts
-        redirect stay next_step errors field_errors _validation_errors template_data step_outcome _page_note
+        redirect stay next_step errors field_errors _validation_errors template_data step_outcome _page_note _must_wait
     );
     my %kept = ( name => 'Boat House', user_name => 'Ada', 'contact[user]' => 'x', tenants => 2, next_steps => 'later' );
     my $sent = sub { return { %kept, map { ( $_ => 'SENT', "$_\[!=]" => 'SENT', "$_\[a][b]" => 'SENT' ) } @names } };

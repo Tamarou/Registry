@@ -112,6 +112,7 @@ my @MOVED = (
       templates/not_found.html.ep
       templates/terms.html.ep
       templates/workflow-not-included.html.ep
+      templates/saved-before.html.ep
     ),
 
     # The platform's storefront, which keeps no_container and its background effects

@@ -104,4 +104,38 @@ test.describe('the location form', () => {
     expect(sent, 'with one chosen it is').toHaveLength(1);
     await page.context().close();
   });
+
+  for (const width of [1280, 390]) {
+    test(`every step of the progress bar is in view at ${width}`, { tag: ['@journey:location-management'] }, async ({ browser }) => {
+      const page = await openForm(browser, undefined, { viewport: { width, height: 900 } });
+      const outside = await page.locator('workflow-progress').evaluate((bar) => {
+        const box = bar.shadowRoot.querySelector('.progress-container').getBoundingClientRect();
+        const steps = [...bar.shadowRoot.querySelectorAll('.step')];
+        return { steps: steps.length, cut: steps.map((step) => step.getBoundingClientRect())
+          .filter((step) => step.left < box.left || step.right > box.right || step.bottom > box.bottom).length };
+      });
+      expect(outside).toEqual({ steps: 4, cut: 0 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.context().close();
+    });
+  }
+
+  test('the menu and the last page lead back to the list', { tag: ['@journey:location-management'] }, async ({ browser, testDB }) => {
+    execSql(testDB, tenant.slug, `INSERT INTO locations (name, slug, time_zone, address_info) VALUES ('Loft', 'loft', 'America/Chicago', '{}')`);
+    const page = await openForm(browser);
+    await page.goBack();
+    await page.getByRole('listitem').filter({ hasText: 'Loft' }).getByRole('button', { name: 'Edit' }).click();
+    await expect(field(page, 'Name'), 'the form shows the one that was chosen').toHaveValue('Loft');
+    await field(page, 'City').fill('Tampa');
+    await send(page);
+    await page.locator('select[name="contact_id"]').selectOption(tenant.adminId);
+    await page.locator('#workflow-content button[type="submit"]').click();
+    await page.getByRole('link', { name: 'Back to locations' }).click();
+    await expect(page.getByRole('listitem').filter({ hasText: 'Loft' })).toContainText('Tampa');
+    expect(queryJson(testDB, tenant.slug, "SELECT name FROM locations WHERE name LIKE 'Loft%'")).toHaveLength(1);
+    await page.getByRole('button', { name: 'Create New Location' }).click();
+    await page.goto(`${tenant.base}/location-management`);
+    await expect(page.getByRole('button', { name: 'Create New Location' })).toBeVisible();
+    await page.context().close();
+  });
 });

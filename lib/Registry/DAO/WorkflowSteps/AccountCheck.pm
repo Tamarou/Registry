@@ -23,11 +23,16 @@ class Registry::DAO::WorkflowSteps::AccountCheck :isa(Registry::DAO::WorkflowSte
             return { redirect => '/auth/login' };
         }
         elsif ($action eq 'create_account') {
+            my $username = trim( $form_data->{username} // '' );
+            # One answer, which does not say which of the two it is.
+            my $exists = { errors => ['An account with that username or email already exists. Please log in instead.'] };
+            return $exists if Registry::DAO::User->email_taken( $db, $form_data->{email} ) || Registry::DAO::User->username_taken( $db, $username );
+
             # Create a new user without a password (passwordless system).
             my $user;
             try {
                 $user = Registry::DAO::User->create($db, {
-                    username  => $form_data->{username},
+                    username  => $username,
                     email     => $form_data->{email},
                     name      => $form_data->{name},
                     user_type => 'parent',
@@ -37,9 +42,7 @@ class Registry::DAO::WorkflowSteps::AccountCheck :isa(Registry::DAO::WorkflowSte
             }
             catch ($e) {
                 if ($e =~ /duplicate key|unique constraint|already exists/i) {
-                    return {
-                        errors => ['An account with that username or email already exists. Please log in instead.'],
-                    };
+                    return $exists;
                 }
                 die $e;
             }
@@ -57,7 +60,7 @@ class Registry::DAO::WorkflowSteps::AccountCheck :isa(Registry::DAO::WorkflowSte
                 type     => 'magic_link_login',
                 channel  => 'email',
                 subject  => 'Sign in to Registry',
-                message  => "Magic link login for " . $form_data->{email},
+                message  => 'Magic link login for ' . $user->email,
                 metadata => {
                     tenant_name      => 'Registry',
                     magic_link_url   => "$base_url/auth/magic/$plaintext",
@@ -134,8 +137,8 @@ class Registry::DAO::WorkflowSteps::AccountCheck :isa(Registry::DAO::WorkflowSte
 
         if ($action eq 'create_account') {
             my @errors;
-            push @errors, 'Email is required'    unless $form_data->{email};
-            push @errors, 'Username is required'  unless $form_data->{username};
+            push @errors, 'Email is required'    unless trim( $form_data->{email} // '' );
+            push @errors, 'Username is required'  unless length trim( $form_data->{username} // '' );
             return { errors => \@errors } if @errors;
         }
 

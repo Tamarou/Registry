@@ -25,7 +25,7 @@ class Registry::DAO::WorkflowSteps::CreateUser :isa(Registry::DAO::WorkflowStep)
         # an account nobody can use.
         my $why = !length $name                              ? 'Give their name.'
             : $email !~ /\A[^\s\@]+\@[^\s\@]+\.[^\s\@]+\z/ ? 'Give an email address they can sign in with.'
-            : $self->_email_taken( $db, $email )             ? "Someone here already has the address $email."
+            : Registry::DAO::User->email_taken( $db, $email, schema => $data->{__tenant_slug} ) ? "Someone here already has the address $email."
             :                                                  undef;
         return { stay => 1, errors => [$why] } if $why;
 
@@ -33,7 +33,7 @@ class Registry::DAO::WorkflowSteps::CreateUser :isa(Registry::DAO::WorkflowStep)
             __tenant_slug  => $data->{__tenant_slug},
             name           => $name,
             email          => $email,
-            username       => Registry::DAO::User->username_for_email( $db, $email ),
+            username       => Registry::DAO::User->username_for_email( $db, $email, schema => $data->{__tenant_slug} ),
             invite_pending => 1,
         );
 
@@ -89,10 +89,5 @@ class Registry::DAO::WorkflowSteps::CreateUser :isa(Registry::DAO::WorkflowStep)
         }
 
         return { user => $user->id };
-    }
-
-    # Addresses are unique in a tenant, whatever their case.
-    method _email_taken ( $db, $email ) {
-        return $db->query( 'SELECT 1 FROM user_profiles WHERE lower(email) = lower(?)', $email )->rows;
     }
 }

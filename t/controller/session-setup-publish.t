@@ -114,9 +114,10 @@ sub this_run () {
     return scalar Registry::DAO::WorkflowRun->find( $db, { id => $id } );
 }
 
-# A new run on Lake camp, to its conditions step, for a price named $name.
+# A new run on Lake camp (in a new session, where no unfinished one goes on), to its conditions step, for a price named $name.
 sub to_conditions ($name) {
     my ($program) = Registry::DAO::Project->find( $db, { name => 'Lake camp' } );
+    $t->reset_session;
     $t->get_ok('/session-setup')->status_is(200);
     like submit_step( 'program', program_mode => 'existing', project_id => $program->id, location_id => $site->id ),
         qr{/sessions\z}, 'a run on Lake camp';
@@ -216,6 +217,7 @@ subtest 'an early bird in the spring-forward gap is shown as moved' => sub {
 # there with $error.
 sub offer_refused ( $error, %fields ) {
     my ($program) = Registry::DAO::Project->find( $db, { name => 'Lake camp' } );
+    $t->reset_session;
     $t->get_ok('/session-setup')->status_is(200);
     submit_step( 'program', program_mode => 'existing', project_id => $program->id, location_id => $site->id );
     like submit_step( 'sessions', action => 'continue' ), qr{/offer-basics\z}, 'a run at its offer step';
@@ -299,6 +301,7 @@ subtest 'a sibling offer retired after the conditions step is refused at publish
 
 subtest 'a session price of $0 is refused' => sub {
     my ($program) = Registry::DAO::Project->find( $db, { name => 'Lake camp' } );
+    $t->reset_session;
     $t->get_ok('/session-setup')->status_is(200);
     submit_step( 'program', program_mode => 'existing', project_id => $program->id, location_id => $site->id );
     submit_step( 'sessions', action => 'continue' );
