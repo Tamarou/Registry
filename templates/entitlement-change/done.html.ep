@@ -11,7 +11,7 @@
   <p><%= $refused %></p>
   % } elsif (defined $data->{change_declined}) {
   <h2>Your booking has not moved</h2>
-  <p>The studio declined this change<%= length $data->{change_declined} ? ': ' . $data->{change_declined} : '.' %></p>
+  <p>The tenant declined this change<%= length $data->{change_declined} ? ': ' . $data->{change_declined} : '.' %></p>
   % } else {
   <h2>Your booking has moved</h2>
   <p>You are booked into the new time you chose.</p>

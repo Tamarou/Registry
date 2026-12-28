@@ -78,14 +78,15 @@ END {
         process_workflow(
             $t,
             '/user-creation' => {
-                username => 'Bob',
-                password => 'password',
+                name      => 'Bob',
+                email     => 'bob@example.com',
+                user_type => 'staff',
             },
             { 'X-As-Tenant' => $tenant->slug }
         );
-        ok $tenant_dao->find( User => { username => 'Bob' } ),
+        ok $tenant_dao->find( User => { username => 'bob' } ),
           'found bob in the tenant schema';
-        is $dao->find( User => { username => 'Bob' } ), undef,
+        is $dao->find( User => { username => 'bob' } ), undef,
           'Bob not in the main schema';
     }
 

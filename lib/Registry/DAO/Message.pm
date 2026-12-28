@@ -23,6 +23,34 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
     field $updated_at :param :reader;
     
     sub table { 'messages' }
+
+    # The recipient type a family's messages carry, which every family reader reads by. A student is
+    # family (ADR 008, decision 10): compose addresses whoever recipients_for finds, and a student who
+    # holds a booking, whoever pays for it, is one of them, written with this type like any parent.
+    # Each reader reads only the rows whose recipient is their own user id, in the schema $db is on,
+    # so only this tenant's.
+    our $FAMILY_RECIPIENT = 'parent';
+
+    # Whom a tenant's program, session, location and tenant-wide messages reach
+    # (registry.tenants.message_reach): the people paying, the attendees (holders with an account),
+    # or both, the default. The widest first; a sender may narrow the tenant's reach for one message.
+    our @REACHES       = qw( payers_and_attendees payers attendees );
+    our $DEFAULT_REACH = 'payers_and_attendees';
+    our %REACH_LABEL   = (
+        payers_and_attendees => { name => 'The people paying and the attendees',
+                                  help => 'Everyone paying for a booking, and everyone holding one who has an account. '
+                                        . 'A child with no account of their own is reached through whoever pays.' },
+        payers    => { name => 'The people paying',
+                       help => 'Whoever pays for each booking. An attendee someone else pays for receives nothing.' },
+        attendees => { name => 'The attendees',
+                       help => 'Whoever holds each booking and has an account. A booking held by someone with no account, '
+                             . 'such as a young child, reaches nobody: their family is not messaged.' },
+    );
+    my %WHO = (
+        payers               => 'u.id = coalesce(e.payer_user_id, e.holder_user_id)',
+        attendees            => 'u.id = e.holder_user_id',
+        payers_and_attendees => 'u.id IN (coalesce(e.payer_user_id, e.holder_user_id), e.holder_user_id)',
+    );
     
     ADJUST {
         # Validate message type
@@ -54,7 +82,9 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
         my $made;
         try {
             my $tx = $db->begin;
-            my $sending = $opts{send_now} || $message_data->{scheduled_for};
+            # A message with a time waits for it, whatever send_now says: send_due_scheduled sends it.
+            my $now     = $opts{send_now} && !$message_data->{scheduled_for};
+            my $sending = $now || $message_data->{scheduled_for};
             if ( $sending && $message_data->{message_type} ne 'emergency' ) {
                 $class->_sending_lock($db);
                 my $left = $class->_bulk_left($db);
@@ -64,7 +94,7 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
             # Create the message
             my $message = $class->create($db, {
                 %$message_data,
-                sent_at => $opts{send_now} ? \'now()' : undef
+                sent_at => $now ? \'now()' : undef
             });
             
             # Add recipients
@@ -72,13 +102,12 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
                 $db->insert('message_recipients', {
                     message_id => $message->id,
                     recipient_id => $recipient_id,
-                    recipient_type => $opts{recipient_type} || 'parent'
+                    recipient_type => $opts{recipient_type} || $FAMILY_RECIPIENT
                 });
             }
 
-            # If sending now and no scheduling, write the notification rows with the message
-            $made = $class->_send_notifications($db, $message, $recipient_ids, %opts, defer => 1)
-                if $opts{send_now} && !$message_data->{scheduled_for};
+            # If sending now, write the notification rows with the message
+            $made = $class->_send_notifications($db, $message, $recipient_ids, %opts, defer => 1) if $now;
 
             $tx->commit;
 
@@ -162,7 +191,8 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
         return \@made;
     }
     
-    # Get messages for a parent (includes child-specific and relevant program/session messages)
+    # The messages addressed to family reader $parent_id, a parent or a student (includes
+    # child-specific and relevant program/session messages)
     sub get_messages_for_parent ($class, $db, $parent_id, %opts) {
         $db = $db->db if $db isa Registry::DAO;
         my $limit = $opts{limit} || 50;
@@ -188,8 +218,8 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
             LEFT JOIN projects p ON m.scope = 'program' AND m.scope_id = p.id
             LEFT JOIN resources s ON m.scope = 'session' AND m.scope_id = s.id  
             LEFT JOIN locations l ON m.scope = 'location' AND m.scope_id = l.id
-            WHERE mr.recipient_id = ? 
-              AND mr.recipient_type = 'parent'
+            WHERE mr.recipient_id = ?
+              AND mr.recipient_type = ?
               AND m.sent_at IS NOT NULL
         };
         
@@ -203,22 +233,41 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
         
         $sql .= ' ORDER BY m.created_at DESC LIMIT ? OFFSET ?';
         
-        my @params = ($parent_id);
+        my @params = ($parent_id, $FAMILY_RECIPIENT);
         push @params, $opts{message_type} if $opts{message_type};
         push @params, $limit, $offset;
         
         return $db->query($sql, @params)->hashes->to_array;
     }
     
-    # Who a message to { scope, id } reaches: the payers (the payer, or the holder who paid for
-    # themselves) of active entitlements still in effect or yet to start that hold units of the
-    # program's (or location's) sessions and occurrences, of that session, or of any resource at all
-    # for the tenant, each once, as { id, name, email }. Past due is still active; ended, refunded
-    # and expired are not. A make-up credit holds no units until it is booked into an occurrence,
-    # so alone it makes nobody a recipient. 'child-specific' is that child's family.
+    # The tenant's reach, as stored on its registry.tenants row, or the default. The tenant is the
+    # one whose schema $db is on.
+    sub reach ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $row = $db->query('SELECT message_reach FROM registry.tenants WHERE slug = current_schema()')->array;
+        return ( $row && $row->[0] ) // $DEFAULT_REACH;
+    }
+
+    # The reaches one message may take: the tenant's first, then any narrower.
+    sub reach_choices ( $class, $db ) {
+        my $reach = $class->reach($db);
+        return $reach eq 'payers_and_attendees' ? [@REACHES] : [$reach];
+    }
+
+    # Who a message to { scope, id, reach } reaches: of the active entitlements still in effect or
+    # yet to start that hold units of the program's (or location's) sessions and occurrences, of that
+    # session, or of any resource at all for the tenant, the payers (the payer, or the holder who paid
+    # for themselves), the attendees (the holder, when the holder has an account; a family member
+    # has none) or both, as reach says, the tenant's reach when it says nothing. Each person once, as
+    # { id, name, email }. A reach wider than the tenant's dies. Past due is still active; ended,
+    # refunded and expired are not. A make-up credit holds no units until it is booked into an
+    # occurrence, so alone it makes nobody a recipient. 'child-specific' is that child's family.
     sub recipients_for ( $class, $db, $to ) {
         $db = $db->db if $db isa Registry::DAO;
         my ( $scope, $id ) = ( $to->{scope} // '', $to->{id} );
+        my $reach = $to->{reach} // $class->reach($db);
+        croak "message reach '$reach' is not one this tenant allows"
+            unless grep { $_ eq $reach } $class->reach_choices($db)->@*;
         my $uuid = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
         return [] if $scope ne 'tenant' && $scope ne 'tenant-wide' && !( defined $id && $id =~ $uuid );
 
@@ -248,10 +297,23 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
             SELECT DISTINCT u.id, up.name, up.email
               FROM entitlements e
               JOIN entitlement_units n ON n.entitlement_id = e.id
-              JOIN users u ON u.id = coalesce(e.payer_user_id, e.holder_user_id)
+              JOIN users u ON $WHO{$reach}
               LEFT JOIN user_profiles up ON up.user_id = u.id
              WHERE $live AND $within
         }, @bind )->hashes->to_array;
+    }
+
+    # How many bookings in effect now or yet to start, holding units, are held by someone with no
+    # account (a family member): those an 'attendees' reach leaves unreached. This tenant's only.
+    sub held_without_account ( $class, $db ) {
+        $db = $db->db if $db isa Registry::DAO;
+        require Registry::DAO::Entitlement;
+        my $live = Registry::DAO::Entitlement->in_effect_sql( 'e', 'tstzrange(now(), NULL)' );
+        return $db->query( qq{
+            SELECT count(*) FROM entitlements e
+             WHERE $live AND e.holder_user_id IS NULL
+               AND EXISTS (SELECT 1 FROM entitlement_units n WHERE n.entitlement_id = e.id)
+        } )->array->[0];
     }
 
     # What staff may address a message to: published programs, sessions that have not finished (with
@@ -303,22 +365,43 @@ class Registry::DAO::Message :isa(Registry::DAO::Object) {
         return $messages;
     }
 
-    # Get unread message count for a parent
+    # How many of family reader $parent_id's messages are unread
     sub get_unread_count ($class, $db, $parent_id) {
         $db = $db->db if $db isa Registry::DAO;
         my $sql = q{
             SELECT COUNT(*)
             FROM message_recipients mr
             JOIN messages m ON mr.message_id = m.id
-            WHERE mr.recipient_id = ? 
-              AND mr.recipient_type = 'parent'
+            WHERE mr.recipient_id = ?
+              AND mr.recipient_type = ?
               AND mr.read_at IS NULL
               AND m.sent_at IS NOT NULL
         };
-        
-        return $db->query($sql, $parent_id)->array->[0] || 0;
+
+        return $db->query($sql, $parent_id, $FAMILY_RECIPIENT)->array->[0] || 0;
     }
     
+    # The home's messages panel: of the sent messages user $user_id is a recipient of (as any
+    # recipient type), how many are unread, and the $limit most recent with their sender and
+    # whether each is read. Only the schema $db is on, so only this tenant's.
+    sub inbox_summary ( $class, $db, $user_id, $limit = 5 ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $unread = $db->query( q{
+            SELECT count(*) FROM message_recipients mr JOIN messages m ON m.id = mr.message_id
+             WHERE mr.recipient_id = ? AND mr.read_at IS NULL AND m.sent_at IS NOT NULL
+        }, $user_id )->array->[0];
+        my $recent = $db->query( q{
+            SELECT m.id, m.subject, m.message_type, m.sent_at, mr.read_at, up.name AS sender_name
+              FROM message_recipients mr
+              JOIN messages m ON m.id = mr.message_id
+              LEFT JOIN user_profiles up ON up.user_id = m.sender_id
+             WHERE mr.recipient_id = ? AND m.sent_at IS NOT NULL
+             ORDER BY m.sent_at DESC, m.id
+             LIMIT ?
+        }, $user_id, $limit )->hashes->to_array;
+        return { unread => 0 + $unread, recent => $recent };
+    }
+
     # Schedule a message for later sending
     method schedule_for_later ($db, $send_time) {
         $self->update($db, { scheduled_for => $send_time });

@@ -36,7 +36,6 @@ subtest 'POST /auth/magic/request shows confirmation' => sub {
         username => 'magic_ctrl_user',
         email    => 'magic_ctrl@example.com',
         name     => 'Magic Ctrl User',
-        password => 'test_password',
     });
     Registry::DAO::Tenant->platform( $db->db )->add_user( $db->db, $user, 0, $user->user_type // q{parent} );    # sign-in needs a role here
 
@@ -157,8 +156,7 @@ subtest q{GET /auth/magic/:token with a consumed token, in a browser with no ses
         user_id => $user->id,
         purpose => 'login',
     });
-    my $verified = $token_obj->verify($db->db);
-    $verified->consume($db->db);
+    $token_obj->consume($db->db);
 
     $t->get_ok("/auth/magic/$plaintext")
       ->status_is(200)
@@ -173,23 +171,9 @@ subtest 'POST /auth/magic/:token/complete establishes session' => sub {
         user_id => $user->id,
         purpose => 'login',
     });
-    $token_obj->verify($db->db);
 
     $t->post_ok("/auth/magic/$plaintext/complete")
       ->status_is(302, 'Redirects after consuming');
-};
-
-subtest 'POST /auth/magic/:token/complete without prior verify fails' => sub {
-    my $user = Registry::DAO::User->find($db->db, { username => 'magic_ctrl_user' });
-
-    my ($token_obj, $plaintext) = Registry::DAO::MagicLinkToken->generate($db->db, {
-        user_id => $user->id,
-        purpose => 'login',
-    });
-
-    $t->post_ok("/auth/magic/$plaintext/complete")
-      ->status_is(200)
-      ->content_like(qr/invalid|expired/i, 'Shows error for unverified token');
 };
 
 subtest 'POST /auth/magic/:token/complete on already-consumed token shows already-signed-in' => sub {
@@ -199,115 +183,11 @@ subtest 'POST /auth/magic/:token/complete on already-consumed token shows alread
         user_id => $user->id,
         purpose => 'login',
     });
-    my $verified = $token_obj->verify($db->db);
-    $verified->consume($db->db);
+    $token_obj->consume($db->db);
 
     $t->post_ok("/auth/magic/$plaintext/complete")
       ->status_is(200)
       ->content_like(qr/already.*signed.?in/i, 'Shows already-signed-in gracefully');
-};
-
-subtest 'GET /auth/magic/poll/:hash returns pending for fresh token' => sub {
-    my $user = Registry::DAO::User->find($db->db, { username => 'magic_ctrl_user' });
-
-    my ($token_obj, $plaintext) = Registry::DAO::MagicLinkToken->generate($db->db, {
-        user_id => $user->id,
-        purpose => 'login',
-    });
-
-    $t->get_ok("/auth/magic/poll/" . $token_obj->token_hash)
-      ->status_is(200)
-      ->json_is('/status', 'pending');
-};
-
-subtest 'GET /auth/magic/poll/:hash returns verified after verify()' => sub {
-    my $user = Registry::DAO::User->find($db->db, { username => 'magic_ctrl_user' });
-
-    my ($token_obj, $plaintext) = Registry::DAO::MagicLinkToken->generate($db->db, {
-        user_id => $user->id,
-        purpose => 'login',
-    });
-    $token_obj->verify($db->db);
-
-    $t->get_ok("/auth/magic/poll/" . $token_obj->token_hash)
-      ->status_is(200)
-      ->json_is('/status', 'verified');
-};
-
-subtest 'GET /auth/magic/poll/:hash returns consumed after consume()' => sub {
-    my $user = Registry::DAO::User->find($db->db, { username => 'magic_ctrl_user' });
-
-    my ($token_obj, $plaintext) = Registry::DAO::MagicLinkToken->generate($db->db, {
-        user_id => $user->id,
-        purpose => 'login',
-    });
-    my $verified = $token_obj->verify($db->db);
-    $verified->consume($db->db);
-
-    $t->get_ok("/auth/magic/poll/" . $token_obj->token_hash)
-      ->status_is(200)
-      ->json_is('/status', 'consumed');
-};
-
-subtest 'GET /auth/magic/poll/:hash returns not_found for unknown hash' => sub {
-    $t->get_ok("/auth/magic/poll/thisisnotarealhashvalue")
-      ->status_is(200)
-      ->json_is('/status', 'not_found');
-};
-
-subtest 'GET /auth/magic/poll/:hash returns not_found for expired token' => sub {
-    my $user = Registry::DAO::User->find($db->db, { username => 'magic_ctrl_user' });
-
-    my ($token_obj, $plaintext) = Registry::DAO::MagicLinkToken->generate($db->db, {
-        user_id    => $user->id,
-        purpose    => 'login',
-        expires_in => -1,
-    });
-
-    $t->get_ok("/auth/magic/poll/" . $token_obj->token_hash)
-      ->status_is(200)
-      ->json_is('/status', 'not_found', 'Expired token reports not_found to avoid leaking existence');
-};
-
-subtest 'POST /auth/magic/poll/:hash/complete establishes session after verify' => sub {
-    my $user = Registry::DAO::User->find($db->db, { username => 'magic_ctrl_user' });
-
-    my ($token_obj, $plaintext) = Registry::DAO::MagicLinkToken->generate($db->db, {
-        user_id => $user->id,
-        purpose => 'login',
-    });
-    $token_obj->verify($db->db);
-
-    $t->post_ok("/auth/magic/poll/" . $token_obj->token_hash . "/complete")
-      ->status_is(302, 'Redirects after consuming via hash');
-};
-
-subtest 'POST /auth/magic/poll/:hash/complete on unverified token shows error' => sub {
-    my $user = Registry::DAO::User->find($db->db, { username => 'magic_ctrl_user' });
-
-    my ($token_obj, $plaintext) = Registry::DAO::MagicLinkToken->generate($db->db, {
-        user_id => $user->id,
-        purpose => 'login',
-    });
-
-    $t->post_ok("/auth/magic/poll/" . $token_obj->token_hash . "/complete")
-      ->status_is(200)
-      ->content_like(qr/Please click the magic link/i, 'Shows not-yet-verified message, not 500');
-};
-
-subtest 'POST /auth/magic/poll/:hash/complete on already-consumed returns ok JSON' => sub {
-    my $user = Registry::DAO::User->find($db->db, { username => 'magic_ctrl_user' });
-
-    my ($token_obj, $plaintext) = Registry::DAO::MagicLinkToken->generate($db->db, {
-        user_id => $user->id,
-        purpose => 'login',
-    });
-    my $verified = $token_obj->verify($db->db);
-    $verified->consume($db->db);
-
-    $t->post_ok("/auth/magic/poll/" . $token_obj->token_hash . "/complete")
-      ->status_is(200)
-      ->json_is('/ok', 1, 'Returns ok:true gracefully');
 };
 
 subtest 'magic-link-sent page has CSRF token field' => sub {

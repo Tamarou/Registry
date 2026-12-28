@@ -1,0 +1,12 @@
+%# ABOUTME: The errors of a page: each with its line, or lines, and how that starts, because an admin sees no line numbers.
+%# ABOUTME: What it quotes was typed, so it is escaped.
+<ul class="page-errors">
+    % for my $error (@$errors) {
+    <li>
+        % if ( defined $error->{line} ) {
+        <%= ( $error->{to} // $error->{line} ) > $error->{line} ? "Lines $error->{line} to $error->{to}" : "Line $error->{line}" %><% if ( defined $error->{quote} ) { %>, "<bdi><%= $error->{quote} %></bdi>"<% } %>:
+        % }
+        <%= mistake_told( $error->{message} ) %>
+    </li>
+    % }
+</ul>

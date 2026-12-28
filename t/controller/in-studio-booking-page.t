@@ -110,6 +110,17 @@ subtest 'the booking page lists the occurrence\'s offers with price, seats and p
     $t->element_exists( '#workflow-content input[name="count"][value="1"][min="1"]', 'the count starts at 1' );
 };
 
+subtest "each class time links its location's page" => sub {
+    my ( $class, $seats ) = occurrence('Throwing');
+    offer( $class, 'One seat', price_cents => 4500 );
+    my $t = Test::Registry::Mojo->new('Registry');
+    $t->get_ok('/in-studio-booking')->status_is(200);
+    my $row = $t->tx->res->dom->at( sprintf '#workflow-content [data-occurrence="%s"]', $seats->id );
+    ok $row, 'the class time is listed' or return;
+    is $row->at('a[href="/locations/kiln-room"]')->text, 'Kiln room', "naming its room, linked to the room's page";
+    $t->get_ok('/locations/kiln-room')->status_is(200)->text_is( 'main h1' => 'Kiln room', "and the room's page is there" );
+};
+
 subtest 'a signed-in visitor holds the seats and reaches payment' => sub {
     my ( $class, $seats ) = occurrence('Glazing');
     my $version = offer( $class, 'One seat', price_cents => 3000, per_booking_cap => 2 );

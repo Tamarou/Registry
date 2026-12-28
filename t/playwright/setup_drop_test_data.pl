@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# ABOUTME: Playwright test helper that seeds drop/transfer test data: a parent with a booked child, an admin, and magic link tokens.
+# ABOUTME: Playwright test helper that seeds drop/transfer test data in tenant SCHEMA: a parent with a booked child, an admin, and magic link tokens.
 # ABOUTME: The booking is an entitlement in a session with a change window; `pending-request` adds a refund request waiting for the admin.
 
 use strict;
@@ -12,7 +12,6 @@ use lib qw(lib t/lib);
 use Registry::DAO;
 use Registry::DAO::User;
 use Registry::DAO::MagicLinkToken;
-use Registry::DAO::Tenant;
 use Registry::DAO::FamilyMember;
 use Test::Registry::Fixtures;
 use Test::Registry::Sessions qw( make_session session_offer book_child );
@@ -28,7 +27,9 @@ sub days_from_now ($days) {
 my $db_url = $ENV{DB_URL}
     or die "DB_URL environment variable must be set\n";
 
-my $dao = Registry::DAO->new(url => $db_url);
+my $schema = $ENV{SCHEMA}
+    or die "SCHEMA (the tenant's slug) environment variable must be set\n";
+my $dao = Registry::DAO->new( url => $db_url, schema => $schema );
 my $db  = $dao->db;
 
 my $ts = time() . '_' . $$;
@@ -70,14 +71,10 @@ my $admin = Registry::DAO::User->create($db, {
     user_type => 'admin',
 });
 
-# The browser signs in on the platform host, where authority is the
-# membership role (ADR 005, ruling 4): make the accounts platform members.
-Registry::DAO::Tenant->platform($db)->add_user( $db, $parent, 0, $parent->user_type );
+# Accounts of the tenant's own schema: the role of each there is its user_type.
 my (undef, $parent_token) = Registry::DAO::MagicLinkToken->generate($db, {
     user_id => $parent->id, purpose => 'login', expires_in => 24,
 });
-
-Registry::DAO::Tenant->platform($db)->add_user( $db, $admin, 0, $admin->user_type );
 my (undef, $admin_token) = Registry::DAO::MagicLinkToken->generate($db, {
     user_id => $admin->id, purpose => 'login', expires_in => 24,
 });

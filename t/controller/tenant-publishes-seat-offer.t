@@ -85,6 +85,16 @@ sub post_form ( $t, $screen, %fields ) {
     return ( $action, $t->tx->res->headers->location // '' );
 }
 
+# Starts a run as the payments page does: its "Publish an offer" form, then
+# on to the run's first screen.
+sub start_offer_run ($t) {
+    $t->get_ok( '/offer-publishing' => \%HOST )->status_is(200);
+    my $start = $t->tx->res->dom->find('form')->first( sub { ( $_->at('button') // return 0 )->text =~ /Publish an offer/ } );
+    ok $start, 'the payments page offers "Publish an offer"' or return;
+    $t->post_ok( $start->attr('action') => \%HOST => form => {} )->status_is(302);
+    $t->get_ok( $t->tx->res->headers->location => \%HOST )->status_is(200);
+}
+
 # Submits the step and follows it on to the next screen. Returns its action.
 sub submit_step ( $t, $screen, %fields ) {
     my ( $action, $next ) = post_form( $t, $screen, %fields ) or return;
@@ -106,7 +116,7 @@ sub refused_step ( $t, $screen, %fields ) {
 # Walks offer-publishing from its start up to the publish screen, answering
 # each step from %$answers. Returns the action URL of every step it submitted.
 sub walk_to_publish ( $t, $answers ) {
-    $t->get_ok( '/offer-publishing' => \%HOST )->status_is(200);
+    start_offer_run($t);
     return map { submit_step( $t, $_, $answers->{$_}->%* ) } qw(
         resource offer-basics offer-price one-time-payment percentage-of-sales-payment
         refund-policy change-policy use-policy expiry-policy );
@@ -263,7 +273,7 @@ subtest 'more seats than capacity refused over http' => sub {
     ok $resource_id, 'the seats resource exists' or return;
     my $versions = version_count();
     my $t        = client($admin);
-    $t->get_ok( '/offer-publishing' => \%HOST )->status_is(200);
+    start_offer_run($t);
     submit_step( $t, 'resource', resource_mode => 'existing' );
     submit_step( $t, 'offer-basics', resource_id => $resource_id, offer_name => 'Eleven seats' );
     my $price = refused_step( $t, 'offer-price',
@@ -278,7 +288,7 @@ subtest 'more seats than capacity refused over http' => sub {
 
 subtest 'foreign occurrence binding refused over http' => sub {
     my $t = client($admin);
-    $t->get_ok( '/offer-publishing' => \%HOST )->status_is(200);
+    start_offer_run($t);
     refused_step( $t, 'resource',
         resource_mode => 'create', resource_name => 'Foreign seats', resource_kind => 'finite',
         capacity      => 10,       event_id      => $foreign );

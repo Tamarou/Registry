@@ -2,10 +2,20 @@
 // ABOUTME: Covers access control, add-domain flow, status indicators, verify, remove, and validation.
 
 const { test, expect } = require('./fixtures/base');
-const { execSync }     = require('child_process');
+const { captureScreens } = require('./fixtures/screens');
+const { newTenant, loginToken, queryJson, execSql } = require('./journey_helpers');
 
 // Run tests serially to share a single test database instance
 test.describe.configure({ mode: 'serial' });
+
+// A tenant signed up through the funnel, with its admin and staff; every page is opened on its host.
+const tenant = {};
+test.use({ baseURL: async ({}, use) => use(tenant.base) });
+test.beforeAll(async ({ browser, testDB }) => {
+  test.setTimeout(240000);
+  await newTenant(browser, testDB, tenant);
+  tenant.id = queryJson(testDB, 'registry', 'SELECT id FROM tenants WHERE slug = ?', tenant.slug)[0].id;
+});
 
 // Custom domains are GLOBALLY unique, so every add-domain test must use a name no
 // other test (including the same test under a different browser sharing the DB)
@@ -15,42 +25,27 @@ function uniqueDomain(prefix) {
 }
 
 // ---------------------------------------------------------------------------
-// Helper: seed test tenant, admin user, staff user, and a magic link token
-// via the Perl helper script.  Returns the parsed JSON output.
+// Helper: the tenant with no domain, as each test starts, and a fresh magic link
+// token for its admin or staff member.
 // ---------------------------------------------------------------------------
 function seedDomainTestData(testDB, role = 'admin') {
-  const output = execSync(
-    `carton exec perl t/playwright/setup_domain_test_data.pl ${role}`,
-    {
-      cwd: process.cwd(),
-      env: { ...process.env, DB_URL: testDB.dbUrl },
-      encoding: 'utf8',
-    }
-  ).trim();
-
-  if (!output) {
-    throw new Error('setup_domain_test_data.pl produced no output');
-  }
-
-  return JSON.parse(output);
+  execSql(testDB, 'registry', 'DELETE FROM tenant_domains WHERE tenant_id = ?', tenant.id);
+  const userId = role === 'admin' ? tenant.adminId : tenant.staffId;
+  return { token: loginToken(testDB, tenant.slug, userId), tenant_slug: tenant.slug, tenant_id: tenant.id };
 }
 
 // ---------------------------------------------------------------------------
-// Helper: authenticate via magic link and navigate to /admin/domains.
-// Uses the unique tenant slug returned by the seed script so each test
-// operates on a fresh, domain-free tenant and they do not share domain state.
+// Helper: authenticate via magic link on the tenant's host and navigate to /admin/domains.
 // ---------------------------------------------------------------------------
 async function loginAndGoToDomains(page, testDB, role = 'admin') {
   const data = seedDomainTestData(testDB, role);
 
-  // Authenticate via magic link (token is always fresh from the seed script)
+  // Authenticate via magic link (token is always fresh)
   await page.goto(`/auth/magic/${data.token}`);
   await page.waitForSelector('button[type="submit"]');
   await page.click('button[type="submit"]');
   await page.waitForLoadState('networkidle');
 
-  // Switch to the unique per-call tenant for domain management
-  await page.setExtraHTTPHeaders({ 'X-As-Tenant': data.tenant_slug });
   await page.goto('/admin/domains');
   await page.waitForLoadState('networkidle');
 
@@ -61,10 +56,9 @@ async function loginAndGoToDomains(page, testDB, role = 'admin') {
 // 1. Access control
 // ===========================================================================
 test.describe('Access control', () => {
-  test('unauthenticated request redirects to login', async ({ registryPage, testDB }) => {
-    // Seed tenant so the app can resolve it, but do not authenticate.
-    const data = seedDomainTestData(testDB, 'admin');
-    await registryPage.setExtraHTTPHeaders({ 'X-As-Tenant': data.tenant_slug });
+  test('unauthenticated request redirects to login', async ({ registryPage, testDB }, testInfo) => {
+    // The tenant with no domain, and nobody signed in.
+    seedDomainTestData(testDB, 'admin');
 
     const response = await registryPage.goto('/admin/domains');
     await registryPage.waitForLoadState('networkidle');
@@ -72,25 +66,29 @@ test.describe('Access control', () => {
     // require_auth redirects browsers to /auth/login
     expect(registryPage.url()).toContain('/auth/login');
     expect(response.status()).toBeLessThan(400); // redirect itself is not an error
+    await captureScreens(registryPage, 'custom-domains/unauthenticated-redirect-to-login', testInfo);
   });
 
-  test('staff user receives 403 Forbidden', async ({ registryPage, testDB }) => {
+  test('staff user receives 403 Forbidden', async ({ registryPage, testDB }, testInfo) => {
     await loginAndGoToDomains(registryPage, testDB, 'staff');
 
-    // require_role('admin') renders text => 'Forbidden', status => 403
+    // require_role('admin') renders the 403 page in the shell, with a link home
     expect(registryPage.url()).not.toContain('/auth/login');
-    await expect(registryPage.locator('body')).toContainText('Forbidden');
+    await expect(registryPage.getByRole('heading', { level: 1 })).toContainText('do not have access to this page');
+    await expect(registryPage.getByRole('link', { name: 'Go to your home page' })).toBeVisible();
+    await captureScreens(registryPage, 'custom-domains/staff-forbidden-403', testInfo);
 
     // Playwright follows redirects automatically; a 403 lands here directly.
     const response = await registryPage.goto('/admin/domains');
     expect(response.status()).toBe(403);
   });
 
-  test('admin user sees the Custom Domains page (200)', async ({ registryPage, testDB }) => {
+  test('admin user sees the Custom Domains page (200)', { tag: ['@route:admin_domains'] }, async ({ registryPage, testDB }, testInfo) => {
     await loginAndGoToDomains(registryPage, testDB, 'admin');
 
     await expect(registryPage.locator('main h1').first()).toContainText('Custom Domains');
     expect(registryPage.url()).not.toContain('/auth/login');
+    await captureScreens(registryPage, 'custom-domains/empty-list-add-form', testInfo);
   });
 });
 
@@ -113,16 +111,17 @@ test.describe('Add domain flow', () => {
     await expect(submitBtn).toContainText('Add Domain');
   });
 
-  test('passkey warning is shown in the add-domain form', async ({ registryPage, testDB }) => {
+  test('passkey warning is shown in the add-domain form', async ({ registryPage, testDB }, testInfo) => {
     await loginAndGoToDomains(registryPage, testDB, 'admin');
 
     // The warning is inside the add-domain card, above the form.
     const warning = registryPage.locator('.alert-warning');
     await expect(warning).toBeVisible();
     await expect(warning).toContainText('passkeys');
+    await captureScreens(registryPage, 'custom-domains/passkey-warning', testInfo);
   });
 
-  test('submitting a valid domain shows DNS setup instructions', async ({ registryPage, testDB }) => {
+  test('submitting a valid domain shows DNS setup instructions', async ({ registryPage, testDB }, testInfo) => {
     await loginAndGoToDomains(registryPage, testDB, 'admin');
 
     const domain = uniqueDomain('e2e-test');
@@ -143,6 +142,7 @@ test.describe('Add domain flow', () => {
 
     // The submitted domain name appears in the instructions
     await expect(registryPage.locator('body')).toContainText(domain);
+    await captureScreens(registryPage, 'custom-domains/dns-setup-instructions', testInfo);
   });
 
   test('DNS instructions include passkey re-registration warning', async ({ registryPage, testDB }) => {
@@ -167,7 +167,7 @@ test.describe('Add domain flow', () => {
 // 3. Status indicators
 // ===========================================================================
 test.describe('Status indicators', () => {
-  test('newly-added domain shows yellow pending badge', async ({ registryPage, testDB }) => {
+  test('newly-added domain shows yellow pending badge', async ({ registryPage, testDB }, testInfo) => {
     // Add a domain first, then navigate back to the list.
     await loginAndGoToDomains(registryPage, testDB, 'admin');
 
@@ -184,6 +184,7 @@ test.describe('Status indicators', () => {
     const badge = registryPage.locator('span.status-pill.is-warning');
     await expect(badge).toBeVisible();
     await expect(badge).toContainText('Waiting for DNS verification');
+    await captureScreens(registryPage, 'custom-domains/domain-pending', testInfo);
   });
 });
 
@@ -208,13 +209,20 @@ test.describe('Verify button', () => {
     await expect(checkBtn).toBeVisible();
     await expect(checkBtn).toBeEnabled();
 
-    // Click it — the verify endpoint will call the Render API (which may fail in
-    // the test environment), then redirect back to /admin/domains.
+    // Click it — the verify endpoint calls the Render API (which may fail in
+    // the test environment) and answers HTMX with the domain's row, which is
+    // swapped in place of the old one.
+    const settled = registryPage.evaluate(() => new Promise(resolve =>
+      document.body.addEventListener('htmx:afterSettle', resolve, { once: true })));
     await checkBtn.click();
-    await registryPage.waitForLoadState('networkidle');
+    await settled;
 
-    // Either way we should still be on the domains page (not an error page)
-    await expect(registryPage.locator('main h1').first()).toContainText('Custom Domains');
+    // Still the domains page, holding one heading and one domain row: the
+    // list page's body must not be swapped into the row.
+    await expect(registryPage.locator('main h1')).toHaveCount(1);
+    await expect(registryPage.locator('main h1')).toContainText('Custom Domains');
+    await expect(registryPage.locator('tr[id^="domain-row-"]')).toHaveCount(1);
+    await expect(registryPage.locator('tr[id^="domain-row-"] table')).toHaveCount(0);
   });
 });
 
@@ -318,7 +326,7 @@ test.describe('Validation errors', () => {
     expect(status).toBe(422);
   });
 
-  test('submitting an invalid domain format shows an error message', async ({ registryPage, testDB }) => {
+  test('submitting an invalid domain format shows an error message', async ({ registryPage, testDB }, testInfo) => {
     await loginAndGoToDomains(registryPage, testDB, 'admin');
 
     const form = registryPage.locator('form[action="/admin/domains"]');
@@ -329,9 +337,10 @@ test.describe('Validation errors', () => {
     // The controller re-renders the index template with an error in stash
     const errorBanner = registryPage.locator('.alert-error');
     await expect(errorBanner).toBeVisible();
+    await captureScreens(registryPage, 'custom-domains/error-invalid-domain', testInfo);
   });
 
-  test('submitting tinyartempire.com is rejected as a reserved domain', async ({ registryPage, testDB }) => {
+  test('submitting tinyartempire.com is rejected as a reserved domain', async ({ registryPage, testDB }, testInfo) => {
     await loginAndGoToDomains(registryPage, testDB, 'admin');
 
     // Remove any existing domain so the add form is visible
@@ -351,5 +360,6 @@ test.describe('Validation errors', () => {
 
     const errorBanner = registryPage.locator('.alert-error');
     await expect(errorBanner).toBeVisible();
+    await captureScreens(registryPage, 'custom-domains/error-reserved-domain', testInfo);
   });
 });

@@ -2,48 +2,30 @@
 // ABOUTME: Covers the account step, the returning parent's children and cart, and coming back to a run.
 
 const { test, expect } = require('./fixtures/base');
-const { execSync } = require('child_process');
+const { captureScreens } = require('./fixtures/screens');
+const { newTenant, seedTenant, loginWithToken } = require('./journey_helpers');
 
 // Run tests serially to share a single test database instance.
 // Increase timeout for DB setup + server startup.
 test.describe.configure({ mode: 'serial', timeout: 120000 });
 
-// ---------------------------------------------------------------------------
-// Helper: seed registration test data via the Perl setup script.
-// Returns parsed JSON with tenant, session, user IDs and magic link tokens.
-// ---------------------------------------------------------------------------
-function seedRegistrationData(testDB) {
-  const output = execSync(
-    'carton exec perl t/playwright/setup_registration_test_data.pl',
-    {
-      cwd: process.cwd(),
-      env: { ...process.env, DB_URL: testDB.dbUrl },
-      encoding: 'utf8',
-    }
-  ).trim();
+// A tenant signed up through the funnel; every page is opened on its host.
+const tenant = {};
+test.use({ baseURL: async ({}, use) => use(tenant.base) });
+test.beforeAll(async ({ browser, testDB }) => {
+  test.setTimeout(240000);
+  await newTenant(browser, testDB, tenant);
+});
 
-  if (!output) {
-    throw new Error('setup_registration_test_data.pl produced no output');
-  }
-
-  return JSON.parse(output);
-}
-
-// ---------------------------------------------------------------------------
-// Helper: authenticate a user via magic link token
-// ---------------------------------------------------------------------------
-async function loginWithToken(page, token) {
-  await page.goto(`/auth/magic/${token}`);
-  await page.waitForSelector('button[type="submit"]');
-  await page.click('button[type="submit"]');
-  await page.waitForLoadState('networkidle');
-}
+// The tenant's camp: sessions with offers and days, a returning parent with a child and an
+// admin, with their magic link tokens.
+const seedRegistrationData = (testDB) => seedTenant(testDB, 'setup_registration_test_data.pl', tenant.slug);
 
 // ===========================================================================
 // 1. Account step
 // ===========================================================================
 test.describe('Account step', () => {
-  test('shows login and create account options', async ({ registryPage, testDB }) => {
+  test('shows login and create account options', async ({ registryPage, testDB }, testInfo) => {
     seedRegistrationData(testDB);
 
     // The workflow opens on its account step.
@@ -55,6 +37,8 @@ test.describe('Account step', () => {
 
     // Shows account setup heading
     await expect(registryPage.locator('h1, h2').first()).toContainText(/account/i);
+
+    await captureScreens(registryPage, 'session-checkout/account', testInfo);
 
     // Has login form
     const loginForm = registryPage.locator('form:has(input[value="login"])');
@@ -70,7 +54,7 @@ test.describe('Account step', () => {
 // 2. Returning parent - logged in flow
 // ===========================================================================
 test.describe('Returning parent registration', () => {
-  test('logged-in parent continues to choose her existing child, then sees the sessions', async ({ registryPage, testDB }) => {
+  test('logged-in parent continues to choose her existing child, then sees the sessions', async ({ registryPage, testDB }, testInfo) => {
     const testData = seedRegistrationData(testDB);
 
     // Authenticate as returning parent via magic link
@@ -89,6 +73,7 @@ test.describe('Returning parent registration', () => {
     // Children: existing child Emma is offered, with a checkbox for selection
     await expect(registryPage).toHaveURL(/\/children/, { timeout: 10000 });
     await expect(registryPage.locator('body')).toContainText('Emma Johnson');
+    await captureScreens(registryPage, 'session-checkout/children', testInfo);
     const chooseForm = registryPage.locator('form:has(input[name="action"][value="continue"])');
     const childCheckbox = chooseForm.locator('input[type="checkbox"]').first();
     await expect(childCheckbox).toBeVisible();
@@ -113,6 +98,7 @@ test.describe('Returning parent registration', () => {
       ),
       'the full session offers the waitlist'
     ).toBeVisible();
+    await captureScreens(registryPage, 'session-checkout/cart-sessions-and-waitlist', testInfo);
   });
 });
 

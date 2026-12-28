@@ -1,5 +1,5 @@
 # ABOUTME: Single-step admin dashboard workflow step with section-aware data loading.
-# ABOUTME: Loads full dashboard or individual sections based on params; stays on page.
+# ABOUTME: Loads the full dashboard, or one named section (an unknown one is not found); stays on page.
 use 5.42.0;
 use Object::Pad;
 use JSON::PP ();    # JSON::PP::true below; nothing else is sure to load it
@@ -29,7 +29,8 @@ method prepare_template_data ($db, $run, $params = {}) {
         return $self->_load_section($db, $section, $params, $finances);
     }
 
-    # Full page load: get everything
+    # Full page load: get everything. The home's menu is the shell's, which
+    # reads it from this step's metadata for whoever is viewing.
     my $bulk = $self->_bulk_allowance( $db, $slug );
     return {
         %{ $self->_load_full_dashboard($db, $finances) },
@@ -92,7 +93,7 @@ method _payments_blocked ( $db, $tenant_slug ) {
 
     return {
         sessions     => 0 + $priced,
-        action_url   => '/admin/billing',
+        action_url   => '/offer-publishing',
         action_label => 'Set up payments',
     };
 }
@@ -106,7 +107,6 @@ method _load_full_dashboard ($db, $finances) {
 
     # Load each section independently so one failure doesn't block the page
     my $programs      = eval { $self->_load_section($db, 'program_overview', {}, $finances)->{programs} } || [];
-    my $events        = eval { $self->_load_section($db, 'todays_events', {})->{events} } || [];
     my $waitlist_data = eval { $self->_load_section($db, 'waitlist_management', {})->{waitlist_data} } || [];
     my $pending_requests = eval { Registry::DAO::AdminDashboard->pending_requests($db) } || [];
     my $notifications = eval { $self->_load_section($db, 'recent_notifications', {})->{notifications} } || [];
@@ -120,8 +120,6 @@ method _load_full_dashboard ($db, $finances) {
         programs          => $programs,
         program_summary   => $programs,   # alias for bulk message modal
         time_range        => 'current',
-        events            => $events,
-        selected_date     => DateTime->now->ymd,
         waitlist_data     => $waitlist_data,
         pending_requests  => $pending_requests,
         status_filter     => 'all',
@@ -138,15 +136,6 @@ method _load_section ($db, $section, $params, $finances = 0) {
             programs   => eval { Registry::DAO::AdminDashboard->program_overview($db, $range, finances => $finances) } || [],
             time_range => $range,
             _section   => 'program_overview',
-        };
-    }
-    elsif ($section eq 'todays_events') {
-        require Registry::DAO::Event;
-        my $date = $params->{date} || DateTime->now->ymd;
-        return {
-            events        => eval { Registry::DAO::Event->get_events_for_date($db, $date) } || [],
-            selected_date => $date,
-            _section      => 'todays_events',
         };
     }
     elsif ($section eq 'waitlist_management') {
@@ -176,8 +165,9 @@ method _load_section ($db, $section, $params, $finances = 0) {
         };
     }
 
-    # Unknown section -- return full dashboard
-    return { %{ $self->_load_full_dashboard($db, $finances) }, can_see_finances => $finances };
+    # An unknown section is not found: the whole dashboard would land in the
+    # requesting panel's target.
+    return { _not_found => 1 };
 }
 
 }

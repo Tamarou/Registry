@@ -1,0 +1,13 @@
+# ABOUTME: The metering screen as a one-step page workflow: GET /platform-usage is the page; a limit changes by its own POST route.
+# ABOUTME: An operator page: served to admins of the tenant holding the operator right; never copied to a tenant.
+
+name: Usage
+description: Metered uses per tenant and meter, and the resource limits
+slug: platform-usage
+roles: [admin]
+requires_holding: operator
+steps:
+  - slug: landing
+    label: Usage
+    description: Metered uses per tenant and meter, and the resource limits
+    class: Registry::DAO::WorkflowSteps::PlatformUsage

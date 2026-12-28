@@ -5,6 +5,7 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
     use Carp         qw( carp );
     use DateTime;
     use Registry::DAO::Entitlement;
+    use Registry::DAO::Location;
 
 
     field $id :param :reader;
@@ -238,7 +239,7 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
         $days = 7 unless defined $days && $days =~ /\A\d{1,3}\z/;
 
         # One row for each child and day, however many seats or bookings reach it.
-        return $db->query(q{
+        my $events = $db->query(q{
             SELECT * FROM (
                 SELECT DISTINCT ON (fm.id, ev.id)
                        ev.id AS event_id, ev.time AS at,
@@ -247,7 +248,7 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
                        to_char((ev.time + ev.duration * interval '1 minute') AT TIME ZONE l.time_zone, 'HH12:MI AM') AS finish,
                        (ev.time AT TIME ZONE l.time_zone)::date - (now() AT TIME ZONE l.time_zone)::date AS days_away,
                        r.name AS session_name, l.name AS location_name,
-                       l.address_info->>'address' AS location_address,
+                       l.address_info AS location_address,
                        fm.child_name, x.mark AS attendance_status
                   FROM entitlements e
                   JOIN family_members fm ON fm.id = e.holder_family_member_id AND fm.family_id = ?
@@ -260,7 +261,9 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
                    AND ev.time >= now() AND ev.time <= now() + make_interval(days => ?)
                  ORDER BY fm.id, ev.id, (x.mark IS NULL), r.name
             ) days ORDER BY at, child_name, event_id
-        }, $parent_id, $parent_id, $days)->hashes->to_array;
+        }, $parent_id, $parent_id, $days)->expand->hashes->to_array;
+        $_->{location_address} = Registry::DAO::Location->address_line( $_->{location_address} // {} ) for @$events;
+        return $events;
     }
 
     # What only a day's list reads, per event: the marks taken and whether it has a register.
@@ -273,13 +276,17 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
     # Events on local date $date (YYYY-MM-DD) at their own locations, for the admin dashboard: when each starts and
     # ends in its location's zone, the children on its register (the roster's rule) and what has been marked.
     # attendance_status is completed once any mark is recorded, missing when the day has begun with a register
-    # and no marks, no_register when nobody holds a place, and pending otherwise.
-    sub get_events_for_date($class, $db, $date) {
+    # and no marks, no_register when nobody holds a place, and pending otherwise. teacher_id => $id keeps only
+    # that teacher's events; to => $later ends the range on that local date, inclusive, and keeps each event's
+    # local_date.
+    sub get_events_for_date($class, $db, $date, %opt) {
         $db = $db->db if $db isa Registry::DAO;
-        die "not a date: $date\n" unless $date =~ /\A\d{4}-\d\d-\d\d\z/;
+        my $to = $opt{to} // $date;
+        /\A\d{4}-\d\d-\d\d\z/ or die "not a date: $_\n" for $date, $to;
 
-        my $results = $class->_events_between($db, $date, $date, $ATTENDANCE_COLUMNS);
-        delete $_->{local_date} for @$results;
+        my $results = $class->_events_between($db, $date, $to, $ATTENDANCE_COLUMNS, $opt{teacher_id});
+        # One day's list needs no date; a range keeps each event's local_date.
+        if ( $to eq $date ) { delete $_->{local_date} for @$results }
 
         for my $event (@$results) {
             $event->{attendance_status} =
@@ -303,8 +310,8 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
     }
 
     # The events on local dates $from to $to inclusive with what the day's list and in_range both read, by local date then start.
-    # $extra is more select-list columns, each led by a comma.
-    sub _events_between($class, $db, $from, $to, $extra = '') {
+    # $extra is more select-list columns, each led by a comma; $teacher_id, when defined, keeps only that teacher's events.
+    sub _events_between($class, $db, $from, $to, $extra = '', $teacher_id = undef) {
         return $db->query(qq{
             SELECT
                 e.id AS event_id,
@@ -327,8 +334,9 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
             LEFT JOIN resources rs ON rs.id = e.session_resource_id
             LEFT JOIN resources ro ON ro.event_id = e.id
             WHERE (e.time AT TIME ZONE l.time_zone)::date BETWEEN ?::date AND ?::date
+              AND (?::uuid IS NULL OR e.teacher_id = ?::uuid)
             ORDER BY (e.time AT TIME ZONE l.time_zone)::date, e.time, e.id
-        }, $from, $to)->hashes->to_array;
+        }, $from, $to, $teacher_id, $teacher_id)->hashes->to_array;
     }
 
 }

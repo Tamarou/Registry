@@ -50,9 +50,12 @@ my $run  = $workflow->new_run($studio);
 $run->update_data( $studio, { __tenant_slug => 'bd' } );
 
 my $t = Test::Registry::Mojo->new('Registry');
-# The real dashboard page, rendered from the step's real data.
-sub page ($data) {
-    return $t->app->build_controller->render_to_string( template => 'admin-dashboard/dashboard-overview', %$data, run => $run ) // '';
+# The real dashboard page, rendered from the step's real data, for $who signed in on bd's host.
+sub page ( $data, $who = $admin ) {
+    my $c = $t->app->build_controller;
+    $c->req->headers->host('bd.localhost');
+    $c->stash( current_user => { id => $who->id } );
+    return $c->render_to_string( template => 'admin-dashboard/dashboard-overview', %$data, run => $run ) // '';
 }
 sub line ($html) { $html =~ m{(<div class="alert" id="bulk-allowance">.*?</div>)}s ? $1 : '' }
 sub text ($html) { $html =~ s/<[^>]+>//gr =~ s/\s+/ /gr =~ s/^ | $//gr }
@@ -66,6 +69,14 @@ subtest 'an unverified studio sees what it has used, queued mail included' => su
     my $html = line( page($data) );
     is text($html), '143 of 200 bulk emails used. Verify your domain to remove the limit.';
     like $html, qr{<a [^>]*href="/admin/domains"[^>]*>Verify your domain to remove the limit\.</a>}, 'the second sentence links to /admin/domains';
+};
+
+subtest 'staff see the line without the link they may not follow' => sub {
+    my $staff = Registry::DAO::User->create( $db, { username => 'bd_staff', name => 'BD Staff', email => 'staff@bd.test', user_type => 'staff' } );
+    $tenant->add_user( $db, $staff, 0, 'staff' );
+    my $html = line( page( $step->prepare_template_data( $studio, $run ), $staff ) );
+    is text($html), '143 of 200 bulk emails used. An admin can verify your domain to remove the limit.';
+    unlike $html, qr{/admin/domains}, 'with no link to the admin-only domains page';
 };
 
 subtest 'a verified domain removes the line' => sub {

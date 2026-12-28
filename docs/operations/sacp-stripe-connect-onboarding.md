@@ -32,13 +32,16 @@ Never paste a real key or signing secret into a ticket or this file.
 
 ## 1. Create / locate SACP's Standard connected account
 
-The normal path is self-service: an admin of SACP opens **Admin → Billing**
-(`/admin/billing`) and presses connect. `POST /admin/billing/connect` creates a
-Standard account on Stripe, writes its id to
-`registry.tenants.stripe_connect_account_id` before redirecting, and sends the
-admin to Stripe's hosted onboarding. When Stripe sends them back to
-`/admin/billing/return`, Registry reads the account and writes
-`stripe_charges_enabled` and `stripe_details_submitted`.
+The normal path is self-service: an admin of SACP opens **Payments**
+(`/offer-publishing`; the old `/admin/billing` redirects there) and presses
+connect. `POST /admin/billing/connect` creates a Standard account on Stripe,
+writes its id to `registry.tenants.stripe_connect_account_id` before
+redirecting, and sends the admin to Stripe's hosted onboarding. When Stripe
+sends them back to `/admin/billing/return`, Registry reads the account, writes
+`stripe_charges_enabled` and `stripe_details_submitted`, and returns the admin
+to `/offer-publishing`, which shows the account's status. If Stripe cannot be
+reached there, nothing is written and Payments says so beside the status as
+last recorded.
 
 If the account has to be found or finished by hand instead:
 

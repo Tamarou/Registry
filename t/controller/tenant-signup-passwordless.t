@@ -57,7 +57,7 @@ subtest 'RegisterTenant still has required methods' => sub {
 
     # Invitations are Tenant's now, not a signup step's. Signup must not send
     # them: it is an anonymous form, and the addresses on it are whatever the
-    # caller typed (#438). An admin sends them from /admin/people after signing
+    # caller typed (#438). An admin sends them from the people page after signing
     # in, which is proof they hold the address the tenant was created with.
     can_ok('Registry::DAO::Tenant', 'invite_user');
     ok(

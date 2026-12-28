@@ -1,7 +1,7 @@
 % extends 'layouts/workflow';
 % title 'Create New Workflow';
 
-<form action="<%= $action %>" method="POST">
+<form action="<%= $action %>" method="POST" data-repeat data-next-index="1">
     <fieldset>
         <legend>Basic Workflow Information</legend>
 
@@ -25,8 +25,8 @@
     <fieldset>
         <legend>Workflow Steps</legend>
 
-        <div id="steps-container">
-            <div class="step" data-step-index="0">
+        <div id="steps-container" data-rows>
+            <div class="step">
                 <h3>Step 1</h3>
             
             <div class="form-group">
@@ -46,70 +46,42 @@
                     <option value="Registry::DAO::WorkflowSteps::CreateUser">Registry::DAO::WorkflowSteps::CreateUser</option>
                 </select>
             </div>
+            </div>
         </div>
+
+        <template data-row>
+            <div class="step" data-row-item>
+                <h3>Step __NUMBER__</h3>
+
+                <div class="form-group">
+                    <label for="step-__INDEX__-slug">Step Slug:</label>
+                    <input type="text" id="step-__INDEX__-slug" name="steps[__INDEX__][slug]" placeholder="step-slug" required />
+                </div>
+
+                <div class="form-group">
+                    <label for="step-__INDEX__-description">Step Description:</label>
+                    <input type="text" id="step-__INDEX__-description" name="steps[__INDEX__][description]" placeholder="Step description" />
+                </div>
+
+                <div class="form-group">
+                    <label for="step-__INDEX__-class">Step Class:</label>
+                    <select id="step-__INDEX__-class" name="steps[__INDEX__][class]">
+                        <option value="Registry::DAO::WorkflowStep">Registry::DAO::WorkflowStep (Standard)</option>
+                        <option value="Registry::DAO::WorkflowSteps::CreateUser">Registry::DAO::WorkflowSteps::CreateUser</option>
+                    </select>
+                </div>
+
+                <button type="button" class="remove-step" data-remove-row>Remove Step</button>
+            </div>
+        </template>
     </fieldset>
 
-    <button type="button" id="add-step" data-variant="outline">Add Another Step</button>
+    <button type="button" id="add-step" data-add-row data-variant="outline">Add Another Step</button>
 
     <div class="form-actions">
         <button type="submit" data-variant="primary">Create Workflow</button>
     </div>
 </form>
 
-<script>
-    document.addEventListener('DOMContentLoaded', function() {
-        let stepIndex = 0;
-        
-        document.getElementById('add-step').addEventListener('click', function() {
-            stepIndex++;
-            
-            const stepsContainer = document.getElementById('steps-container');
-            const newStep = document.createElement('div');
-            newStep.className = 'step';
-            newStep.dataset.stepIndex = stepIndex;
-            
-            newStep.innerHTML = `
-                <h3>Step ${stepIndex + 1}</h3>
-                
-                <div class="form-group">
-                    <label for="step-${stepIndex}-slug">Step Slug:</label>
-                    <input type="text" id="step-${stepIndex}-slug" name="steps[${stepIndex}][slug]" placeholder="step-slug" required />
-                </div>
-                
-                <div class="form-group">
-                    <label for="step-${stepIndex}-description">Step Description:</label>
-                    <input type="text" id="step-${stepIndex}-description" name="steps[${stepIndex}][description]" placeholder="Step description" />
-                </div>
-                
-                <div class="form-group">
-                    <label for="step-${stepIndex}-class">Step Class:</label>
-                    <select id="step-${stepIndex}-class" name="steps[${stepIndex}][class]">
-                        <option value="Registry::DAO::WorkflowStep">Registry::DAO::WorkflowStep (Standard)</option>
-                        <option value="Registry::DAO::WorkflowSteps::CreateUser">Registry::DAO::WorkflowSteps::CreateUser</option>
-                    </select>
-                </div>
-                
-                <button type="button" class="remove-step" data-step="${stepIndex}">Remove Step</button>
-            `;
-            
-            stepsContainer.appendChild(newStep);
-            
-            // Add event listener to the new remove button
-            newStep.querySelector('.remove-step').addEventListener('click', function() {
-                const stepToRemove = this.closest('.step');
-                stepToRemove.remove();
-            });
-        });
-        
-        // Auto-generate slug from name
-        document.getElementById('name').addEventListener('input', function() {
-            const slugField = document.getElementById('slug');
-            if (!slugField.value) {
-                slugField.value = this.value
-                    .toLowerCase()
-                    .replace(/[^a-z0-9]+/g, '-')
-                    .replace(/^-|-$/g, '');
-            }
-        });
-    });
-</script>
+<script src="<%= static_url %>/js/pages/repeat-rows.js"></script>
+<script src="<%= static_url %>/js/pages/slug-from-name.js"></script>

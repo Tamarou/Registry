@@ -1,0 +1,26 @@
+%# ABOUTME: The HTML of the platform web component family-home: a card for each panel, which loads from its own route.
+%# ABOUTME: Registry::Theme::V1::FamilyHome gives it the panels.
+% my $id_end      = $number > 1 ? "-$number" : '';
+% my $panel_level = List::Util::min( 6, $heading_level + ( defined $heading ? 1 : 0 ) );
+<div data-home="tenant-storefront">
+  <section class="landing-features is-compact">
+    <div class="landing-features-container">
+      % if (defined $heading) {
+      %= tag "h$heading_level" => $heading
+      % }
+      <div class="landing-features-grid" id="family-panels<%= $id_end %>">
+        % for my $panel (@$panels) {
+        <article class="card" id="family-<%= $panel->{name} . $id_end %>">
+          %= tag "h$panel_level" => $panel->{title}
+          <div data-home-panel="<%= $panel->{name} %>" hx-get="<%= $panel->{url} %>" hx-trigger="load, refresh" hx-swap="innerHTML">
+            <p class="form-help">Loading…</p>
+          </div>
+          % if ($panel->{name} eq 'messages') {
+          <p><a href="/messages">All messages</a></p>
+          % }
+        </article>
+        % }
+      </div>
+    </div>
+  </section>
+</div>

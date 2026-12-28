@@ -2,14 +2,12 @@ requires 'perl' => 'v5.42.0';
 requires "Mojolicious::Plugin::HTMX";
 requires 'App::Sqitch';
 requires 'Clone';
-requires 'Crypt::Passphrase';
+requires 'CommonMark', '0.310100';  # reads page Markdown; needs the C library libcmark
 requires 'DateTime';
 requires 'DateTime::Format::Pg';
 requires 'Function::Parameters';
 requires 'Lexical::SealRequireHints';
 requires 'Params::Util';
-requires 'Crypt::Passphrase::Argon2';
-requires 'Crypt::Passphrase::Bcrypt';
 requires 'CBOR::XS';           # WebAuthn attestation object and COSE key decoding
 requires 'CryptX';             # Crypt::PK::ECC (ES256), Crypt::PK::RSA (RS256), Crypt::PK::Ed25519 (EdDSA)
 requires 'Crypt::URandom';     # Cryptographic random bytes for challenges and tokens
@@ -22,6 +20,7 @@ requires 'Module::Runtime';    # loads workflow step classes without a string ev
 requires 'Object::Pad';
 requires 'Sub::Identify';
 requires 'YAML::XS';
+requires 'XML::LibXML';      # parses uploaded SVG logos with network and entity expansion off
 requires 'Test::PostgreSQL';
 requires 'Test::MockObject';
 requires 'Capture::Tiny';    # tests capture stderr from failure paths they provoke
@@ -31,7 +30,7 @@ requires 'Minion', '>= 13.0';
 requires 'Minion::Backend::Pg';
 requires 'Email::Simple';
 requires 'Email::Sender::Simple';
-# Email::Sender's SMTP transport needs it to authenticate to Postmark, and loads it only then.
+# Email::Sender's SMTP transport needs it to sign in to the mail relay, and loads it only then.
 requires 'Authen::SASL';
 requires 'JSON';
 # Mojo::JSON encodes through Cpanel::JSON::XS whenever one is installed, and setup-perl's

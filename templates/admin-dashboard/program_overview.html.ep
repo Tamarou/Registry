@@ -11,9 +11,9 @@
                     % my $badge_class = $status eq 'published' ? 'badge-green'
                     %                 : $status eq 'closed'   ? 'badge-gray'
                     %                                          : 'badge-yellow';
-                    <span class="badge <%= $badge_class %> ml-2"><%= ucfirst $status %></span>
+                    <span class="badge <%= $badge_class %>"><%= ucfirst $status %></span>
                 </h3>
-                <form class="publish-toggle mt-2"
+                <form class="publish-toggle"
                       hx-post="<%= url_for('admin_program_status', id => $program->{program_id}) %>"
                       hx-swap="none"
                       hx-trigger="submit">
@@ -27,14 +27,14 @@
                 </form>
 
                 % if (@{ $program->{sessions} }) {
-                    <ul class="program-sessions mt-3">
+                    <ul class="program-sessions">
                         % for my $sess (@{ $program->{sessions} }) {
                             % my $sess_status = $sess->{status} || 'draft';
                             % my $sess_badge = $sess_status eq 'published' ? 'badge-green'
                             %                : $sess_status eq 'closed'    ? 'badge-gray'
                             %                                               : 'badge-yellow';
                             <li data-session-id="<%= $sess->{id} %>">
-                                <span class="text-sm"><%= $sess->{name} %></span>
+                                <span><%= $sess->{name} %></span>
                                 <span class="badge <%= $sess_badge %>"><%= ucfirst $sess_status %></span>
                                 <form class="publish-toggle-session"
                                       hx-post="<%= url_for('admin_session_status', id => $sess->{id}) %>"
@@ -50,7 +50,7 @@
                                 </form>
                                 <a class="btn btn-sm btn-outline"
                                    href="<%= url_for('admin_session_edit', id => $sess->{id}) %>">Edit</a>
-                                <div class="text-secondary text-sm">
+                                <div class="item-meta">
                                     <%= $sess->{first_day} %><%= $sess->{last_day} ne $sess->{first_day} ? ' to ' . $sess->{last_day} : '' %>
                                     (<%= $sess->{time_zone} %>)
                                     &bull; <%= $sess->{held} %>/<%= $sess->{capacity} // '∞' %> held
@@ -64,7 +64,7 @@
                     </ul>
                 % }
 
-                <div class="program-totals text-sm">
+                <div class="program-totals">
                     <span>Sessions: <strong><%= $program->{session_count} %></strong></span>
                     <span>Held: <strong><%= $program->{active_enrollments} %>/<%= $program->{total_capacity} || '∞' %></strong></span>
                     <span>Waitlist: <strong><%= $program->{waitlist_count} %></strong></span>
@@ -74,7 +74,7 @@
                     % }
                 </div>
                 % if ($program->{earliest_start} && $program->{latest_end}) {
-                    <div class="text-secondary text-xs"><%= $program->{earliest_start} %> to <%= $program->{latest_end} %></div>
+                    <div class="item-meta"><%= $program->{earliest_start} %> to <%= $program->{latest_end} %></div>
                 % }
                 % if ($program->{utilization_rate} >= 90) {
                     <span class="badge badge-red">Nearly Full</span>
@@ -87,8 +87,8 @@
         % }
     </div>
 % } else {
-    <div class="text-center">
+    <div class="empty-state">
         <h3>No Programs</h3>
-        <p class="text-secondary">No programs found for the selected time range.</p>
+        <p class="form-help">No programs found for the selected time range.</p>
     </div>
 % }

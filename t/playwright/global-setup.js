@@ -1,7 +1,7 @@
 // ABOUTME: Playwright global setup -- provisions ONE shared DB and ONE morbo server for the run.
 // ABOUTME: Owns the full ordering (DB -> server -> health) because Playwright starts webServer
 //          before globalSetup, so we do not use webServer; we start the server here ourselves.
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
@@ -10,6 +10,7 @@ const net = require('net');
 const DIR = __dirname; // t/playwright
 const URL_FILE = path.join(DIR, '.shared-db-url');
 const PID_FILE = path.join(DIR, '.shared-db-pid');
+const ROUTES_FILE = path.join(DIR, '.route-patterns.json');
 const PORT = 3001;
 
 // A leftover daemon from an earlier run answers /health exactly like ours would,
@@ -51,6 +52,15 @@ function waitForHealth(timeoutMs) {
 
 module.exports = async () => {
   await assertPortFree();
+
+  // 0) The route table, for the coverage fixture (fixtures/base.js) to match each
+  // test's visits against its @route tags. Read from the app, so it cannot drift.
+  const routes = execFileSync('carton', ['exec', 'perl', 't/playwright/route_patterns.pl'], {
+    cwd: process.cwd(),
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  fs.writeFileSync(ROUTES_FILE, routes.trim().split('\n').pop());
 
   // 1) Start the shared DB and capture its URL from the JSON ready-line.
   const db = spawn('carton', ['exec', 'perl', 't/playwright/shared_db.pl'], {

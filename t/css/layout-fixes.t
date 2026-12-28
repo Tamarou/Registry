@@ -1,4 +1,4 @@
-# ABOUTME: Tests for CSS layout fixes - validates nav z-index, workflow max-width, and feature card grid.
+# ABOUTME: Tests for CSS layout fixes - validates the shell bar's stacking, workflow max-width, and feature card grid.
 # ABOUTME: Checks fixes for GitHub issues #127 (sticky nav overlap), #130 (narrow workflow), #132 (card orphan).
 use 5.34.0;
 use Test::More;
@@ -10,26 +10,19 @@ my $app_css = $root->child('public/css/app.css')->slurp;
 # ---------------------------------------------------------------------------
 # Issue #127: Sticky navbar z-index must be high enough to avoid overlap
 # ---------------------------------------------------------------------------
-subtest 'nav z-index is sufficient to prevent content overlap (issue #127)' => sub {
-    # Landing nav z-index
-    my ($landing_nav_block) = ($app_css =~ /\.landing-nav\s*\{([^}]+)\}/s);
-    ok($landing_nav_block, 'landing-nav rule block is present');
+subtest 'the shell bar stays above page content (issue #127)' => sub {
+    # The shell's bar is the only page nav. It sticks to the top in the flow, so
+    # content starts below it, and its z-index keeps scrolled content beneath it.
+    my ($bar) = ($app_css =~ /^\.shell-bar\s*\{([^}]+)\}/m);
+    ok($bar, 'shell-bar rule block is present');
+    like($bar, qr/position\s*:\s*sticky/, 'shell-bar is sticky');
+    like($bar, qr/(?<![\w-])top\s*:\s*0/, 'shell-bar sticks at the top');
 
-    my ($landing_z) = ($landing_nav_block =~ /z-index\s*:\s*(\d+)/);
-    ok(defined $landing_z, 'landing-nav has a z-index value');
-    cmp_ok($landing_z, '>=', 1000, "landing-nav z-index ($landing_z) is >= 1000");
+    my ($bar_z) = ($bar =~ /z-index\s*:\s*(\d+)/);
+    ok(defined $bar_z, 'shell-bar has a z-index value');
+    cmp_ok($bar_z, '>=', 100, "shell-bar z-index ($bar_z) is >= 100");
 
-    # Workflow nav z-index
-    my ($workflow_nav_block) = ($app_css =~ /nav\.workflow-nav\s*\{([^}]+)\}/s);
-    ok($workflow_nav_block, 'workflow-nav rule block is present');
-
-    my ($workflow_z) = ($workflow_nav_block =~ /z-index\s*:\s*(\d+)/);
-    ok(defined $workflow_z, 'workflow-nav has a z-index value');
-    cmp_ok($workflow_z, '>=', 1000, "workflow-nav z-index ($workflow_z) is >= 1000");
-
-    # Both navs must be position: fixed
-    like($landing_nav_block,  qr/position\s*:\s*fixed/, 'landing-nav uses position: fixed');
-    like($workflow_nav_block, qr/position\s*:\s*fixed/, 'workflow-nav uses position: fixed');
+    unlike($app_css, qr/\.landing-nav|nav\.workflow-nav/, 'no page carries its own fixed nav any more');
 };
 
 subtest 'workflow container has enough top clearance for sticky nav on mobile (issue #127)' => sub {
@@ -84,7 +77,7 @@ subtest 'wide-screen breakpoint provides 4-across feature card layout (issue #13
     my ($wide_block) = ($app_css =~ /\@media[^{]*min-width[^{]*1280px[^{]*\{([^}]+(?:\{[^}]*\}[^}]*)*)\}/s);
     ok($wide_block, 'wide-screen (min-width: 1280px) media query block is present');
 
-    like($wide_block, qr/landing-features-grid|features-grid/,
+    like($wide_block, qr/\.landing-features-grid\b/,
         'wide-screen breakpoint targets the feature grid');
     like($wide_block, qr/repeat\(\s*4\s*,/,
         'wide-screen breakpoint sets 4-column feature grid');
@@ -94,10 +87,25 @@ subtest 'mobile breakpoint collapses feature grid to single column (issue #132)'
     my ($mobile_block) = ($app_css =~ /\@media[^{]*max-width[^{]*768px[^{]*\{(.+)/s);
     ok($mobile_block, 'mobile media query block is present');
 
-    like($mobile_block, qr/landing-features-grid|features-grid/,
+    like($mobile_block, qr/\.landing-features-grid\b/,
         'mobile breakpoint targets the feature grid');
     like($mobile_block, qr/grid-template-columns\s*:\s*1fr/,
         'mobile breakpoint collapses feature grid to 1 column');
+};
+
+# ---------------------------------------------------------------------------
+# The form of a Markdown page (Registry::PageHtml)
+# ---------------------------------------------------------------------------
+subtest 'a lone checkbox stands beside its label' => sub {
+    my ($size) = $app_css =~ /^section\[data-component="workflow-content"\] input:where\(\[type="checkbox"\]\) \{([^}]+)\}/m;
+    like $size // '', qr/\bwidth:\s*auto\b/, 'it is not stretched like a text field';
+    my ($group) = $app_css =~ /^\.form-group:has\(> input\[type="checkbox"\] \+ label\) \{([^}]+)\}/m;
+    like $group // '', qr/\bgrid-template-columns:\s*auto 1fr\b/, 'its label is in the column next to it';
+};
+
+subtest 'a list of errors keeps its bullets inside its box' => sub {
+    my ($list) = $app_css =~ /^ul\.alert \{([^}]+)\}/m;
+    like $list // '', qr/\bpadding-inline-start:\s*var\(--space-8\)/, 'there is room for them';
 };
 
 done_testing;

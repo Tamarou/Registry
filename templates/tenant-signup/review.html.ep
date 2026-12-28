@@ -1,6 +1,7 @@
+% page_requires('request_on_platform') if app->renderer->get_helper('page_requires');
 % extends 'layouts/workflow';
 % title 'Review Your Setup';
-% stash description => 'Last look before we create your studio. Edit any section that needs it -- nothing is created until you press the button.';
+% stash description => 'Last look before we create your tenant. Edit any section that needs it -- nothing is created until you press the button.';
 
 % my $profile = stash('profile') || {};
 % my $team = stash('team') || {};
@@ -173,7 +174,7 @@
                         <div class="timeline-icon">1</div>
                         <div class="timeline-content">
                             <h4>Instant Access</h4>
-                            <p>Your studio goes live immediately at <strong><%= $profile->{subdomain} // 'organization' %>.<%= $base_domain %></strong></p>
+                            <p>Your tenant goes live immediately at <strong><%= $profile->{subdomain} // 'organization' %>.<%= $base_domain %></strong></p>
                         </div>
                     </div>
                     
@@ -216,14 +217,14 @@
             %# pressing it accepts, and the form records that it was accepted.
             <input type="hidden" name="terms_accepted" value="1">
             <p class="terms-text">
-                By creating your studio, you agree to the
+                By creating your tenant, you agree to the
                 <a href="/terms" target="_blank">Terms of Service</a>.
             </p>
 
             <button type="submit"
                     class="btn btn-primary btn-large"
-                    id="create-studio">
-                <span class="btn-text">Create My Studio</span>
+                    id="create-tenant">
+                <span class="btn-text">Create My Tenant</span>
                 <span class="btn-arrow">&rarr;</span>
             </button>
 
@@ -507,57 +508,6 @@
     line-height: 1.5;
 }
 
-.confirmation-section {
-    background: var(--card-bg);
-    border: 1px solid var(--color-border);
-    border-radius: 12px;
-    padding: 2rem;
-    margin-bottom: 2rem;
-}
-
-.terms-acceptance {
-    margin-bottom: 2rem;
-}
-
-.checkbox-container {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.75rem;
-    cursor: pointer;
-    position: relative;
-}
-
-.checkbox-container input[type="checkbox"] {
-    opacity: 0;
-    position: absolute;
-    cursor: pointer;
-}
-
-.checkmark {
-    width: 20px;
-    height: 20px;
-    background: var(--card-bg);
-    border: 2px solid var(--color-border);
-    border-radius: 4px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    transition: all 0.2s;
-}
-
-.checkbox-container input[type="checkbox"]:checked + .checkmark {
-    background: var(--gradient-fill);
-    border-color: var(--color-link);
-}
-
-.checkbox-container input[type="checkbox"]:checked + .checkmark:after {
-    content: '✓';
-    color: white;
-    font-weight: bold;
-    font-size: 14px;
-}
-
 .terms-text {
     color: var(--text-primary);
     line-height: 1.5;
@@ -571,8 +521,6 @@
 .terms-text a:hover {
     text-decoration: underline;
 }
-
-
 
 .form-actions {
     display: flex;
@@ -719,9 +667,6 @@
         justify-content: center;
     }
     
-    .confirmation-section {
-        padding: 1.5rem;
-    }
 }
 
 @media (max-width: 480px) {
@@ -732,11 +677,7 @@
     .section-content {
         padding: 1rem;
     }
-    
-    .confirmation-section {
-        padding: 1rem;
-    }
-    
+
     .next-steps-timeline {
         gap: 1rem;
     }
@@ -748,4 +689,3 @@
     }
 }
 </style>
-

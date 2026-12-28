@@ -1,7 +1,11 @@
 %# ABOUTME: The signed-in family's waitlist entries: each child's place in line, or when an offered place ends.
 %# ABOUTME: Lists only the payer's own entries; an offered one links to its page to accept or decline.
-% layout 'default';
+% layout 'app';
 % title 'Waitlist status';
+%# Embedded as the family home's waitlist panel (an HTMX fragment), the panel names the page.
+% unless ( stash '_htmx_fragment' ) {
+<h1><%= title %></h1>
+% }
 % if (@$waitlist_entries) {
 % for my $e (@$waitlist_entries) {
 <section class="card">

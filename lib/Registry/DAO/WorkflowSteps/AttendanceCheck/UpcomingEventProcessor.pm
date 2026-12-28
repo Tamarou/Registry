@@ -3,11 +3,15 @@ use 5.42.0;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::AttendanceCheck::UpcomingEventProcessor :isa(Registry::DAO::WorkflowStep) {
+    use Registry::Guard;
     use Registry::DAO::Event;
     use Registry::DAO::Notification;
     use Registry::DAO::UserPreference;
 
     method process($db, $continuation, $run = undef) {
+        # Every tenant's schema is the platform's to sweep: a tenant's own row
+        # composing this step sweeps nothing.
+        Registry::Guard::refuse_in_schema( $db, 'request_on_platform' );
         $run //= do { my ($w) = $self->workflow($db); $w->latest_run($db) };
         my $data = $run->data || {};
         my $tenant_schemas = $data->{tenant_schemas} || [];

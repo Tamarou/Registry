@@ -79,7 +79,6 @@ my $morgan = Registry::DAO::User->create($db, {
     username => 'morgan_dev',
     email => 'morgan@example.com',
     user_type => 'staff',
-    password => 'test123'
 });
 
 # Create workflow

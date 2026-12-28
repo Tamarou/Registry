@@ -169,4 +169,23 @@ subtest 'a make-up credit alone does not make a family a recipient' => sub {
     is_deeply ids( recipients( program => $sess_p ) ),         [],        'but still not the session it was earned in';
 };
 
+subtest 'a student holding their own booking reads what is sent to them' => sub {
+    my $own     = make_session( $db, teacher_id => $teacher->id );
+    my $student = Test::Registry::Fixtures::create_user( $db, { username => 'mr-student', email => 'mrs@test.com', name => 'Sol Student', user_type => 'student' } );
+    Registry::DAO::Entitlement->grant( $db, {
+        holder_user_id => $student->id, offer_version_id => session_offer( $db, $own )->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', ends_at => ( $own->occurrence_window($db) )[1], resource_id => $own->id, units => 1,
+    } );
+    is_deeply ids( recipients( session => $own->id ) ), who($student), 'the session reaches the student who holds and pays for it';
+
+    my $message = Registry::DAO::Message->send_message( $db,
+        { sender_id => $teacher->id, subject => 'For the student', body => 'b', message_type => 'update', scope => 'session', scope_id => $own->id },
+        [ map { $_->{id} } recipients( session => $own->id )->@* ], send_now => 1 );
+    is_deeply [ map { $_->{id} } Registry::DAO::Message->get_messages_for_parent( $db, $student->id )->@* ], [ $message->id ],
+        'the student reads it as a family reader';
+    is Registry::DAO::Message->get_unread_count( $db, $student->id ), 1, 'unread';
+    is_deeply [ map { $_->{id} } Registry::DAO::Message->get_messages_for_parent( $db, $ada_mum->id )->@* ], [],
+        'and no parent reads it';
+};
+
 done_testing;

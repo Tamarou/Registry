@@ -1,0 +1,12 @@
+# ABOUTME: The platform's fleet screen as a one-step page workflow: GET /platform-tenants is the page, and no run starts.
+# ABOUTME: A platform-admin page: served to admins of the platform tenant; never copied to a tenant.
+
+name: Tenants
+description: The tenant fleet, with what is wrong with each tenant's provisioning
+slug: platform-tenants
+roles: [admin]
+steps:
+  - slug: landing
+    label: Tenants
+    description: The tenant fleet, with what is wrong with each tenant's provisioning
+    class: Registry::DAO::WorkflowSteps::PlatformTenants

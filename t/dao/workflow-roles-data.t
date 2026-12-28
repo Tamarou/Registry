@@ -147,6 +147,8 @@ subtest 'every shipped workflow imports with the roles or public mark its YAML d
     $db->query( 'SELECT registry.clone_schema(?)', 'backfilled' );
     my %yaml = map { my $y = Load( $_->slurp ); ( $y->{slug} => $y ) }
       Mojo::Home->new->child('workflows')->list_tree->grep(qr/\.ya?ml\z/)->each;
+    # What template-editor's YAML declared last, before retire-template-editor removed the workflow.
+    $yaml{'template-editor'} = { slug => 'template-editor', roles => ['admin'] };
     for my $schema (qw(registry backfilled)) {
         $db->query( qq{INSERT INTO "$schema".workflows (name, slug) VALUES (?, ?)}, $_, $_ )
           for sort( keys %yaml ), 'unlisted-flow';
@@ -172,6 +174,7 @@ subtest 'every shipped workflow imports with the roles or public mark its YAML d
     my %narrowed_later = (
         'template-editor'  => { roles => [qw(admin staff)], public => 0 },
         'workflow-creation' => { roles => [qw(admin staff)], public => 0 },
+        'program-creation'  => { roles => [qw(admin staff)], public => 0 },
     );
 
     my $agrees = sub ( $before_later = 0, @schemas ) {
@@ -204,6 +207,13 @@ subtest 'every shipped workflow imports with the roles or public mark its YAML d
     $sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri, '--to', "$narrows^" );
     $db->query( q{INSERT INTO backfilled.workflows (name, slug, roles) VALUES (?, ?, ?)},
         'template-editor', 'template-editor', [qw(admin staff)] );
+    $sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri, '--to', $narrows );
+
+    # Checked here: a later change deletes the workflow.
+    subtest "$narrows narrows registry's row and a tenant's copy" => sub {
+        is_deeply $entry->( $_ => 'template-editor' ), declared( $yaml{'template-editor'} ),
+          "$_.template-editor has what its YAML declared" for qw(registry backfilled);
+    };
 
     # The builder's output carried the builder's roles, admin and staff, and its
     # steps may be admin classes: each workflow a run of a builder recorded
@@ -229,7 +239,19 @@ subtest 'every shipped workflow imports with the roles or public mark its YAML d
                 $authoring, qq({"workflow": "$id"}) ) if $slug eq 'built-flow';
         }
     }
+    # program-creation was admin and staff until it narrowed to admin; a
+    # studio's copy made before then is as wide as registry's was.
+    my $programs = 'program-creation-admin-only';
+    $sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri, '--to', "$programs^" );
+    $db->query( q{INSERT INTO backfilled.workflows (name, slug, roles) VALUES (?, ?, ?)},
+        'program-creation', 'program-creation', [qw(admin staff)] );
+
     $sqitch->run( 'sqitch', 'deploy', '-t', $pg->uri );
+
+    subtest "$programs narrows a studio's copy too" => sub {
+        is_deeply $entry->( backfilled => 'program-creation' ), declared( $yaml{'program-creation'} ),
+          'backfilled.program-creation has what its YAML declares';
+    };
 
     subtest "$builder narrows a studio's copy too" => sub {
         is_deeply $entry->( backfilled => 'workflow-creation' ), declared( $yaml{'workflow-creation'} ),
@@ -246,11 +268,6 @@ subtest 'every shipped workflow imports with the roles or public mark its YAML d
 
     subtest 'after every migration a carried-forward registry row agrees with its shipped YAML' => sub {
         $agrees->( 0, 'registry' );
-    };
-
-    subtest "$narrows narrows a studio's copy too" => sub {
-        is_deeply $entry->( backfilled => 'template-editor' ), declared( $yaml{'template-editor'} ),
-          'backfilled.template-editor has what its YAML declares';
     };
 
     # The handle goes before the server does, or its DESTROY talks to a dead one.

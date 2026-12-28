@@ -68,6 +68,4 @@ method prepare_data ($db) {
     };
 }
 
-method template { 'program-location-assignment/select-program' }
-
 }

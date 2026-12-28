@@ -2,7 +2,7 @@
 %# ABOUTME: Each booking may be marked present (optional attendance) or rescheduled in a fresh change run; nothing else is editable.
 % extends 'layouts/workflow';
 % title 'Day view';
-% stash description => 'One day at the studio, in its local time.';
+% stash description => 'One day at one location, in its local time.';
 % my $location    = stash('location');
 % my $locations   = stash('locations') // [];
 % my $occurrences = stash('occurrences') // [];

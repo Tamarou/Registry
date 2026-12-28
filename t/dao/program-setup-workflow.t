@@ -74,7 +74,7 @@ subtest 'overview reports done when pieces exist' => sub {
 
     my $user = Registry::DAO::User->create($db, {
         name => 'Admin', username => 'admin_orch',
-        email => 'admin@orch.local', user_type => 'staff', password => 'x',
+        email => 'admin@orch.local', user_type => 'staff',
     });
     Registry::DAO::Location->create($db, { time_zone => 'America/New_York',
         name => 'Test Loc', address_info => {}, capacity => 10,
@@ -164,14 +164,14 @@ subtest 'every callcc target resolves to a real workflow' => sub {
                   . "non-existent workflow '$item->{callcc_target}'");
     }
 
-    # And the plain-screen items point at a route that resolves, which is the
-    # same guarantee for the other shape: a href nothing serves is the dead
-    # button this subtest exists to catch.
-    my $app = Registry->new;
+    # And the plain-screen items point at a workflow's page that exists, which
+    # is the same guarantee for the other shape: a href nothing serves is the
+    # dead button this subtest exists to catch.
     for my $item (@{$data->{checklist}}) {
         next unless $item->{href};
-        ok($app->routes->lookup('admin_billing'),
-           "href '$item->{href}' names a route that exists");
+        my ($slug) = $item->{href} =~ m{\A/([a-z0-9-]+)\z};
+        ok($slug && Registry::DAO::Workflow->find($db, { slug => $slug }),
+           "href '$item->{href}' names a workflow that exists");
     }
 };
 

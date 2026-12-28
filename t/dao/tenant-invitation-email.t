@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: A person invited into a tenant is actually sent their invitation, with who and what.
-# ABOUTME: Sent by an admin from /admin/people -- never by the anonymous signup form (#438).
+# ABOUTME: Sent by an admin from the people page (/user-creation) -- never by the anonymous signup form (#438).
 use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);

@@ -494,7 +494,7 @@ subtest 'a booking that ends while pending leaves the run refused' => sub {
     driven($run);
     my $after = reload($run);
     ok $after->completed($studio), 'the run ends';
-    like $after->data->{change_refused}, qr/ended before the studio decided/, 'refused, with the reason';
+    like $after->data->{change_refused}, qr/ended before the tenant decided/, 'refused, with the reason';
     is request_of($run)->state, 'moot', 'and its request is moot';
 };
 

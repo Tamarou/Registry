@@ -6,6 +6,8 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     postgresql-client \
     libpq-dev \
+    libcmark-dev \
+    libxml2-dev \
     build-essential \
     git \
     curl \
@@ -32,8 +34,10 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     postgresql-client \
     libpq-dev \
+    libcmark-dev \
     curl \
     libargon2-1 \
+    libxml2 \
   && rm -rf /var/lib/apt/lists/*
 
 # Set working directory

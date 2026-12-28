@@ -2,7 +2,18 @@
 // ABOUTME: Covers magic link login, email verification, logout, and login page structure
 
 const { test, expect } = require('./fixtures/base');
+const { captureScreens } = require('./fixtures/screens');
 const { execSync } = require('child_process');
+const { helper, newTenant, queryJson } = require('./journey_helpers');
+
+// A tenant signed up through the funnel: its people are accounts of its own schema, and every
+// page is opened on its host.
+const tenant = {};
+test.use({ baseURL: async ({}, use) => use(tenant.base) });
+test.beforeAll(async ({ browser, testDB }) => {
+  test.setTimeout(240000);
+  await newTenant(browser, testDB, tenant);
+});
 
 // ---------------------------------------------------------------------------
 // Helper: create a test user and a magic link token via direct SQL, returning
@@ -21,9 +32,8 @@ async function createUserWithMagicToken(testDB, opts = {}) {
     use Registry::DAO;
     use Registry::DAO::User;
     use Registry::DAO::MagicLinkToken;
-    use Registry::DAO::Tenant;
 
-    my \\$dao  = Registry::DAO->new(url => '${testDB.dbUrl}');
+    my \\$dao  = Registry::DAO->new(url => '${testDB.dbUrl}', schema => '${tenant.slug}');
     my \\$db   = \\$dao->db;
 
     my \\$user = Registry::DAO::User->find(\\$db, { email => '${email}' });
@@ -35,10 +45,6 @@ async function createUserWithMagicToken(testDB, opts = {}) {
             user_type => 'parent',
         });
     }
-
-    my \\$platform = Registry::DAO::Tenant->platform(\\$db);
-    \\$platform->add_user(\\$db, \\$user, 0, 'parent')
-        unless defined Registry::DAO::Tenant->role_in(\\$db, \\$platform->slug, \\$user->id);
 
     my (\\$token, \\$plaintext) = Registry::DAO::MagicLinkToken->generate(\\$db, {
         user_id    => \\$user->id,
@@ -65,8 +71,10 @@ async function createUserWithMagicToken(testDB, opts = {}) {
 // 1. Login page structure
 // ===========================================================================
 test.describe('Login page structure', () => {
-  test('has email input form posted to /auth/magic/request', async ({ registryPage }) => {
+  test('has email input form posted to /auth/magic/request', { tag: ['@route:login'] }, async ({ registryPage }, testInfo) => {
     await registryPage.goto('/auth/login');
+
+    await captureScreens(registryPage, 'auth/login', testInfo);
 
     // Page title and heading
     await expect(registryPage).toHaveTitle(/Sign In/i);
@@ -102,7 +110,7 @@ test.describe('Login page structure', () => {
 // 2. Magic link request -- confirmation page
 // ===========================================================================
 test.describe('Magic link request flow', () => {
-  test('submitting email shows check-your-email confirmation', async ({ registryPage, testDB }) => {
+  test('submitting email shows check-your-email confirmation', async ({ registryPage, testDB }, testInfo) => {
     // Create a real user so the controller sends an email (captured by the
     // Email::Sender::Transport::Test transport -- nothing actually goes out).
     const ts    = Date.now();
@@ -110,7 +118,7 @@ test.describe('Magic link request flow', () => {
     execSync(
       `carton exec perl -e "` +
       `use lib qw(lib t/lib); use Registry::DAO; use Registry::DAO::User; ` +
-      `my \\$dao = Registry::DAO->new(url => '${testDB.dbUrl}'); ` +
+      `my \\$dao = Registry::DAO->new(url => '${testDB.dbUrl}', schema => '${tenant.slug}'); ` +
       `my \\$db = \\$dao->db; ` +
       `Registry::DAO::User->create(\\$db, { username => 'mlu_${ts}', email => '${email}', name => 'Magic User', user_type => 'parent' });"`,
       { cwd: process.cwd(), encoding: 'utf8' }
@@ -125,7 +133,8 @@ test.describe('Magic link request flow', () => {
 
     // Should land on the magic-link-sent page
     await expect(registryPage.locator('h1')).toContainText('Check Your Email');
-    await expect(registryPage.locator('body')).toContainText('magic link');
+    await expect(registryPage.getByLabel('Code from the mail')).toBeVisible();
+    await captureScreens(registryPage, 'auth/magic-link-sent', testInfo);
   });
 
   test('submitting unknown email still shows check-your-email (anti-enumeration)', async ({ registryPage }) => {
@@ -143,7 +152,7 @@ test.describe('Magic link request flow', () => {
 // 3. Magic link consumption -- successful login
 // ===========================================================================
 test.describe('Magic link consumption', () => {
-  test('valid token authenticates user and redirects to /', async ({ registryPage, testDB }) => {
+  test('valid token authenticates user and redirects to /', { tag: ['@route:magictoken', '@route:root_handler'] }, async ({ registryPage, testDB }, testInfo) => {
     const { plaintext } = await createUserWithMagicToken(testDB, {
       email:    `valid_magic_${Date.now()}@example.com`,
       username: `valid_magic_user_${Date.now()}`,
@@ -152,6 +161,7 @@ test.describe('Magic link consumption', () => {
     await registryPage.goto(`/auth/magic/${plaintext}`);
     // New flow: GET renders a confirmation page, not a redirect
     await registryPage.waitForSelector('button[type="submit"]');
+    await captureScreens(registryPage, 'auth/magic-link-confirm', testInfo);
     await registryPage.click('button[type="submit"]');
     await registryPage.waitForLoadState('networkidle');
 
@@ -174,9 +184,8 @@ test.describe('Magic link consumption', () => {
       use Registry::DAO;
       use Registry::DAO::User;
       use Registry::DAO::MagicLinkToken;
-      use Registry::DAO::Tenant;
 
-      my \\$dao  = Registry::DAO->new(url => '${testDB.dbUrl}');
+      my \\$dao  = Registry::DAO->new(url => '${testDB.dbUrl}', schema => '${tenant.slug}');
       my \\$db   = \\$dao->db;
 
       my \\$user = Registry::DAO::User->create(\\$db, {
@@ -185,8 +194,6 @@ test.describe('Magic link consumption', () => {
           name      => 'Admin Magic User',
           user_type => 'admin',
       });
-
-      Registry::DAO::Tenant->platform(\\$db)->add_user(\\$db, \\$user, 0, 'admin');
 
       my (\\$token, \\$plaintext) = Registry::DAO::MagicLinkToken->generate(\\$db, {
           user_id    => \\$user->id,
@@ -220,16 +227,17 @@ test.describe('Magic link consumption', () => {
 // 4. Invalid and expired magic links
 // ===========================================================================
 test.describe('Invalid magic links', () => {
-  test('completely invalid token shows error page', async ({ registryPage }) => {
+  test('completely invalid token shows error page', async ({ registryPage }, testInfo) => {
     await registryPage.goto('/auth/magic/this_is_not_a_real_token_at_all');
 
     await expect(registryPage.locator('h1')).toContainText('Invalid Link');
     await expect(registryPage.locator('body')).toContainText('invalid');
-    // Page should offer a link back to the login page
-    await expect(registryPage.locator('a[href="/auth/login"]')).toBeVisible();
+    // The page offers a link back to the login page (the bar's Sign in is the shell's)
+    await expect(registryPage.locator('main a[href="/auth/login"]')).toBeVisible();
+    await captureScreens(registryPage, 'auth/magic-link-invalid', testInfo);
   });
 
-  test('already-consumed token shows already-used error', async ({ registryPage, testDB }) => {
+  test('already-consumed token shows already-used error', async ({ registryPage, testDB }, testInfo) => {
     const { plaintext } = await createUserWithMagicToken(testDB, {
       email:    `consumed_magic_${Date.now()}@example.com`,
       username: `consumed_magic_${Date.now()}`,
@@ -247,6 +255,7 @@ test.describe('Invalid magic links', () => {
 
     await expect(registryPage.locator('h2')).toContainText('already signed in', { ignoreCase: true });
     await expect(registryPage.locator('body')).not.toContainText('Invalid Link');
+    await captureScreens(registryPage, 'auth/magic-link-already-used', testInfo);
   });
 });
 
@@ -254,7 +263,7 @@ test.describe('Invalid magic links', () => {
 // 5. Logout
 // ===========================================================================
 test.describe('Logout flow', () => {
-  test('logout clears session and redirects', async ({ registryPage, testDB }) => {
+  test('logout clears session and redirects', async ({ registryPage, testDB }, testInfo) => {
     // First authenticate via magic link using two-phase flow
     const { plaintext } = await createUserWithMagicToken(testDB, {
       email:    `logout_user_${Date.now()}@example.com`,
@@ -300,6 +309,7 @@ test.describe('Logout flow', () => {
     const afterLogout = await registryPage.goto('/admin/dashboard');
     // After logout, require_auth redirects browsers to /auth/login
     expect(afterLogout.url()).toContain('/auth/login');
+    await captureScreens(registryPage, 'auth/login-after-logout-redirect', testInfo);
   });
 });
 
@@ -307,7 +317,7 @@ test.describe('Logout flow', () => {
 // 6. Email verification
 // ===========================================================================
 test.describe('Email verification flow', () => {
-  test('valid verify_email token shows success message', async ({ registryPage, testDB }) => {
+  test('valid verify_email token shows success message', { tag: ['@route:verifyemailtoken'] }, async ({ registryPage, testDB }, testInfo) => {
     const { plaintext } = await createUserWithMagicToken(testDB, {
       email:    `verify_user_${Date.now()}@example.com`,
       username: `verify_user_${Date.now()}`,
@@ -318,15 +328,17 @@ test.describe('Email verification flow', () => {
 
     await expect(registryPage.locator('h2')).toContainText('Email Verified');
     await expect(registryPage.locator('body')).toContainText('confirmed');
-    // Should offer a sign-in link
-    await expect(registryPage.locator('a[href="/auth/login"]')).toBeVisible();
+    await captureScreens(registryPage, 'auth/email-verified', testInfo);
+    // The page offers a sign-in link of its own
+    await expect(registryPage.locator('main a[href="/auth/login"]')).toBeVisible();
   });
 
-  test('invalid verification token shows failure message', async ({ registryPage }) => {
+  test('invalid verification token shows failure message', async ({ registryPage }, testInfo) => {
     await registryPage.goto('/auth/verify-email/not_a_real_verify_token_123');
 
     await expect(registryPage.locator('h2')).toContainText('Verification Failed');
     await expect(registryPage.locator('body')).toContainText('invalid');
+    await captureScreens(registryPage, 'auth/email-verification-failed', testInfo);
   });
 
   test('already-consumed verification token shows expired/used message', async ({ registryPage, testDB }) => {
@@ -347,41 +359,137 @@ test.describe('Email verification flow', () => {
 });
 
 // ===========================================================================
-// 7. Cross-device polling awareness
+// 7. The code in the mail
 // ===========================================================================
-// NOTE: The full cross-device scenario (Context A polls while Context B clicks
-// the link in a separate browser/device) requires a plaintext token that is
-// only available server-side once the email is sent.  The integration tests
-// in t/integration/auth-flow.t cover that scenario using real DAO calls.
-// This Playwright test validates that the UI polling mechanism wires up
-// correctly by checking the #poll-target element and the /auth/magic/poll/
-// endpoint respond as expected.
-test.describe('Cross-device polling awareness', () => {
-  test('magic-link-sent page has polling target with token hash', async ({ registryPage, testDB }) => {
-    // Create a user so the magic link request generates a real token
+test.describe('The code in the mail', () => {
+  // Asks for a mail on `page` for a new parent of the tenant, and gives the link and the code in it.
+  async function askForMail(page, testDB, tag) {
     const ts = Date.now();
-    const email = `poll_test_${ts}@example.com`;
-    await createUserWithMagicToken(testDB, {
-      email,
-      username: `poll_test_${ts}`,
+    const email = `${tag}_${ts}@example.com`;
+    helper(testDB, ['add-member', tenant.slug, 'parent', `${tag}_${ts}`, 'Code Reader', email]);
+    await page.goto('/auth/login');
+    await page.fill('#email', email);
+    await page.click('form[action="/auth/magic/request"] button[type="submit"]');
+    await expect(page.locator('h1')).toHaveText('Check Your Email');
+    const [{ link }] = queryJson(testDB, tenant.slug, `SELECT n.metadata->>'magic_link_url' AS link
+      FROM notifications n JOIN user_profiles p USING (user_id) WHERE p.email = ? ORDER BY n.created_at DESC LIMIT 1`, email);
+    return { link, code: helper(testDB, ['mailed-code', tenant.slug, email]) };
+  }
+
+  for (const javaScriptEnabled of [true, false]) {
+    test(`typed on the page that asked, it signs that browser in, ${javaScriptEnabled ? 'with' : 'without'} JavaScript`, async ({ browser, testDB }, testInfo) => {
+      const page = await (await browser.newContext({ baseURL: tenant.base, javaScriptEnabled })).newPage();
+      const { link, code } = await askForMail(page, testDB, javaScriptEnabled ? 'code_js' : 'code_nojs');
+      expect(code).toMatch(/^\d{6}$/);
+
+      const phone = await (await browser.newContext()).newPage();
+      await phone.goto(link);
+      await expect(phone.locator('main input:not([type="hidden"])'), 'the link has its button only').toHaveCount(0);
+
+      await page.getByLabel('Code from the mail').fill(String((Number(code) + 1) % 1000000).padStart(6, '0'));
+      await page.getByRole('button', { name: 'Sign in' }).click();
+      await expect(page.locator('#code-error')).toContainText('did not work');
+      await captureScreens(page, 'auth/wrong-code', testInfo);
+      await page.getByLabel('Code from the mail').fill(`${code.slice(0, 3)} ${code.slice(3)}`);
+      await page.getByRole('button', { name: 'Sign in' }).click();
+      await expect(page).not.toHaveURL(/\/auth\//);
+      await page.goto('/auth/register-passkey');
+      await expect(page.locator('#register-passkey-btn')).toBeVisible(); // served only to a signed-in user
+
+      await phone.reload();
+      await expect(phone.locator('main'), 'the code has spent the link').toContainText('already been used');
+      await phone.context().close();
+      await page.context().close();
     });
+  }
 
-    // Submit the email form to trigger magic link generation
-    await registryPage.goto('/auth/login');
-    const emailInput = registryPage.locator('input[name="email"]');
-    await emailInput.fill(email);
-    await registryPage.locator('form button[type="submit"], form input[type="submit"]').first().click();
-    await registryPage.waitForLoadState('networkidle');
+  // Presses `button` twice, 40 ms apart, as a hurried hand does, while the server takes a second to answer.
+  // Gives how often `path` was asked, and what the button said meanwhile.
+  async function pressTwice(page, path, button) {
+    let asked = 0;
+    await page.route(`**${path}`, async (route) => {
+      asked += 1;
+      await new Promise((r) => setTimeout(r, 1000));
+      await route.continue();
+    });
+    const said = await button.evaluate(async (el) => {
+      el.click();
+      await new Promise((r) => setTimeout(r, 40));
+      el.click();
+      return el.textContent;
+    });
+    await expect(button).toHaveCount(0); // the next page is here
+    await page.waitForLoadState('networkidle');
+    await page.unroute(`**${path}`);
+    return { asked, said };
+  }
+  const isIn = async (page) => {
+    await page.goto('/auth/register-passkey');
+    await expect(page.locator('#register-passkey-btn')).toBeVisible();
+  };
 
-    // The sent page should have the poll-target element with a token hash
-    const pollTarget = registryPage.locator('#poll-target');
-    await expect(pollTarget).toBeAttached();
-    const hash = await pollTarget.getAttribute('data-token-hash');
-    expect(hash).toBeTruthy();
-    expect(hash.length).toBeGreaterThan(10);
+  test('two presses, 40 ms apart, send each form of the sign-in once', async ({ browser, testDB }) => {
+    const page = await (await browser.newContext({ baseURL: tenant.base })).newPage();
+    const { code } = await askForMail(page, testDB, 'twice');
+    await page.getByLabel('Code from the mail').fill(code);
+    expect(await pressTwice(page, '/auth/magic/code', page.locator('form[action="/auth/magic/code"] button')))
+      .toEqual({ asked: 1, said: 'Signing in…' });
+    await isIn(page);
+    await page.context().close();
+
+    const other = await (await browser.newContext({ baseURL: tenant.base })).newPage();
+    await other.goto('/auth/login');
+    await other.fill('#email', 'nobody_at_all@notreal.invalid');
+    expect(await pressTwice(other, '/auth/magic/request', other.locator('form[action="/auth/magic/request"] button')))
+      .toEqual({ asked: 1, said: 'Sending…' });
+    await expect(other.locator('h1')).toHaveText('Check Your Email');
+
+    const { plaintext } = await createUserWithMagicToken(testDB, { email: `twice_link_${Date.now()}@example.com`, username: `twice_link_${Date.now()}` });
+    await other.goto(`/auth/magic/${plaintext}`);
+    expect(await pressTwice(other, `/auth/magic/${plaintext}/complete`, other.locator('main form button')))
+      .toEqual({ asked: 1, said: 'Signing in…' });
+    await isIn(other);
+    await other.context().close();
   });
 
-  // NOTE: Full cross-device scenario (Context A polls while Context B clicks
-  // the link) requires a plaintext token only available server-side. The
-  // integration tests in t/integration/auth-flow.t cover that scenario.
+  test('the button works again after a refusal, after Back and when no answer comes', async ({ browser, testDB }) => {
+    const page = await (await browser.newContext({ baseURL: tenant.base })).newPage();
+    const { code } = await askForMail(page, testDB, 'again');
+    await page.goBack();
+    await expect(page.locator('form[action="/auth/magic/request"] button')).toHaveText('Send Magic Link');
+    await page.goForward();
+
+    const button = page.locator('form[action="/auth/magic/code"] button');
+    await page.getByLabel('Code from the mail').fill(String((Number(code) + 1) % 1000000).padStart(6, '0'));
+    await button.click();
+    await expect(page.locator('#code-error')).toBeVisible();
+    await expect(button).toHaveText('Sign in');
+    await page.getByLabel('Code from the mail').fill(code);
+
+    // The page stays while the answer is waited for: the form is sent into a frame, and never arrives.
+    await page.clock.install();
+    await page.route('**/auth/magic/code', (route) => route.abort());
+    await page.evaluate(() => {
+      const frame = document.createElement('iframe');
+      frame.name = 'nowhere';
+      document.body.appendChild(frame);
+      document.querySelector('form[action="/auth/magic/code"]').target = 'nowhere';
+    });
+    // Playwright turns the browser's store of whole pages off, so the page is told of its return as the browser would.
+    const comesBack = () => page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    for (const [what, happens] of [['after Back', comesBack], ['after half a minute', () => page.clock.runFor(31000)]]) {
+      await button.click();
+      await expect(button).toHaveText('Signing in…');
+      await expect(button).toHaveAttribute('aria-disabled', 'true');
+      await expect(button, 'the keyboard stays where it was').toBeFocused();
+      await happens();
+      await expect(button, what).toHaveText('Sign in');
+      await expect(button).not.toHaveAttribute('aria-disabled');
+    }
+    await page.unroute('**/auth/magic/code');
+    await page.evaluate(() => { document.querySelector('form[action="/auth/magic/code"]').target = ''; });
+    await button.click();
+    await expect(page).not.toHaveURL(/\/auth\//);
+    await page.context().close();
+  });
 });

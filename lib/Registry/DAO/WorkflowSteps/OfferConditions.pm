@@ -62,7 +62,7 @@ class Registry::DAO::WorkflowSteps::OfferConditions :isa(Registry::DAO::Workflow
         }
 
         my ( $asked, $slot );
-        my $until = $f{early_bird_until} =~ s/\A\s+|\s+\z//gr;
+        my $until = trim( $f{early_bird_until} );
         if ( length $until ) {
             my @at = $until =~ /\A([0-9]{4})-([0-9]{2})-([0-9]{2})[T ]([0-9]{2}):([0-9]{2})\z/;
             return { stay => 1, errors => ['The early-bird time is a date and time like 2027-03-01T00:00'] }

@@ -73,24 +73,38 @@ authenticate_as($t, $amara);
 
 # === Amara's Teaching Journey ===
 
-subtest 'Amara can access teacher dashboard' => sub {
+subtest 'Amara reaches her home from the teacher page' => sub {
     $t->get_ok('/teacher/')
+      ->status_is(302)
+      ->header_is( Location => '/admin-dashboard', 'the teacher page sends her to her home' );
+    $t->get_ok('/admin-dashboard')
       ->status_is(200)
-      ->content_like(qr/Teacher Dashboard/, 'Dashboard title rendered')
-      ->element_exists('nav.dashboard-nav', 'Navigation bar present');
+      ->element_exists('[data-home="admin-dashboard"]', 'the admin and staff home rendered')
+      ->element_exists('body[data-layout="app"] header.shell-bar', 'in the shell, under its bar');
 };
 
+# The shell's bar takes her home from anywhere, and carries her home's menu;
+# her registers are reached from today's classes on the home (below).
 subtest 'Amara sees navigation with appropriate links' => sub {
-    $t->get_ok('/teacher/')
+    $t->get_ok('/admin-dashboard')
       ->status_is(200)
-      ->element_exists('nav.dashboard-nav a[href="/teacher/"]', 'Attendance link in nav')
-      ->element_exists('nav.dashboard-nav a[href="/admin/dashboard"]', 'Admin dashboard link in nav');
+      ->element_exists('a.shell-brand[href="/admin-dashboard"]', 'the brand links her home')
+      ->element_exists('#shell-nav nav[aria-label="Main"] a[data-menu-entry]', "her home's menu in the bar")
+      ->element_exists_not('nav.dashboard-nav', 'and no dashboard nav');
+};
+
+subtest "Amara's classes list today's register" => sub {
+    my $today = $session->session_days($db)->[1]{id};
+    $t->get_ok( '/admin/dashboard/todays_events?date=' . DateTime->today->ymd => { 'HX-Request' => 'true' } )
+      ->status_is(200)
+      ->element_exists( qq{a[href="/teacher/attendance/$today"]}, "today's class links its register" );
 };
 
 subtest 'Amara can view attendance page for an event' => sub {
     $t->get_ok("/teacher/attendance/$day")
       ->status_is(200)
       ->content_like(qr/Class Session|Attendance/, 'Attendance page rendered')
+      ->element_exists('body[data-layout="app"] a.shell-brand[href="/admin-dashboard"]', 'in the shell, its brand linking her home')
       ->element_count_is('[data-entitlement-id]', 2, 'one row for each child holding a place');
 };
 

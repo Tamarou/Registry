@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: The operator right is held by a tenant as seeded data and read through one seam.
-# ABOUTME: The job queue and the cross-tenant revenue view are served only to admins of its holder.
+# ABOUTME: The job queue and the cross-tenant revenue and usage pages are served only to admins of its holder.
 use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
@@ -10,7 +10,7 @@ use experimental 'signatures';
 use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
-use Test::Registry::Helpers qw( authenticate_as );
+use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
 use Test::Registry::OperatorRight qw( revoke_operator restore_operator grant_in_schema );
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
@@ -18,6 +18,8 @@ use Registry::DAO::User;
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
+# The platform's screens are page workflows, served from registry's rows.
+import_all_workflows($dao);
 
 my $platform = Registry::DAO::Tenant->platform($db);
 
@@ -52,7 +54,8 @@ sub app_as ($user = undef) {
 subtest 'an admin of the operator tenant is served jobs and revenue' => sub {
     my $t = app_as($alex);
     $t->get_ok('/platform/jobs')->status_is( 200, 'Alex is served the job queue' );
-    $t->get_ok('/platform/revenue')->status_is( 200, 'and the revenue view' );
+    $t->get_ok('/platform-revenue')->status_is( 200, 'and the revenue view' );
+    $t->get_ok('/platform-usage')->status_is( 200, 'and the usage view' );
 };
 
 subtest 'without the operator right jobs and revenue are refused but tenants and runbook are served' => sub {
@@ -66,11 +69,12 @@ subtest 'without the operator right jobs and revenue are refused but tenants and
 
     my $t = app_as($alex);
     $t->get_ok('/platform/jobs')->status_is( 403, 'the job queue is refused' );
-    $t->get_ok('/platform/revenue')->status_is( 403, 'the revenue view is refused' );
-    $t->get_ok('/platform/usage')->status_is( 403, 'the usage view is refused' );
-    $t->get_ok('/platform/tenants')->status_is( 200,
+    $t->get_ok('/platform-revenue')->status_is( 403, 'the revenue view is refused' );
+    $t->get_ok('/platform-usage')->status_is( 403, 'the usage view is refused' );
+    $t->get_ok('/platform-tenants')->status_is( 200,
         'the fleet is the platform admin screen, and is still served' );
-    $t->get_ok('/platform/runbook')->status_is( 200, 'as is the runbook' );
+    $t->get_ok('/platform-runbook')->status_is( 200, 'as is the runbook' );
+    $t->get_ok('/platform-settings')->status_is( 200, 'and the settings' );
 
     restore_operator( $db, $held );
 };
@@ -78,7 +82,7 @@ subtest 'without the operator right jobs and revenue are refused but tenants and
 subtest 'an admin of another tenant is refused jobs and revenue' => sub {
     my $t = app_as($morgan);
     $t->get_ok('/platform/jobs')->status_is( 403, 'Morgan is refused the job queue' );
-    $t->get_ok('/platform/revenue')->status_is( 403, 'and the revenue view' );
+    $t->get_ok('/platform-revenue')->status_is( 403, 'and the revenue view' );
 };
 
 subtest 'staff and parent members of the platform tenant are refused the operator routes' => sub {
@@ -94,7 +98,7 @@ subtest 'staff and parent members of the platform tenant are refused the operato
         my $t = app_as($member);
         $t->get_ok('/platform/jobs')->status_is( 403,
             "a $role member is refused the job queue" );
-        $t->get_ok('/platform/revenue')->status_is( 403,
+        $t->get_ok('/platform-revenue')->status_is( 403,
             "a $role member is refused the revenue view" );
     }
 };
@@ -112,7 +116,7 @@ subtest 'an operator grant in a tenant own schema copy grants nothing' => sub {
 
     my $t = app_as($morgan);
     $t->get_ok('/platform/jobs')->status_is( 403, 'the studio admin is refused the job queue' );
-    $t->get_ok('/platform/revenue')->status_is( 403, 'and the revenue view' );
+    $t->get_ok('/platform-revenue')->status_is( 403, 'and the revenue view' );
 };
 
 subtest 'a differently named resource does not grant the operator right' => sub {
@@ -123,7 +127,7 @@ subtest 'a differently named resource does not grant the operator right' => sub 
 
     my $t = app_as($morgan);
     $t->get_ok('/platform/jobs')->status_is( 403, 'the studio admin is refused the job queue' );
-    $t->get_ok('/platform/revenue')->status_is( 403, 'and the revenue view' );
+    $t->get_ok('/platform-revenue')->status_is( 403, 'and the revenue view' );
 };
 
 subtest 'without the operator right a minion action that changes a job is refused' => sub {
@@ -160,7 +164,22 @@ subtest 'an unauthenticated request is served neither operator route' => sub {
     my $t = app_as();
     $t->get_ok('/platform/jobs')->status_isnt( 200, 'the job queue is not served' )
       ->content_unlike( qr/minion/i, 'and is not the Minion dashboard' );
-    $t->get_ok('/platform/revenue')->status_isnt( 200, 'the revenue view is not served' );
+    $t->get_ok('/platform-revenue')->status_isnt( 200, 'the revenue view is not served' )
+      ->content_unlike( qr/fees-total/, 'and carries none of it' );
+};
+
+subtest 'old platform paths still need sign-in' => sub {
+    my $t = app_as();
+    for my $page (qw( tenants revenue usage runbook settings )) {
+        $t->ua->max_redirects(0);
+        $t->get_ok("/platform/$page")->status_is( 302, "/platform/$page redirects an anonymous visitor" )
+          ->header_like( Location => qr{/auth/login\z}, 'to sign in, not to the page' );
+        $t->ua->max_redirects(5);
+        $t->get_ok("/platform/$page");
+        is $t->tx->req->url->path->to_string, '/auth/login', "followed, /platform/$page ends at sign-in";
+        $t->content_unlike( qr/data-platform-page|platform-nav/, 'with none of the page' );
+    }
+    $t->ua->max_redirects(0);
 };
 
 done_testing;

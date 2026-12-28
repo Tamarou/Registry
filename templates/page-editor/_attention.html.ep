@@ -1,0 +1,15 @@
+%# ABOUTME: What a home tells an admin who may open the page editor: each page that has a problem, and what visitors see meanwhile.
+%# ABOUTME: Nothing for anyone else, and nothing when no page has one.
+% my @pages = may_start_workflow('page-editor') ? pages_needing_attention()->@* : ();
+% if (@pages) {
+<div class="alert-grid" id="pages-needing-attention">
+    <h2>Pages with a problem</h2>
+    <div class="alert-items">
+        % for my $page (@pages) {
+            % my $says = !may_start_workflow( $page->{workflow} ) ? include( 'page-editor/_closed', kept => 1 )
+            %     : "$page->{visitors_see}." . ( $page->{nobody_registers} ? ' Nobody can register on this page.' : '' );
+        <div class="alert-item"><div><a href="<%= url_for('/page-editor')->query( page => $page->{page} ) %>"><%= $page->{title} %></a> has a problem. <%= $says %></div></div>
+        % }
+    </div>
+</div>
+% }

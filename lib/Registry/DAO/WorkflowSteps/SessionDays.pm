@@ -43,7 +43,7 @@ class Registry::DAO::WorkflowSteps::SessionDays :isa(Registry::DAO::WorkflowStep
         my @weekdays = ref $weekdays eq 'ARRAY' ? @$weekdays : ($weekdays);
 
         my @errors;
-        my $name = $f{name} =~ s/\A\s+|\s+\z//gr;
+        my $name = trim( $f{name} );
         push @errors, 'Name the session' unless length $name;
         push @errors, 'Choose a teacher from your staff and administrators'
             unless grep { $_->{id} eq $f{teacher_id} } Registry::DAO::WorkflowSteps::GenerateOccurrences->teachers($db)->@*;

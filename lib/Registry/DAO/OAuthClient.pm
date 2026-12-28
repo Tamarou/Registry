@@ -39,7 +39,7 @@ class Registry::DAO::OAuthClient :isa(Registry::DAO::Object) {
 
         my $name = $meta->{client_name} // '';
         $name = '' if ref $name;
-        $name =~ s/\A\s+|\s+\z//g;
+        $name = trim($name);
         refuse( invalid_client_metadata => 'client_name must be 1 to 200 characters, without control characters.' )
             if length $name < 1 || length $name > 200 || $name =~ /[\p{Cc}\p{Cf}]/;
 

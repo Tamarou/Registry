@@ -6,7 +6,7 @@
 
 <div class="dashboard-section" id="pending-requests">
     % if (!@queue) {
-        <p class="text-secondary">Nothing is waiting for a decision.</p>
+        <p class="form-help">Nothing is waiting for a decision.</p>
     % } else {
         <table class="admin-table">
             <thead>
@@ -22,7 +22,7 @@
                             % if ($can_decide) {
                                 <a class="btn btn-sm btn-primary" href="<%= $request->{decide_url} %>">Approve or decline</a>
                             % } else {
-                                <span class="text-secondary">An admin decides</span>
+                                <span class="form-help">An admin decides</span>
                             % }
                         </td>
                     </tr>

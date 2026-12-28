@@ -447,7 +447,7 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
         family_holds_entitlement => sub ($c) { 'This price is for a child whose brother or sister already holds a place here.' },
         before                   => sub ($c) { "This price could be chosen only until $c->{at}." },
         holder_is_offerer        => sub ($c) { 'This offer is held only by the one who offers it.' },
-        holder_has_verified_domain => sub ($c) { 'This is for a studio with a verified domain.' },
+        holder_has_verified_domain => sub ($c) { 'This is for a tenant with a verified domain.' },
     );
 
     # $ctx->{at}, refused unless an instant with its offset: a local time

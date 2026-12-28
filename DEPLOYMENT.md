@@ -143,6 +143,19 @@ for the pre-deploy checks, running the bootstrap by hand and verifying it.
 **Email Configuration:**
 - `NOTIFICATION_FROM_EMAIL` - The platform's From address, `noreply@tinyartempire.com` in `render.yaml`
 
+The mail relay is any SMTP provider. Email::Sender reads these itself. Set them
+in the dashboard on both `registry-app` and `registry-worker`:
+
+- `EMAIL_SENDER_TRANSPORT` - `SMTP`
+- `EMAIL_SENDER_TRANSPORT_HOST` - The provider's SMTP host
+- `EMAIL_SENDER_TRANSPORT_PORT` - Its port, usually `587`
+- `EMAIL_SENDER_TRANSPORT_SSL` - `starttls` for port 587, `ssl` for port 465
+- `EMAIL_SENDER_TRANSPORT_SASL_USERNAME` - The SMTP username
+- `EMAIL_SENDER_TRANSPORT_SASL_PASSWORD` - The SMTP password (secret)
+
+At boot, production logs an error naming the transport, host, username or
+password if it is missing.
+
 #### 3. Services Deployed
 
 The blueprint creates:
@@ -151,6 +164,14 @@ The blueprint creates:
    - Main application server
    - Handles HTTP requests
    - Auto-scaling enabled
+   - Edge caching is a manual step, set once per service: Render dashboard ->
+     `registry-app` -> Edge Caching, and turn it on for static file types. It
+     is not set in `render.yaml` because the Blueprint spec could not be
+     confirmed to support it. It lets Render's edge hold tenant logos
+     (`/brand/logo/<sha>.<ext>`), which answer `Cache-Control: public,
+     max-age=31536000, immutable` and set no cookie. A deploy purges the
+     cache, and a changed logo has a new sha and so a new URL, so nothing
+     else is needed to invalidate it.
 
 2. **Worker Service** (`registry-worker`)  
    - Background job processing

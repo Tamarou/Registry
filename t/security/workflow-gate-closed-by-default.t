@@ -86,7 +86,7 @@ subtest "a tenant whose copy's roles differ from registry's is gated by its own 
     $here_dao->db->update( 'workflows', { roles => ['parent'] }, { slug => 'program-creation' } );
     app_as($parent)->get_ok( '/program-creation' => $HOST )->status_is(200);
     app_as($admin)->get_ok( '/program-creation' => $HOST )->status_is(403);
-    $here_dao->db->update( 'workflows', { roles => [qw(admin staff)] }, { slug => 'program-creation' } );
+    $here_dao->db->update( 'workflows', { roles => ['admin'] }, { slug => 'program-creation' } );
 };
 
 sub runs_of ($slug) {
@@ -186,26 +186,9 @@ subtest 'callcc refuses a source run of another workflow' => sub {
     is $count->(), 0, 'no run continues the foreign run';
 };
 
-# Routes that name their workflow in the route rather than the URL go through
-# the same row-based check, so a tenant narrowing its row takes effect there.
+# The route that names its workflow by the host rather than the URL goes through the same
+# row-based check, so a tenant narrowing its row takes effect there.
 subtest 'fixed-slug routes are gated by the tenant row' => sub {
-    my $staff = member( 'gate_staff', 'staff' );
-    for my $case (
-        [ 'admin-dashboard',         get  => '/admin/dashboard' ],
-        [ 'template-editor',         get  => '/admin/templates' ],
-        [ 'template-editor',         post => '/admin/templates' ],
-      )
-    {
-        my ( $slug, $method, $path ) = @$case;
-        $here_dao->db->update( 'workflows', { roles => ['admin'] }, { slug => $slug } );
-        my $before = runs_of($slug);
-        my $m      = "${method}_ok";
-        app_as($staff)->$m( $path => $HOST => form => {} )
-          ->status_is( 403, "$method $path refuses staff once narrowed" );
-        is runs_of($slug), $before, "no $slug run created";
-        $here_dao->db->update( 'workflows', { roles => [qw(admin staff)] }, { slug => $slug } );
-    }
-
     $here_dao->db->update( 'workflows', { roles => ['admin'], public => 'false' }, { slug => 'tenant-storefront' } );
     my $before = runs_of('tenant-storefront');
     my $t      = app_as($parent);    # anonymous would be sent to log in instead

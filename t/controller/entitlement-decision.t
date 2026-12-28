@@ -302,7 +302,7 @@ subtest 'a request whose booking ended has nothing to decide' => sub {
     driven();
     my $done = Registry::DAO::WorkflowRun->find( $db, { id => $run->id } );
     ok $done->completed($db), 'the run goes to its end';
-    like $done->data->{refund_refused}, qr/ended before the studio decided/, 'refused, in words';
+    like $done->data->{refund_refused}, qr/ended before the tenant decided/, 'refused, in words';
     is refund_requested( $paid, $e ), undef, 'with nothing refunded';
 };
 
@@ -321,9 +321,9 @@ subtest 'a booking that ends while its request waits leaves the queue, and the f
     my $family = client($holder);
     $family->get_ok( '/entitlement-refund/' . $run->id . '/await-approval' )->status_is(200);
     $family->post_ok( form_of($family)->attr('action') => form => {} )->status_is(302);
-    $family->get_ok( $family->tx->res->headers->location )->content_like( qr/ended before the studio decided/, 'checking again tells them' );
+    $family->get_ok( $family->tx->res->headers->location )->content_like( qr/ended before the tenant decided/, 'checking again tells them' );
     driven();
-    like Registry::DAO::WorkflowRun->find( $db, { id => $run->id } )->data->{refund_refused}, qr/ended before the studio decided/,
+    like Registry::DAO::WorkflowRun->find( $db, { id => $run->id } )->data->{refund_refused}, qr/ended before the tenant decided/,
         'and the queued job ends the run, refused';
     is refund_requested( $paid, $e ), undef, 'and nothing is refunded';
 };

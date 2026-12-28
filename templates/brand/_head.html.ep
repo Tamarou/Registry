@@ -1,0 +1,17 @@
+%# ABOUTME: The <title> and accent <style> every layout puts in <head>, from the host tenant's brand.
+%# ABOUTME: Included after the stylesheets: the accent sets --color-primary, its dark variant only the dark --color-link.
+% my $brand = brand;
+% my $name  = $brand->{display_name};
+% my $page  = stash('brand_page') // '';
+<title><%= !length $page ? $name : index( $page, $name ) >= 0 ? $page : "$page - $name" %></title>
+% if ( my $accent = $brand->{accent} ) {
+    <style>
+        :root { --color-primary: <%= $accent %>; }
+        [data-theme="dark"], [data-landing-theme="dark"] {
+            --color-primary: <%= $accent %>;
+%   if ( my $dark = $brand->{accent_dark} ) {
+            --color-link: <%= $dark %>;
+%   }
+        }
+    </style>
+% }

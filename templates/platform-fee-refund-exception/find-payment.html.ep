@@ -1,5 +1,6 @@
 %# ABOUTME: platform-fee-refund-exception's first screen: the platform admin names a tenant and one of its refunded payments.
 %# ABOUTME: The step refuses anyone without the operator right, an unknown tenant, and a payment whose fee may not come back.
+% page_requires('operator') if app->renderer->get_helper('page_requires');
 % extends 'layouts/workflow';
 % title 'Return the platform fee';
 % stash description => 'Solo keeps the platform fee on a refund. Return it only when the fault was the platform\'s.';

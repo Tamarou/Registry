@@ -11,6 +11,7 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
     field $id :param :reader;
     field $slug :param :reader;
     field $workflow_id :param :reader;
+    # The column is dropped in a later release. Until then it comes with each row, and nothing uses it.
     field $template_id :param :reader           = undef;
     field $outcome_definition_id :param :reader = undef;
     field $description :param :reader;
@@ -32,6 +33,10 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
     ADJUST { $metadata //= {} }
 
     sub table { 'workflow_steps' }
+
+    # The names that a link to the workflow may give its first step, such as the booking that "Transfer" is about.
+    # Whoever follows a link may not know what is in it, so a step lists only what changes nothing but its own run.
+    method link_may_carry () { return }
     
     method outcome_definition($db) {
         return unless $outcome_definition_id;
@@ -104,6 +109,15 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
     sub create ( $class, $db, $data ) {
         $data->{class} //= $class;
         Registry::DAO::WorkflowStep->refuse_unless_allowed( $data->{class} );
+
+        # metadata is a jsonb mapping. A hashref binds only through -json,
+        # and anything else would store a value no reader expects.
+        if ( defined( my $metadata = $data->{metadata} ) ) {
+            confess sprintf 'step %s: metadata must be a mapping',
+              $data->{slug} // '(unnamed)'
+              unless ref $metadata eq 'HASH';
+            $data = { %$data, metadata => { -json => $metadata } };
+        }
         $class->SUPER::create( $db, $data );
     }
 
@@ -126,11 +140,6 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
         Registry::DAO::WorkflowStep->find( $db, { depends_on => $id } );
     }
 
-    method template ($db) {
-        die "no template set for step $slug ($id)" unless $template_id;
-        return Registry::DAO::Template->find( $db, { id => $template_id } );
-    }
-    
     # Default template data preparation - can be overridden by specific step classes.
     # $params is an optional hashref of query parameters from the request,
     # allowing step classes to load section-specific data for HTMX partial updates.
@@ -151,11 +160,16 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
     # IMPORTANT: a form field that must remain a MAP (hash) must use non-numeric
     # keys such as UUIDs or slugs, because any sub-hash whose keys are all
     # non-negative integers is unconditionally converted to an arrayref.
+    #
+    # A name of more than ten levels stays one flat name, and one of over 1,000
+    # characters is left out: no form of ours has either. Each level is a hash, so
+    # a name of a few megabytes, which anyone may send, would fill the memory, and
+    # a page cannot be shown with a field of such a name.
     method expand_form_params ($form_data) {
         my %out;
-        for my $key ( sort keys %$form_data ) {
+        for my $key ( sort grep { length $_ <= 1_000 } keys %$form_data ) {
             my $val = $form_data->{$key};
-            if ( my ($head, $brackets) = $key =~ /\A([^\[]+)((?:\[[^\]]*\])+)\z/ ) {
+            if ( my ($head, $brackets) = $key =~ /\A([^\[]+)((?:\[[^\]]*\]){1,10})\z/ ) {
                 my @path = ( $head, $brackets =~ /\[([^\]]*)\]/g );
                 my $ref = \%out;
                 while ( @path > 1 ) {
@@ -199,6 +213,7 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
         $json->{description} = $description if $description;
         $json->{label} = $label if $label;
         $json->{class} = $class if $class;
+        $json->{metadata} = _yaml_values($metadata) if %$metadata;
         
         # Get outcome definition information if it exists
         if ($outcome_definition_id) {
@@ -211,15 +226,15 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
         return $json;
     }
 
-    method set_template ( $db, $template_id ) {
-        $template_id = $template_id->id
-          if $template_id isa Registry::DAO::Template;
-        $db = $db->db if $db isa Registry::DAO;
-        $db->update(
-            $self->table,
-            { template_id => $template_id },
-            { id          => $id }
-        );
+    # jsonb decodes true and false to JSON::PP::Boolean objects, which YAML
+    # dumps as tagged Perl objects; the file says true and false.
+    sub _yaml_values ($value) {
+        return { map { $_ => _yaml_values( $value->{$_} ) } keys %$value }
+          if ref $value eq 'HASH';
+        return [ map { _yaml_values($_) } @$value ] if ref $value eq 'ARRAY';
+        return $value ? builtin::true : builtin::false
+          if ref $value && $value isa JSON::PP::Boolean;
+        return $value;
     }
 
     method workflow ($db) {

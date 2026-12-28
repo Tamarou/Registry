@@ -6,9 +6,11 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
     no warnings 'experimental::builtin';
     use Mojo::JSON qw(decode_json);
     use Carp qw(croak);
+    use Mojo::File ();
     use Registry::DAO::Resource;
     use Registry::DAO::Offer;
     use Registry::DAO::Entitlement;
+    use Registry::Theme;
 
 
     field $id :param :reader;
@@ -22,11 +24,39 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
     field $roles :param :reader = undef;
     field $public :param :reader = 0;
 
+    # A registry resource the running tenant must hold (Tenant->holds), or undef for no requirement.
+    field $requires_holding :param :reader = undef;
+
     # The tenant slug that wrote it ('registry' is the platform), and when it was switched off.
     field $authored_by :param :reader;
     field $disabled_at :param :reader = undef;
 
+    # Whether it is background, when the query that found it answered that too (find_for_gate).
+    field $is_background :param(background) = undef;
+
     sub table { 'workflows' }
+
+    # The first-step metadata keys that make a workflow a home (set_home, home_of).
+    our @HOME_KEYS = qw( home_for home_rank menu );
+
+    # Found as this file is loaded, while a relative path to it still leads here.
+    my $TEMPLATES = Mojo::File::curfile->dirname->dirname->dirname->dirname->child('templates');
+    my %SHIPPED;    # the first part of each shipped file's name, read once for each %where
+
+    # Whether Registry ships anything at $slug: a page of a theme (<slug>/...), a folder of
+    # templates/, or a workflow of registry's, which can outlive its file.
+    # %where is what Registry::Theme takes. $slug was typed by a person, so it is only compared.
+    sub shipped_slug ( $class, $db, $slug, %where ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $files = $SHIPPED{ join "\0", map { $_, $where{$_} // '' } sort keys %where } //= do {
+            my @folders = $TEMPLATES->list( { dir => 1 } )->grep( sub {-d} )->map('basename')->each;
+            # When templates/ is missing or cannot be read it lists nothing, which would free every slug.
+            die "Cannot read the shipped templates in $TEMPLATES\n" unless @folders;
+            +{ map { $_ => 1 } @folders, map {m{\A([^/]+)}} Registry::Theme->shipped_page_names(%where) };
+        };
+        return 1 if $files->{ $slug // '' };
+        return $db->query( 'SELECT EXISTS (SELECT 1 FROM registry.workflows WHERE slug = ?)', $slug )->array->[0];
+    }
 
     # Every workflow in $schema (already quoted), as rows of id, slug,
     # first_step, roles and public (Registry::WorkflowDivergence).
@@ -34,21 +64,143 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
         return $db->query("SELECT id, slug, first_step, roles, public, authored_by FROM $schema.workflows")->hashes->each;
     }
 
-    # Every workflow step in $schema (already quoted), by slug, as rows with
-    # its template's name and content.
+    # Every workflow step in $schema (already quoted), by slug, as rows of id,
+    # workflow_id, slug, depends_on and class.
     sub step_rows_in_schema ( $class, $db, $schema ) {
-        return $db->query( qq{
-            SELECT s.id, s.workflow_id, s.slug, s.depends_on, s.class,
-                   t.name AS template, t.content
-              FROM $schema.workflow_steps s
-              LEFT JOIN $schema.templates t ON t.id = s.template_id
-             ORDER BY s.slug
-        } )->hashes->each;
+        return $db->query("SELECT id, workflow_id, slug, depends_on, class FROM $schema.workflow_steps ORDER BY slug")->hashes->each;
+    }
+
+    # The workflows in the schema $db is on whose first step's metadata claims $role as a home:
+    # home_for is a list naming it. Ordered by home_rank, lowest first, then slug; a missing or
+    # non-numeric rank sorts after every ranked home, and a home_for that is not a list claims
+    # nothing. Whether the requester may start one is the caller's question (may_start_workflow).
+    sub homes_for_role ( $class, $db, $role ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return () unless defined $role && length $role;
+        return $db->query( q{
+            SELECT w.*
+              FROM workflows w
+              JOIN workflow_steps s ON s.workflow_id = w.id AND s.slug = w.first_step
+             WHERE jsonb_typeof(s.metadata -> 'home_for') = 'array'
+               AND s.metadata -> 'home_for' @> jsonb_build_array(?::text)
+             ORDER BY CASE WHEN jsonb_typeof(s.metadata -> 'home_rank') = 'number'
+                           THEN (s.metadata ->> 'home_rank')::numeric END NULLS LAST,
+                      w.slug
+        }, $role )->expand->hashes->map( sub { $class->new( $_->%* ) } )->to_array->@*;
+    }
+
+    # The home keys of $slug's first step's metadata (home_for, home_rank, menu, those present),
+    # in the schema $db is on; undef when the schema has no workflow $slug.
+    sub home_of ( $class, $db, $slug ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $row = $db->query( q{
+            SELECT COALESCE(s.metadata, '{}'::jsonb) AS metadata
+              FROM workflows w
+              LEFT JOIN workflow_steps s ON s.workflow_id = w.id AND s.slug = w.first_step
+             WHERE w.slug = ?
+        }, $slug )->expand->hash or return;
+        my $metadata = ref $row->{metadata} eq 'HASH' ? $row->{metadata} : {};
+        return { map { exists $metadata->{$_} ? ( $_ => $metadata->{$_} ) : () } @HOME_KEYS };
+    }
+
+    # True when this workflow's first step's metadata has background: true (the JSON true, nothing
+    # else): a run no person starts or steps through, which its job or endpoint starts directly.
+    # A workflow find_for_gate found already knows, and asks nothing.
+    method background ($db) {
+        return $is_background ? 1 : 0 if defined $is_background;
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            SELECT EXISTS (SELECT 1 FROM workflow_steps s
+                            WHERE s.workflow_id = ? AND s.slug = ? AND s.metadata -> 'background' = 'true'::jsonb)
+        }, $id, $first_step // '' )->array->[0] ? 1 : 0;
+    }
+
+    # The workflow $slug in the schema $db is on, or undef, with background (above) answered by the
+    # same query: the run gate (may_start_workflow) asks both of every menu entry on every page.
+    sub find_for_gate ( $class, $db, $slug ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $row = $db->query( q{
+            SELECT w.*,
+                   EXISTS (SELECT 1 FROM workflow_steps s
+                            WHERE s.workflow_id = w.id AND s.slug = w.first_step
+                              AND s.metadata -> 'background' = 'true'::jsonb) AS background
+              FROM workflows w
+             WHERE w.slug = ?
+        }, $slug )->expand->hash or return undef;
+        return $class->new( $row->%* );
+    }
+
+    # Dies with the reason unless $home is a valid home for the schema $db is on:
+    # { home_for => [roles], home_rank => integer, menu => [ { slug, label, group? } ] },
+    # home_for required. A menu entry names a workflow of this schema by slug, with a text
+    # label and an optional text group, and nothing else, so configuration arranges and never
+    # grants or injects markup. Every home, operator-set or shipped, is held to this rule.
+    sub validate_home ( $class, $db, $home ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $is_text = sub ($v) { defined $v && !ref $v && builtin::created_as_string($v) && $v =~ /\S/ };
+
+        die "home must be a mapping\n" unless ref $home eq 'HASH';
+        my %own = map { $_ => 1 } @HOME_KEYS;
+        $own{$_} or die "home takes no key: $_\n" for sort keys %$home;
+
+        my $roles = $home->{home_for};
+        die "home_for must be a list of roles\n" unless ref $roles eq 'ARRAY';
+        require Registry::DAO::User;
+        my %known = map { $_ => 1 } @Registry::DAO::User::USER_TYPES;
+        for my $role (@$roles) {
+            die sprintf "unknown role %s\n", $is_text->($role) ? $role : '(not text)' unless $is_text->($role) && $known{$role};
+        }
+
+        if ( exists $home->{home_rank} ) {
+            my $rank = $home->{home_rank};
+            die "home_rank must be an integer\n"
+              unless defined $rank && !ref $rank && builtin::created_as_number($rank) && $rank == int $rank;
+        }
+
+        if ( exists $home->{menu} ) {
+            my $menu = $home->{menu};
+            die "menu must be a list\n" unless ref $menu eq 'ARRAY';
+            my %entry_key = map { $_ => 1 } qw( slug label group );
+            for my $entry (@$menu) {
+                die "menu entry must be a mapping\n" unless ref $entry eq 'HASH';
+                $entry_key{$_} or die "menu entry takes no key: $_\n" for sort keys %$entry;
+                my $target = $entry->{slug};
+                die sprintf "menu entry is not a workflow slug: %s\n", $target // '(none)'
+                  unless defined $target && !ref $target && $target =~ /\A[a-z0-9][a-z0-9_-]*\z/;
+                die "menu entry $target: label must be text\n" unless $is_text->( $entry->{label} );
+                die "menu entry $target: group must be text\n"
+                  if exists $entry->{group} && !$is_text->( $entry->{group} );
+                $db->select( 'workflows', 'id', { slug => $target } )->rows
+                  or die "menu entry names no workflow here: $target\n";
+            }
+        }
+        return;
+    }
+
+    # Make $slug, in the schema $db is on, the home $home describes (validate_home). The home
+    # keys replace those on the first step's metadata, an omitted one removed; every other
+    # key stays. Refuses (dies) with the reason and writes nothing on any fault.
+    # Returns the first step's metadata as stored.
+    sub set_home ( $class, $db, $slug, $home ) {
+        $db = $db->db if $db isa Registry::DAO;
+        $class->validate_home( $db, $home );
+
+        # One statement: the step is written whole or not at all.
+        my $stored = $db->query( q{
+            UPDATE workflow_steps s
+               SET metadata = (CASE WHEN jsonb_typeof(s.metadata) = 'object' THEN s.metadata ELSE '{}'::jsonb END
+                               - 'home_for' - 'home_rank' - 'menu') || ?::jsonb
+              FROM workflows w
+             WHERE w.id = s.workflow_id AND s.slug = w.first_step AND w.slug = ?
+         RETURNING s.metadata
+        }, { json => { map { $_ => $home->{$_} } grep { exists $home->{$_} } @HOME_KEYS } }, $slug )->expand->hash;
+        die "no workflow here: $slug\n" unless $stored;
+        return $stored->{metadata};
     }
 
     sub create ( $class, $db, $data ) {
         $db = $db->db if $db isa Registry::DAO;
-        
+
         my %data =
           $db->insert( $class->table, $data, { returning => '*' } )->hash->%*;
 
@@ -75,7 +227,7 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
             per_booking_cap      => 1,
             conditions           => [ { kind => 'holder_is_offerer' } ],
             payment_plans        => [ { id => 'one_time', kind => 'one_time' } ],
-            policies             => { refund => { kind => 'none' } },
+            policies             => { refund => { kind => 'none' }, expiry => { kind => 'never' } },
             meters               => [ { meter_key => 'workflow_runs', unit_price_cents => 0, currency => 'usd' } ],
         } )->publish($db);
         my $entitlement = Registry::DAO::Entitlement->create( $db, {
@@ -135,6 +287,16 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
             }
         }
         return ( undef, $spent ? 'allowance_spent' : 'no_right' );
+    }
+
+    # The slug of the workflow that $tenant, whose schema $db is on, serves at /: the first of these that is installed,
+    # enabled, and one it can run (can_run, as a visitor would, or as %runner (started_by, user_id) says), or undef.
+    sub storefront ( $class, $db, $tenant, %runner ) {
+        for my $slug (qw( registry-storefront tenant-storefront )) {
+            my $workflow = $class->find( $db, { slug => $slug } ) or next;
+            return $slug if ( $class->can_run( $db, $workflow, { %runner, tenant_id => $tenant->id } ) )[0];
+        }
+        return undef;
     }
 
     method first_step_slug ($db) {
@@ -215,6 +377,7 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
 
         $workflow->{roles}  = $roles if $roles;
         $workflow->{public} = builtin::true if $public;
+        $workflow->{requires_holding} = $requires_holding if defined $requires_holding;
 
 
         # Start with the first step and traverse
@@ -261,6 +424,26 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
             require Registry::DAO::User;
             my %known = map { $_ => 1 } @Registry::DAO::User::USER_TYPES;
             $known{$_} or die "$data->{slug}: unknown role $_\n" for @$roles;
+        }
+
+        # One registry resource, named exactly: a typo or a case variant would
+        # store a requirement no tenant meets, and an empty one must never read
+        # as "no requirement". Absent is no requirement.
+        if ( exists $data->{requires_holding} ) {
+            my $held = $data->{requires_holding};
+            die "$data->{slug}: requires_holding must name one resource\n"
+              unless defined $held && !ref $held && length $held;
+            Registry::DAO::Resource->in_registry( $db, $held )
+              or die "$data->{slug}: requires_holding names no resource: $held\n";
+        }
+
+        # A step's metadata is a mapping (WorkflowStep->create stores it as a
+        # jsonb object); refused here, where the workflow can be named.
+        for my $step (@$steps) {
+            next unless defined $step->{metadata};
+            die sprintf "%s: step %s: metadata must be a mapping\n",
+              $data->{slug}, $step->{slug} // '(unnamed)'
+              unless ref $step->{metadata} eq 'HASH';
         }
 
         if ( my $workflow =

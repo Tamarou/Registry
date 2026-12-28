@@ -28,16 +28,36 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
         $self->render(template => 'admin-dashboard/program_overview', layout => undef);
     }
 
-    # Today's events with attendance (HTMX endpoint)
+    # The day's events with attendance (HTMX endpoint). An admin sees every event on the date;
+    # staff see their own, and their own for the week after it, as the teacher page showed them.
     method todays_events () {
         my $dao = $self->dao($self->stash('tenant'));
-        my $date = $self->param('date') || DateTime->now->ymd; # YYYY-MM-DD format
+        # YYYY-MM-DD; anything that is not a calendar date asks for today.
+        my $day = eval {
+            my ( $y, $m, $d ) = ( $self->param('date') // '' ) =~ /\A(\d{4})-(\d\d)-(\d\d)\z/ or die;
+            DateTime->new( year => $y, month => $m, day => $d );
+        } // DateTime->now;
+        my $date = $day->ymd;
 
         require Registry::DAO::Event;
-        my $events = Registry::DAO::Event->get_events_for_date($dao->db, $date);
+        my %own   = $self->has_role('admin') ? () : ( teacher_id => $self->stash('current_user')->{id} );
+        my $events = Registry::DAO::Event->get_events_for_date( $dao->db, $date, %own );
+        my $week   = %own
+            ? Registry::DAO::Event->get_events_for_date( $dao->db, $day->clone->add( days => 1 )->ymd,
+                %own, to => $day->clone->add( days => 7 )->ymd )
+            : undef;
 
-        $self->stash(events => $events, selected_date => $date);
+        $self->stash( events => $events, selected_date => $date, week_ahead => $week );
         $self->render(template => 'admin-dashboard/todays_events', layout => undef);
+    }
+
+    # The home's messages panel (HTMX endpoint): the signed-in member's own unread count and most
+    # recent messages in this tenant.
+    method messages () {
+        require Registry::DAO::Message;
+        my $summary = Registry::DAO::Message->inbox_summary( $self->dao( $self->stash('tenant') )->db,
+            $self->stash('current_user')->{id} );
+        $self->render( template => 'admin-dashboard/messages', layout => undef, %$summary );
     }
 
     # Waitlist management data (HTMX endpoint)
@@ -58,7 +78,7 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
     # their place, so the debt has to be somewhere she will see it. Without this
     # the policy is just "do nothing", and the money quietly goes uncollected.
     method outstanding_instalments () {
-        return $self->render( text => 'Forbidden', status => 403 ) unless $self->_can_see_finances;
+        return $self->render_forbidden unless $self->_can_see_finances;
         my $dao = $self->dao($self->stash('tenant'));
 
         require Registry::DAO::AdminDashboard;
@@ -156,7 +176,7 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
         }
         catch ($e) {
             $self->flash(error => "Export failed: $e");
-            return $self->redirect_to('admin_dashboard');
+            return $self->redirect_to('/admin-dashboard');
         }
     }
 
@@ -371,12 +391,12 @@ class Registry::Controller::AdminDashboard :isa(Registry::Controller) {
                 my $tenant = Registry::DAO::Tenant->find( $db, { slug => $self->tenant } );
 
                 unless ( $tenant && $tenant->stripe_connect_ready ) {
-                    # Name the door: the onboarding screen is /admin/billing (#439).
+                    # Name the door: the onboarding screen is the payments page (#439).
                     return $self->render(
                         json => {
                             error => 'this organization must finish Stripe Connect '
                                    . 'onboarding before publishing a paid session',
-                            action_url   => $self->url_for('admin_billing')->to_string,
+                            action_url   => '/offer-publishing',
                             action_label => 'Set up payments',
                         },
                         status => 409,

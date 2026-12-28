@@ -1,12 +1,14 @@
 %# ABOUTME: Login page: a magic link by email, or a passkey where the browser supports them.
 %# ABOUTME: Posts to /auth/magic/request; the passkey button signs in through /auth/webauthn/auth/* and follows its redirect.
-% layout 'default';
+% layout 'app';
 % title 'Sign In';
+
+<h1><%= title %></h1>
 
 <div class="card">
     <p>Enter your email address and we will send you a magic link to sign in.</p>
 
-    <form method="POST" action="/auth/magic/request">
+    <form method="POST" action="/auth/magic/request" data-send-once="Sending…">
         <div class="form-group">
             <label for="email">Email address</label>
             <input type="email" id="email" name="email" required
@@ -15,65 +17,14 @@
         <button type="submit" class="btn btn-primary">Send Magic Link</button>
     </form>
 
-    <div id="passkey-section" style="display:none;">
+    <div id="passkey-section" class="stack" style="display:none;">
         <hr>
-        <p>Or sign in with a passkey:</p>
-        <button id="passkey-login-btn" type="button" class="btn btn-secondary">Sign in with Passkey</button>
+        <p>Or use Face ID, a fingerprint or a passkey you have added. You do not need your email address.</p>
+        <button id="passkey-login-btn" type="button" class="btn btn-secondary btn-wrap">Sign in with Face ID, fingerprint or passkey</button>
         <p id="passkey-login-message" role="status"></p>
+        <p>No passkey yet? Sign in by email first, then choose <a href="/auth/register-passkey">Add a passkey</a> in the menu.</p>
     </div>
 </div>
 
-<script>
-    (function () {
-        if (!window.PublicKeyCredential) return;
-        document.getElementById('passkey-section').style.display = 'block';
-
-        // The server speaks base64url; the browser's credential API speaks bytes.
-        function b64urlToBuf(s) {
-            var b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4));
-            return Uint8Array.from(b, function (c) { return c.charCodeAt(0); }).buffer;
-        }
-        function bufToB64url(buf) {
-            var s = String.fromCharCode.apply(null, new Uint8Array(buf));
-            return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-        }
-        async function postJson(url, body) {
-            var res = await fetch(url, {
-                method: 'POST', credentials: 'same-origin',
-                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-                body: JSON.stringify(body || {})
-            });
-            var json = await res.json().catch(function () { return {}; });
-            if (!res.ok) throw new Error(json.error || 'The server refused the request.');
-            return json;
-        }
-
-        var msgEl = document.getElementById('passkey-login-message');
-        document.getElementById('passkey-login-btn').addEventListener('click', async function () {
-            var email = document.getElementById('email').value.trim();
-            if (!email) {
-                msgEl.textContent = 'Enter your email address first.';
-                return;
-            }
-            msgEl.textContent = '';
-            try {
-                var options = await postJson('/auth/webauthn/auth/begin', { email: email });
-                options.challenge = b64urlToBuf(options.challenge);
-                (options.allowCredentials || []).forEach(function (c) { c.id = b64urlToBuf(c.id); });
-                var cred = await navigator.credentials.get({ publicKey: options });
-                var response = {
-                    clientDataJSON: bufToB64url(cred.response.clientDataJSON),
-                    authenticatorData: bufToB64url(cred.response.authenticatorData),
-                    signature: bufToB64url(cred.response.signature)
-                };
-                if (cred.response.userHandle) response.userHandle = bufToB64url(cred.response.userHandle);
-                var done = await postJson('/auth/webauthn/auth/complete', {
-                    id: cred.id, rawId: bufToB64url(cred.rawId), type: cred.type, response: response
-                });
-                window.location.assign(done.redirect_to || '/');
-            } catch (e) {
-                msgEl.textContent = 'Could not sign in with a passkey: ' + e.message;
-            }
-        });
-    })();
-</script>
+<script src="<%= static_url %>/js/send-once.js"></script>
+<script src="<%= static_url %>/js/pages/passkeys.js"></script>

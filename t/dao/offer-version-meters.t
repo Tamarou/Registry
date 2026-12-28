@@ -158,7 +158,7 @@ subtest 'holder_has_verified_domain' => sub {
     throws_ok { draft_with( conditions => [ { %$c, domain => 'x' } ] ) } qr/malformed/, 'it takes no fields';
     my $v = draft_with( conditions => [$c] );
     is_deeply $v->unmet_conditions( $db, { at => '2026-01-01T00:00:00Z', holder_tenant_id => $pending->id } ),
-        ['This is for a studio with a verified domain.'], 'its sentence';
+        ['This is for a tenant with a verified domain.'], 'its sentence';
     is_deeply $v->unmet_conditions( $db, { at => '2030-01-01T00:00:00Z', holder_tenant_id => $verified->id } ), [], 'met';
 };
 

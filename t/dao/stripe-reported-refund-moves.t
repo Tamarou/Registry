@@ -216,7 +216,7 @@ subtest 'stripe refunds apply regardless of policy once' => sub {
         'and nothing is queued to charge or refund through Stripe';
 };
 
-subtest 'entitlement-stripe-move admits admin and refuses staff' => sub {
+subtest 'entitlement-stripe-move is background: 404 to admin and staff' => sub {
     my sub a_user ( $name, $role ) {
         my $user = Test::Registry::Fixtures::create_user( $dao,
             { username => "${name}_$$", name => $name, email => "${name}_$$\@srm.test", user_type => $role } );
@@ -229,10 +229,10 @@ subtest 'entitlement-stripe-move admits admin and refuses staff' => sub {
         $db->query( q{SELECT count(*) FROM workflow_runs r JOIN workflows w ON w.id = r.workflow_id
                        WHERE w.slug = 'entitlement-stripe-move'} )->array->[0];
     }
-    a_user( 'srm_gate_admin', 'admin' )->get_ok('/entitlement-stripe-move')->status_is(200);
     my $before = runs();
-    a_user( 'srm_gate_staff', 'staff' )->get_ok('/entitlement-stripe-move')->status_is(403);
-    is runs(), $before, 'no run is created for staff';
+    a_user( 'srm_gate_admin', 'admin' )->get_ok('/entitlement-stripe-move')->status_is(404);
+    a_user( 'srm_gate_staff', 'staff' )->get_ok('/entitlement-stripe-move')->status_is(404);
+    is runs(), $before, 'no run is created for either';
 };
 
 sub records ($e) {

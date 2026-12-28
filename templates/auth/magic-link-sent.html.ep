@@ -1,82 +1,39 @@
-%# ABOUTME: Confirmation page shown after a magic link login request.
-%# ABOUTME: Displays the same message regardless of whether the email matched a user.
-% layout 'default';
+%# ABOUTME: The page after asking for a sign-in mail, with a box for the code in it; and after an account was made, without one.
+%# ABOUTME: Says the same whether or not the address has an account, and works without JavaScript.
+% layout 'app';
 % title 'Check Your Email';
 
-<div class="card">
-    <div id="poll-target" data-token-hash="<%= stash('token_hash') // '' %>">
-        <p>If an account exists for that email address, we have sent a magic link.
-           Please check your email and click the link to sign in.</p>
-        <p>The link will expire shortly.</p>
-        <p><a href="/auth/login">Back to sign in</a></p>
-    </div>
+<h1><%= title %></h1>
 
-    <%# Hidden form so the after_render hook injects a CSRF token we can read from JS %>
-    <form id="poll-form" style="display:none"></form>
+<div class="card">
+% if (stash('takes_code')) {
+    <p>If an account exists for that email address, we have sent it a mail with a Sign In button and a 6-digit code.</p>
+
+    <h2>Sign in here</h2>
+%   my $error = stash('code_error');
+%   if ($error) {
+    <p class="alert alert-error" role="alert" id="code-error"><%= $error %></p>
+%   }
+    <form method="post" action="/auth/magic/code" data-send-once="Signing in…">
+        <div class="form-group">
+            <label for="code">Code from the mail</label>
+            <input type="text" id="code" name="code" required inputmode="numeric" autocomplete="one-time-code"<% if ($error) { %> aria-describedby="code-error" aria-invalid="true"<% } %>>
+        </div>
+        <button type="submit" class="btn btn-primary">Sign in</button>
+    </form>
+
+    <h2>Sign in on another device</h2>
+    <p>The Sign In button in the mail works too, also when the code does not. It signs in the device you read the mail on.</p>
+    <p><a href="/auth/login">Ask for a new mail</a></p>
+% } else {
+    <p>If an account exists for that email address, we have sent it a mail.
+       Press the Sign In button in it to sign in.</p>
+    <p>The button works for a short time only.</p>
+    <p><a href="/auth/login">Back to sign in</a></p>
+% }
 </div>
 
-<script>
-(function () {
-    var target = document.getElementById('poll-target');
-    var hash = target ? target.dataset.tokenHash : '';
-    if (!hash) return;
-
-    var POLL_INTERVAL_MS  = 2000;
-    var MAX_POLL_MS       = 30 * 60 * 1000; // 30 minutes
-    var startedAt         = Date.now();
-    var intervalId        = null;
-
-    function csrfToken() {
-        var input = document.querySelector('#poll-form input[name="csrf_token"]');
-        return input ? input.value : '';
-    }
-
-    function stopPolling() {
-        if (intervalId !== null) {
-            clearInterval(intervalId);
-            intervalId = null;
-        }
-    }
-
-    function poll() {
-        if (Date.now() - startedAt > MAX_POLL_MS) {
-            stopPolling();
-            return;
-        }
-
-        fetch('/auth/magic/poll/' + hash, { credentials: 'same-origin' })
-            .then(function (res) { return res.json(); })
-            .then(function (data) {
-                var status = data.status;
-                if (status === 'verified') {
-                    stopPolling();
-                    complete();
-                } else if (status === 'consumed' || status === 'not_found') {
-                    stopPolling();
-                }
-                // 'pending' -- keep polling
-            })
-            .catch(function (err) {
-                console.error('Magic link poll error:', err);
-                // Continue polling on transient network errors
-            });
-    }
-
-    function complete() {
-        var form = document.createElement('form');
-        form.method = 'POST';
-        form.action = '/auth/magic/poll/' + hash + '/complete';
-
-        var csrf = document.createElement('input');
-        csrf.type  = 'hidden';
-        csrf.name  = 'csrf_token';
-        csrf.value = csrfToken();
-        form.appendChild(csrf);
-
-        document.body.appendChild(form);
-        form.submit();
-    }
-
-    intervalId = setInterval(poll, POLL_INTERVAL_MS);
-}());
-</script>
+% content_for javascript => begin
+<script src="<%= static_url %>/js/send-once.js"></script>
+<script src="<%= static_url %>/js/passkey-offer.js"></script>
+% end

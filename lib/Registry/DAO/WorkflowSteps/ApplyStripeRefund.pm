@@ -79,7 +79,7 @@ class Registry::DAO::WorkflowSteps::ApplyStripeRefund :isa(Registry::DAO::Workfl
             Registry::DAO::Entitlement->restore_after_failed_refund( $db, $refund->{id}, $undone );
             Registry::DAO::Notification->alert_admins( $db, 'A refund Registry counted as made has failed',
                 sprintf( 'Stripe says refund %s of %d cents is %s, so it is no longer counted as paid back to the %d booking(s) it was recorded against. '
-                    . 'Check the charge in the studio\'s Stripe dashboard.', $refund->{id}, $refund->{amount} // 0, $refund->{status}, scalar @$undone ),
+                    . 'Check the charge in the tenant\'s Stripe dashboard.', $refund->{id}, $refund->{amount} // 0, $refund->{status}, scalar @$undone ),
                 { refund_id => $refund->{id} } ) if @$undone;
             return;
         }

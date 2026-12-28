@@ -1,8 +1,9 @@
 // ABOUTME: Morgan's user journey: sign up, build a program, publish it, see it on the storefront.
 // ABOUTME: Self-sufficient -- starts from nothing and ends where a parent can find her work.
 const { test, expect } = require('./fixtures/base');
+const { captureScreens } = require('./fixtures/screens');
 const {
-  loginToken, queryJson, execSql, loginWithToken, daysFromNow, priceSession } = require('./journey_helpers');
+  loginToken, queryJson, execSql, loginWithToken, daysFromNow, priceSession, signUpTenant } = require('./journey_helpers');
 
 // Serial and ordered: Morgan cannot build a program before she has a tenant to
 // build it in. The relay is within one persona now, not across three.
@@ -44,75 +45,19 @@ test.describe.configure({ mode: 'serial', timeout: 300000 });
 const RUN = String(Date.now());
 const state = {
   orgName: `Morgan Arts ${RUN}`,
-  morganUsername: `morgan_${RUN}`, morganEmail: `morgan_${RUN}@test.com`,
-  amaraUsername: `amara_${RUN}`,   amaraEmail: `amara_${RUN}@test.com`,
+  adminName: 'Morgan Admin', adminUsername: `morgan_${RUN}`, adminEmail: `morgan_${RUN}@test.com`,
+  staffName: 'Amara Teacher', staffEmail: `amara_${RUN}@test.com`,
 };
 
 test.describe('Morgan: from signup to a program a parent can find', () => {
-  test('Morgan signs up and her tenant is provisioned', async ({ registryPage, testDB }) => {
+  test('Morgan signs up and her tenant is provisioned', { tag: ['@journey:tenant-signup'] }, async ({ registryPage, testDB }, testInfo) => {
     // Clear session so we always get a fresh workflow run
     await registryPage.context().clearCookies();
 
-    // ----------------------------------------------------------------
-    // Landing step
-    // ----------------------------------------------------------------
-    await registryPage.goto('/tenant-signup');
-    await registryPage.waitForLoadState('networkidle');
-    await registryPage.click('button[type="submit"]');
-    await registryPage.waitForLoadState('networkidle');
-
-    // ----------------------------------------------------------------
-    // Profile step
-    // ----------------------------------------------------------------
-    await expect(registryPage.locator('input[name="name"]')).toBeVisible({ timeout: 5000 });
-    await registryPage.fill('input[name="name"]', state.orgName);
-    await registryPage.fill('input[name="billing_email"]', state.morganEmail);
-    await registryPage.click('button[type="submit"]');
-    await registryPage.waitForLoadState('networkidle');
-
-    // ----------------------------------------------------------------
-    // Users step — fill Morgan's admin account and invite Amara as staff
-    // ----------------------------------------------------------------
-    await expect(registryPage.locator('input[name="admin_name"]')).toBeVisible({ timeout: 5000 });
-    await registryPage.fill('input[name="admin_name"]', 'Morgan Admin');
-    await registryPage.fill('input[name="admin_email"]', state.morganEmail);
-    await registryPage.fill('input[name="admin_username"]', state.morganUsername);
-
-    // Click "Add Team Member" to inject the dynamic card for Amara
-    await registryPage.click('#add-member-btn');
-    await registryPage.waitForTimeout(300); // let JS render the card
-
-    // Fill the dynamically-inserted first team member card (index 0)
-    await registryPage.fill('input[name="team_members[0][name]"]', 'Amara Teacher');
-    await registryPage.fill('input[name="team_members[0][email]"]', state.amaraEmail);
-    // Role select defaults to "staff"; ensure it is set explicitly
-    await registryPage.selectOption('select[name="team_members[0][user_type]"]', 'staff');
-
-    await registryPage.click('button[type="submit"]');
-    await registryPage.waitForLoadState('networkidle');
-
-    // ----------------------------------------------------------------
-    // Review step — the last page. The sentence beside the button says pressing it
-    // accepts the terms, and the button provisions: nobody picks a plan and nobody is asked for a card.
-    // ----------------------------------------------------------------
-    await expect(registryPage.locator('.form-actions .terms-text')).toContainText('you agree to the Terms of Service', { timeout: 5000 });
-    const proceedBtn = registryPage.locator('#create-studio');
-    await expect(proceedBtn).toBeEnabled({ timeout: 5000 });
-    await proceedBtn.click();
-    await registryPage.waitForLoadState('networkidle', { timeout: 15000 });
-
-    // ----------------------------------------------------------------
-    // Completion — assert welcome page rendered
-    // ----------------------------------------------------------------
-    await expect(registryPage.locator('body')).not.toContainText('Internal Server Error');
-    await expect(registryPage.locator('body')).toContainText(/your studio is live/i, { timeout: 10000 });
-
-    // ----------------------------------------------------------------
-    // Capture state.slug from the DB (do not derive in JS)
-    // ----------------------------------------------------------------
-    const slugRows = queryJson(testDB, 'registry', 'SELECT slug FROM tenants WHERE name = ?', state.orgName);
-    expect(slugRows.length, 'tenant row exists in registry.tenants').toBeGreaterThan(0);
-    state.slug = slugRows[0].slug;
+    // Morgan signs up as admin with Amara invited as staff, capturing each screen.
+    await signUpTenant(registryPage, testDB, state, {
+      onStep: (step) => captureScreens(registryPage, `tenant-signup/${step}`, testInfo),
+    });
 
     // Slug must be subdomain-routable: lowercase letters/digits/underscores, starts with a letter
     expect(state.slug, 'slug matches /^[a-z][a-z0-9_]+$/').toMatch(/^[a-z][a-z0-9_]+$/);
@@ -120,13 +65,10 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     // ----------------------------------------------------------------
     // Amara-in-tenant gate: Amara must exist in the tenant schema
     // ----------------------------------------------------------------
-    const staffRows = queryJson(testDB, state.slug, 'SELECT id FROM users WHERE user_type = ?', 'staff');
-    expect(staffRows.length, 'at least one staff user in tenant schema').toBeGreaterThan(0);
-    state.amaraId = staffRows[0].id;
-
-    const adminRows = queryJson(testDB, state.slug, 'SELECT id FROM users WHERE user_type = ?', 'admin');
-    expect(adminRows.length, 'at least one admin user in tenant schema').toBeGreaterThan(0);
-    state.morganId = adminRows[0].id;
+    expect(state.staffId, 'a staff user in the tenant schema').toBeTruthy();
+    state.amaraId = state.staffId;
+    expect(state.adminId, 'an admin user in the tenant schema').toBeTruthy();
+    state.morganId = state.adminId;
 
     // ----------------------------------------------------------------
     // Workflows gate: tenant schema must include the workflows later legs need
@@ -141,7 +83,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
   // ==========================================================================
   // Leg 1: Morgan builds and publishes a paid program in her tenant
   // ==========================================================================
-  test('Morgan creates a program, assigns staff, publishes, and the storefront shows it', async ({ page, testDB }) => {
+  test('Morgan creates a program, assigns staff, publishes, and the storefront shows it', { tag: ['@journey:program-creation', '@journey:location-management', '@journey:session-setup', '@journey:program-location-assignment'] }, async ({ page, testDB }, testInfo) => {
     const SUB = `http://${state.slug}.localhost:3001`;
 
     // -----------------------------------------------------------------------
@@ -150,13 +92,14 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     const morganToken = loginToken(testDB, state.slug, state.morganId);
     await loginWithToken(page, morganToken, SUB);
     // After consuming the magic link the auth controller redirects to '/'.
-    // Navigate to /admin/dashboard explicitly to confirm the session is live.
-    await page.goto(`${SUB}/admin/dashboard`);
+    // Navigate to /admin-dashboard explicitly to confirm the session is live.
+    await page.goto(`${SUB}/admin-dashboard`);
     await page.waitForLoadState('networkidle');
     await expect(page.locator('body')).not.toContainText('Internal Server Error');
     await expect(page.locator('body')).not.toContainText('An Error Occurred');
     // Confirm this is an authenticated admin page
     await expect(page.locator('meta[name="csrf-token"]')).toBeAttached();
+    await captureScreens(page, 'admin-dashboard/overview-new-tenant', testInfo);
 
     // -----------------------------------------------------------------------
     // Step 1: Create program via program-creation workflow
@@ -166,6 +109,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     await page.goto(`${SUB}/program-creation`);
     await page.waitForLoadState('networkidle');
     await expect(page.locator('h2')).toContainText('Create New Program');
+    await captureScreens(page, 'program-creation/program-type-selection', testInfo);
 
     // Step 1a: program-type-selection
     const radio = page.locator('input[name="program_type_slug"][value="afterschool"]');
@@ -174,6 +118,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     await page.locator('button[type="submit"]').click();
     await page.waitForLoadState('networkidle');
     await expect(page).toHaveURL(/curriculum-details/);
+    await captureScreens(page, 'program-creation/curriculum-details', testInfo);
 
     // Step 1b: curriculum-details. Morgan's first stated goal is programmes that
     // "meet educational standards and students' needs", and the pedagogy fields
@@ -192,6 +137,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     await page.locator('button[type="submit"]').click();
     await page.waitForLoadState('networkidle');
     await expect(page).toHaveURL(/requirements-and-patterns/);
+    await captureScreens(page, 'program-creation/requirements-and-patterns', testInfo);
 
     // Step 1c: requirements-and-patterns. Every field is optional, which is why
     // this screen used to be submitted untouched. Each value below differs from
@@ -208,12 +154,14 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     await page.locator('button[type="submit"]').click();
     await page.waitForLoadState('networkidle');
     await expect(page).toHaveURL(/review-and-create/);
+    await captureScreens(page, 'program-creation/review-and-create', testInfo);
 
     // Step 1d: review-and-create
     await page.locator('button[name="confirm"][value="1"]').click();
     await page.waitForLoadState('networkidle');
     await expect(page).toHaveURL(/complete/);
     await expect(page.locator('h2')).toContainText('Program Created Successfully');
+    await captureScreens(page, 'program-creation/complete', testInfo);
 
     // Capture program id
     const programRows = queryJson(testDB, state.slug, 'SELECT id FROM projects WHERE name = ?', state.programName);
@@ -249,11 +197,13 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     await page.waitForLoadState('networkidle');
     // list-or-create step: submit action=new to go to location-details
     await expect(page.locator('h1')).toContainText('Locations');
+    await captureScreens(page, 'location-management/list-or-create', testInfo);
     const newLocBtn = page.locator('button[type="submit"]').filter({ hasText: /create new location/i });
     await expect(newLocBtn).toBeVisible();
     await newLocBtn.click();
     await page.waitForLoadState('networkidle');
     await expect(page).toHaveURL(/location-details/);
+    await captureScreens(page, 'location-management/location-details', testInfo);
 
     // location-details step: fill name + address
     await expect(page.locator('input[name="name"]')).toBeVisible();
@@ -267,6 +217,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     await page.locator('button[type="submit"]').click();
     await page.waitForLoadState('networkidle');
     await expect(page).toHaveURL(/select-contact/);
+    await captureScreens(page, 'location-management/select-contact', testInfo);
 
     // select-contact step: use Morgan as contact (existing user)
     await expect(page.locator('select[name="contact_id"]')).toBeVisible();
@@ -281,6 +232,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     await page.waitForLoadState('networkidle');
     await expect(page).toHaveURL(/complete/);
     await expect(page.locator('h1')).toContainText('Location saved');
+    await captureScreens(page, 'location-management/complete', testInfo);
 
     // Capture location id from tenant schema
     const locationRows = queryJson(testDB, state.slug, 'SELECT id, capacity FROM locations WHERE name = ?', `Lifecycle Studio ${RUN}`);
@@ -291,9 +243,13 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     // -----------------------------------------------------------------------
     // Step 3: Assign + generate via program-location-assignment
     // -----------------------------------------------------------------------
-    await page.goto(`${SUB}/program-location-assignment`);
+    // No menu lists it: her home's programs panel links it, so she follows that link.
+    await page.goto(`${SUB}/admin-dashboard`);
+    await page.locator('#home-programs a[href="/program-location-assignment"]').click();
     await page.waitForLoadState('networkidle');
+    await expect(page).toHaveURL(/\/program-location-assignment/);
     await expect(page.locator('h1')).toContainText('Select Program');
+    await captureScreens(page, 'program-location-assignment/select-program', testInfo);
 
     // Step 3a: select-program
     const programRadio = page.locator(`input[name="project_id"][value="${state.programId}"]`);
@@ -302,6 +258,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     await page.locator('button[type="submit"]').click();
     await page.waitForLoadState('networkidle');
     await expect(page).toHaveURL(/choose-locations/);
+    await captureScreens(page, 'program-location-assignment/choose-locations', testInfo);
 
     // Step 3b: choose-locations
     const locationCheckbox = page.locator(`input[name="location_ids"][value="${state.locationId}"]`);
@@ -310,6 +267,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     await page.locator('button[type="submit"]').click();
     await page.waitForLoadState('networkidle');
     await expect(page).toHaveURL(/configure-location/);
+    await captureScreens(page, 'program-location-assignment/configure-location', testInfo);
 
     // Step 3c: configure-location. The per-location capacity pre-fills from the
     // location, so it is read back here and then overridden -- a number the
@@ -330,6 +288,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     await page.locator('button[type="submit"]').click();
     await page.waitForLoadState('networkidle');
     await expect(page).toHaveURL(/generate-events/);
+    await captureScreens(page, 'program-location-assignment/generate-events', testInfo);
 
     // Step 3d: generate-events
     // start_date must be within the next 7 days so Amara's teacher dashboard
@@ -350,6 +309,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     await page.waitForLoadState('networkidle');
     await expect(page).toHaveURL(/complete/);
     await expect(page.getByRole('heading', { level: 1, name: 'Program Assignment Complete' })).toBeVisible();
+    await captureScreens(page, 'program-location-assignment/complete', testInfo);
 
     // Capture the session resource and its first day.
     const sessionRows = queryJson(
@@ -418,7 +378,10 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     // offer version's price, in cents (2999 separates the dollars-to-cents
     // conversion from every way of skipping it).
     state.offerName = `Morgan Camp ${RUN}`;
-    await priceSession(page, { offerName: state.offerName, cents: 2999 });
+    await priceSession(page, {
+      offerName: state.offerName, cents: 2999,
+      onStep: (step) => captureScreens(page, `session-setup/${step}`, testInfo),
+    });
     const versionRows = queryJson(
       testDB, state.slug,
       `SELECT v.price_cents FROM offer_versions v JOIN offers o ON o.id = v.offer_id
@@ -426,9 +389,9 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     );
     expect(versionRows.map(r => Number(r.price_cents)), 'the $29.99 price is a published offer version of 2999 cents').toEqual([2999]);
 
-    // /admin/dashboard is the admin-dashboard WORKFLOW, whose overview
+    // /admin-dashboard is the admin-dashboard WORKFLOW, whose overview
     // HTMX-loads admin-dashboard/program_overview into #program-overview-content.
-    await page.goto(`${SUB}/admin/dashboard`);
+    await page.goto(`${SUB}/admin-dashboard`);
     await page.waitForLoadState('networkidle');
 
     // Her events start tomorrow, so the program is not in the default "current"
@@ -438,6 +401,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
 
     const programCard = page.locator(`div[data-program-id="${state.programId}"]`);
     await expect(programCard, 'her new program is listed').toBeVisible({ timeout: 15000 });
+    await captureScreens(page, 'admin-dashboard/program-card-draft-upcoming', testInfo);
 
     // The forms are hx-swap="none", so after the click the screen looks
     // identical (#181). Poll the row rather than re-reading the page.
@@ -460,6 +424,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     expect((await refusal).status(), 'a paid session is refused while the tenant cannot be paid')
       .toBe(409);
     expect(sessionStatus(), 'and it stays in draft').toBe('draft');
+    await captureScreens(page, 'admin-dashboard/publish-refused-stripe-connect', testInfo);
 
     // Connect onboarding is its own journey; this one needs only its result, so
     // the three columns stripe_connect_ready reads are set directly.
@@ -490,6 +455,7 @@ test.describe('Morgan: from signup to a program a parent can find', () => {
     await expect(card, 'at its $29.99 price').toContainText(/From \$29\.99/);
     await expect(card.locator('a.landing-cta-button[href*="session-checkout"]'), 'with a Register link into session-checkout')
       .toHaveCount(1);
+    await captureScreens(page, 'tenant-storefront/new-tenant-program', testInfo);
   });
 
   // ==========================================================================

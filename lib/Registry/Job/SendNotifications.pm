@@ -131,7 +131,7 @@ class Registry::Job::SendNotifications {
         # send_email stamps failed_at and a reason rather than throwing, and
         # leaves sent_at NULL -- so a bare `sent_at IS NULL` would retry a
         # permanently bad address on every run, for ever, warning each time.
-        # Retried after an hour so a Postmark blip or a transport outage
+        # Retried after an hour so a relay blip or a transport outage
         # recovers on its own, and abandoned after three days so a dead address
         # stops costing anything. An abandoned row keeps failed_at and
         # failure_reason, so it is still answerable rather than merely quiet.

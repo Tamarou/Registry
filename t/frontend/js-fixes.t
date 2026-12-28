@@ -9,9 +9,7 @@ defer { done_testing };
 
 use Mojo::File qw(path);
 
-my $workflow_layout  = path('templates/layouts/workflow.html.ep');
-my $default_layout   = path('templates/layouts/default.html.ep');
-my $teacher_layout   = path('templates/layouts/teacher.html.ep');
+my $app_layout       = path('templates/layouts/app.html.ep');
 my $progress_js      = path('public/js/components/workflow-progress.js');
 
 # ---------------------------------------------------------------------------
@@ -26,14 +24,16 @@ my $progress_js      = path('public/js/components/workflow-progress.js');
     like( $theme_js, qr/prefers-color-scheme: dark/, 'theme.js: with no saved theme it follows the system preference' );
 
     # Blocking and in <head>, before the stylesheets: the theme is on <html> before first paint.
-    for my $layout ( [ workflow => $workflow_layout ], [ default => $default_layout ], [ teacher => $teacher_layout ],
-        [ dashboard => path('templates/layouts/dashboard.html.ep') ] ) {
-        my ( $name, $file ) = @$layout;
-        my $content = $file->slurp;
-        like( $content, qr{<head>.*<script src="[^"]*/js/theme\.js"></script>.*css/theme\.css}s,
-            "$name layout: loads theme.js in <head> before the stylesheets" );
-        unlike( $content, qr/<body[^>]*data-theme/, "$name layout: body does not pin a theme" );
-    }
+    # The workflow layout extends the shell (layouts/app), whose head it shares.
+    like( path('templates/layouts/workflow.html.ep')->slurp, qr/^% extends 'layouts\/app'/m,
+        'workflow layout: extends the shell, so it gets the shell\'s head' );
+    # The shell is the only layout with a <head>: every page renders in it.
+    my @heads = grep { $_->slurp =~ /<head>/ } path('templates/layouts')->list->each;
+    is( "@heads", "$app_layout", 'the shell is the only layout with its own <head>' );
+    my $content = $app_layout->slurp;
+    like( $content, qr{<head>.*<script src="[^"]*/js/theme\.js"></script>.*css/theme\.css}s,
+        'app layout: loads theme.js in <head> before the stylesheets' );
+    unlike( $content, qr/<body[^>]*data-theme/, 'app layout: body does not pin a theme' );
 }
 
 # ---------------------------------------------------------------------------

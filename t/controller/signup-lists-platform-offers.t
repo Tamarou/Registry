@@ -263,7 +263,7 @@ subtest 'no published offer refuses signup and quotes no rate' => sub {
     like $text, qr/signup is unavailable/i, 'signup is refused';
     unlike $text, qr/\d\s*%/, 'and no rate is quoted';
     is scalar choices()->@*, 0, 'nothing to choose';
-    ok !$t->tx->res->dom->at('#create-studio'), 'and no button to create a studio';
+    ok !$t->tx->res->dom->at('#create-tenant'), 'and no button to create a tenant';
 
     $t->post_ok( $review => form => { terms_accepted => 1, offer_version => $SOLO_V1 } );
     isnt $t->tx->res->code, 500, 'posting anyway is no server error';

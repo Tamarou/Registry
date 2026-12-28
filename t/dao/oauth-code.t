@@ -21,7 +21,7 @@ my $db = $t->db;
 
 use constant { Code => 'Registry::DAO::OAuthAuthorizationCode', Token => 'Registry::DAO::OAuthToken' };
 
-my $admin = Registry::DAO::User->create( $db, { username => 'oauth_code_admin', email => 'code@example.com', name => 'C', password => 'pw' } );
+my $admin = Registry::DAO::User->create( $db, { username => 'oauth_code_admin', email => 'code@example.com', name => 'C' } );
 my $ok    = 'https://claude.ai/api/mcp/auth_callback';
 my $client = Registry::DAO::OAuthClient->register( $db, { client_name => 'Claude', redirect_uris => [$ok] } );
 my ( $tenant_id, $other_tenant_id ) = map { $db->db->query('SELECT gen_random_uuid()')->array->[0] } 1 .. 2;

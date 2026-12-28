@@ -36,10 +36,13 @@ my $admin = $dao->create(
 join_tenant( $dao, $admin );
 authenticate_as( $t, $admin );
 
+# The admin is the platform's, so a finished run sends them to the platform's home.
+my $ADMIN_HOME = '/platform-dashboard';
+
 # Walk the workflow the way the browser does: start it, fill the info step,
-# confirm on the last step. Returns nothing; the caller reads the account back
-# out of the database.
-my sub create_user_through_workflow ( $form, $t = $t, $final_status = 201 ) {
+# confirm on the last step, which redirects to $lands_on (a pattern). Returns
+# nothing; the caller reads the account back out of the database.
+my sub create_user_through_workflow ( $form, $t = $t, $lands_on = qr{\A\Q$ADMIN_HOME\E\z} ) {
     my $url =
       $t->get_ok('/user-creation')->status_is(200)->tx->res->dom->at('form[action]')
       ->{action};
@@ -53,13 +56,13 @@ my sub create_user_through_workflow ( $form, $t = $t, $final_status = 201 ) {
 
     $url = $t->get_ok($url)->status_is(200)->tx->res->dom->at('form[action]')->{action};
 
-    $t->post_ok( $url => form => {} )->status_is($final_status);
+    $t->post_ok( $url => form => {} )->status_is(302)->header_like( Location => $lands_on );
 }
 
 subtest 'admin navigation links to user creation' => sub {
-    $t->get_ok('/admin/dashboard')->status_is(200)
-      ->element_exists( 'nav.dashboard-nav a[href="/user-creation"]',
-        'nav offers the user-creation workflow' );
+    $t->get_ok('/admin-dashboard')->status_is(200)
+      ->element_exists( '#shell-nav a[data-menu-entry][href="/user-creation"]',
+        "the shell's menu offers the user-creation workflow" );
 };
 
 # The plumbing behind a control nobody can reach is not a feature. This asserts
@@ -79,8 +82,8 @@ subtest 'the form offers the account type' => sub {
 subtest 'the chosen user_type reaches the account' => sub {
     create_user_through_workflow(
         {
-            username  => 'jamie.instructor',
-            password  => 'correct-horse-battery',
+            name     => 'Jamie Instructor',
+            email     => 'jamie.instructor@test.com',
             user_type => 'staff',
         }
     );
@@ -93,8 +96,8 @@ subtest 'the chosen user_type reaches the account' => sub {
 subtest 'a user_type the database forbids falls back to parent' => sub {
     create_user_through_workflow(
         {
-            username  => 'mallory.wizard',
-            password  => 'correct-horse-battery',
+            name     => 'Mallory Wizard',
+            email     => 'mallory.wizard@test.com',
             user_type => 'wizard',
         }
     );
@@ -139,12 +142,12 @@ subtest 'a staff member cannot create an administrator' => sub {
     # this subtest did, and it passed with the gate removed.
     create_user_through_workflow(
         {
-            username  => 'mallory.escalated',
-            password  => 'correct-horse-battery',
+            name     => 'Mallory Escalated',
+            email     => 'mallory.escalated@test.com',
             user_type => 'admin',
         },
         $st,
-        302,    # refused, so the run redirects back instead of creating
+        qr{/user-creation/[^/]+/complete\z},    # refused, so the run redirects back instead of creating
     );
 
     my ($user) = $dao->find( User => { username => 'mallory.escalated' } );
@@ -181,15 +184,15 @@ subtest 'a forged caller identity does not satisfy the gate' => sub {
     # Claim to be an admin in the same POST that asks for an admin account.
     create_user_through_workflow(
         {
-            username          => 'mallory.forged',
-            password          => 'correct-horse-battery',
+            name              => 'Mallory Forged',
+            email             => 'mallory.forged@test.com',
             user_type         => 'admin',
             'user[user_type]' => 'admin',
             'user[role]'      => 'admin',
             user_id           => $staffer->id,
         },
         $st,
-        302,
+        qr{/user-creation/[^/]+/complete\z},
     );
 
     my ($user) = $dao->find( User => { username => 'mallory.forged' } );

@@ -1,5 +1,6 @@
 %# ABOUTME: platform-fee-refund-exception's return screen: sends the recorded fee refund to Stripe on the platform account.
 %# ABOUTME: Sent under the payment's idempotency key, so pressing again after a failure cannot return the fee twice.
+% page_requires('operator') if app->renderer->get_helper('page_requires');
 % extends 'layouts/workflow';
 % title 'Return the fee';
 % stash description => 'Stripe refunds the application fee to the tenant; Registry records it when Stripe reports it.';

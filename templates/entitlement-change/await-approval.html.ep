@@ -5,8 +5,8 @@
 %= include 'entitlement-change/_errors'
 
 <section class="card">
-  <h2>Waiting for the studio</h2>
-  <p>An admin of the studio will review your change. Your booking stays as it is, and nothing is charged, until they decide.</p>
+  <h2>Waiting for the tenant</h2>
+  <p>An admin of the tenant will review your change. Your booking stays as it is, and nothing is charged, until they decide.</p>
 </section>
 
 <form method="POST" action="<%= $action %>">

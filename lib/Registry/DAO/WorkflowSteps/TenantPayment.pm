@@ -22,12 +22,16 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
     use Registry::Utility::BaseDomain ();
 
     use constant PLACE_TAKEN =>
-        q{Today's places for new studios have just been taken. Leave your details on the first page and we'll email you when one opens.};
+        q{Today's places for new tenants have just been taken. Leave your details on the first page and we'll email you when one opens.};
 
     use constant SIGNUP_UNAVAILABLE =>
         'Signup is unavailable right now: the platform has no plan on offer. Please try again later.';
 
+    # The earlier steps the review page's Edit links open again, until this run has made its tenant.
+    method revises ($run) { return $run->data->{tenant} ? () : qw( profile users ) }
+
     method process($db, $form_data, $run = undef) {
+        Registry::DAO::WorkflowSteps::SignupPlace->refuse_off_platform($db);
         $run //= do { my $w = $self->workflow($db); $w->latest_run($db) };
         my $error_handler = Registry::Utility::ErrorHandler->new();
 
@@ -207,10 +211,10 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         my $raw = Registry::DAO::PlatformSetting->get( $db, $key );
         return $default unless defined $raw && $raw =~ /\S/;
 
-        ( my $v = $raw ) =~ s/^\s+|\s+$//g;
+        my $v = trim($raw);
         return $v + 0 if $v =~ /\A[0-9]+\z/;
 
-        warn "TenantPayment: $key is '$raw', which is not a number of studios; using $default\n";
+        warn "TenantPayment: $key is '$raw', which is not a number of tenants; using $default\n";
         return $default;
     }
 
@@ -251,7 +255,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
                AND created_at > now() - interval '24 hours'
         }, $ip )->hash->{n};
 
-        return 'A studio has already been created from this connection today. '
+        return 'A tenant has already been created from this connection today. '
              . 'Please try again tomorrow, or contact support if you need more than one set up.'
             if $n >= $limit;
 
@@ -309,6 +313,11 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             return { next_step => $self->id, errors => [$error] };
         }
 
+        # So is this one: the address may have been edited since process() checked it.
+        if ( my $why = $self->_subdomain_unavailable( $db, $run ) ) {
+            return { next_step => $self->id, errors => [$why] };
+        }
+
         # The day's places, under their lock to commit: a place held for this run
         # is used up with the studio; with none, the signup needs a free place
         # that nobody waiting is owed. The first page only looked.
@@ -341,7 +350,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             @user_data = ($admin);
             for my $member (@$team) {
                 next unless $member->{name} && $member->{email};
-                my $username = $member->{email} =~ s/@.*$//r =~ s/[^a-zA-Z0-9]//gr;
+                my $username = $member->{email} =~ s/\@.*\z//sr =~ s/[^a-zA-Z0-9]//gr;
                 push @user_data, {
                     name          => $member->{name},
                     email         => $member->{email},
@@ -408,14 +417,14 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         # Deliberately NOT sending the invitations here.
         #
         # Signup is anonymous, the team-member addresses are whatever the caller
-        # typed on the form, and delivery is real now -- Postmark in production.
+        # typed on the form, and delivery is real now.
         # Mailing them made an unauthenticated form into an outbound mailer for
         # attacker-chosen recipients, carrying our sending domain and a working
         # magic link into a tenant the recipient never asked to join (#438).
         # #289 said this became real "the day that TODO is implemented". It did.
         #
         # The people are still created, marked invite_pending, and the admin
-        # sends their invitations from /admin/people once signed in -- which is
+        # sends their invitations from the people page once signed in -- which is
         # itself proof they hold the address the tenant was created with. Nothing
         # leaves the building on an anonymous request.
 
@@ -438,7 +447,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         try { ( $minion = Registry::Job::MeterBillingSetup->minion )->enqueue( 'meter_billing_setup', [], { priority => 5 } ) }
         catch ($e) {
             $minion && $minion->app->log->warn(
-                'TenantPayment: could not queue meter_billing_setup for the new studio; the next sweep will: ' . ( $e =~ s/\s+\z//r ) );
+                'TenantPayment: could not queue meter_billing_setup for the new tenant; the next sweep will: ' . ( $e =~ s/\s+\z//r ) );
         }
 
         return { next_step => 'complete', tenant_created => 1, %$result };
@@ -474,6 +483,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
 
     # Provide data for the review page on GET requests.
     method prepare_template_data($db, $run, $params = {}) {
+        Registry::DAO::WorkflowSteps::SignupPlace->refuse_off_platform($db);
         my $raw = $run->data || {};
         my @offers = map { $self->_offer_config($_) } platform_offers_to_tenants($db)->@*;
 

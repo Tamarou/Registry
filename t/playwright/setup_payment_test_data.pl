@@ -105,34 +105,16 @@ my $session = make_session($tdb, name => "Payment Smoke Week ($ts)", capacity =>
 my $version = session_offer($tdb, $session, price_cents => 15000);
 
 # ---------------------------------------------------------------------------
-# Parent user: created in registry schema so the magic-link lookup (which
-# runs against the registry schema on /auth/magic/*) can find the token.
-# copy_user() mirrors the row into the tenant schema so the tenant-scoped
-# workflow steps (which use tdb) can find the user by the same UUID.
+# Parent: an account of the tenant's own schema, where the spec signs in on
+# the tenant's host. Its role there is its user_type.
 # ---------------------------------------------------------------------------
 my $parent_email = "pay_parent_${ts}\@example.com";
-my $parent = Registry::DAO::User->create($db, {
+my $parent = Registry::DAO::User->create($tdb, {
     username  => "pay_parent_$ts",
     email     => $parent_email,
     name      => 'Payment Parent',
     user_type => 'parent',
 });
-
-# Mirror parent into tenant schema (preserves UUID)
-$db->query('SELECT copy_user(dest_schema => ?, user_id => ?)', $slug, $parent->id);
-
-# Link parent to tenant so tenant_users record exists
-$db->insert('tenant_users', {
-    tenant_id  => $tenant->id,
-    user_id    => $parent->id,
-    is_primary => 0,
-});
-
-# The spec signs in on the platform host, and signing in needs a role where it
-# happens: a parent there too, nothing more.
-my $platform = Registry::DAO::Tenant->platform($db);
-$platform->add_user( $db, $parent, 0, 'parent' )
-    unless defined Registry::DAO::Tenant->role_in( $db, $platform->slug, $parent->id );
 
 # ---------------------------------------------------------------------------
 # Child (tenant schema) -- bookings are created in the tenant schema
@@ -151,9 +133,10 @@ my $child = Registry::DAO::FamilyMember->create($tdb, {
 });
 
 # ---------------------------------------------------------------------------
-# Magic-link token in the registry schema so /auth/magic/:token finds it.
+# Magic-link token in the tenant schema, where /auth/magic/:token looks on the
+# tenant's host.
 # ---------------------------------------------------------------------------
-my (undef, $parent_token) = Registry::DAO::MagicLinkToken->generate($db, {
+my (undef, $parent_token) = Registry::DAO::MagicLinkToken->generate($tdb, {
     user_id    => $parent->id,
     purpose    => 'login',
     expires_in => 24,

@@ -30,7 +30,6 @@ my $user = Registry::DAO::User->create( $db->db, {
     username  => 'cookie_secure_user',
     email     => 'cookie_secure@example.com',
     name      => 'Cookie Secure User',
-    password  => 'test_password',
 } );
 Registry::DAO::Tenant->platform( $db->db )->add_user( $db->db, $user, 0, $user->user_type // q{parent} );    # sign-in needs a role here
 

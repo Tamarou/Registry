@@ -5,8 +5,8 @@
 %= include 'entitlement-refund/_errors'
 
 <section class="card">
-  <h2>Waiting for the studio</h2>
-  <p>An admin of the studio will review your request. Nothing is refunded, and nothing you are paying for stops, until they decide.</p>
+  <h2>Waiting for the tenant</h2>
+  <p>An admin of the tenant will review your request. Nothing is refunded, and nothing you are paying for stops, until they decide.</p>
 </section>
 
 <form method="POST" action="<%= $action %>">

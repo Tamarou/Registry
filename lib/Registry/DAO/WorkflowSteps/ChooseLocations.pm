@@ -32,7 +32,7 @@ method process ($db, $form_data, $run = undef) {
             push @locations, {
                 id => $location->id,
                 name => $location->name,
-                address => $location->address,
+                address => Registry::DAO::Location->address_line( $location->address_info ),
                 capacity => $location->capacity
             };
         }
@@ -66,7 +66,5 @@ method prepare_data ($db) {
         project_name => $self->workflow($db)->latest_run($db)->data->{project_name}
     };
 }
-
-method template { 'program-location-assignment/choose-locations' }
 
 }

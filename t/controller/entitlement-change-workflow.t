@@ -415,7 +415,7 @@ subtest 'paid change with no seat left shows a friendly page' => sub {
     $t->post_ok( $form->attr('action') => form => {} )->status_is(302);
     $t->get_ok( $t->tx->res->headers->location )->status_is(200)
         ->content_like( qr/have paid \$10\.00/i, 'the person is told what they have paid' )
-        ->content_like( qr/studio/i, 'and that the studio will sort it out' );
+        ->content_like( qr/The tenant has been told and will sort it out/, q{and that the tenant will sort it out} );
     is_deeply $e->units( $db, $from->id ), [1], 'the booking stays where it was';
 };
 

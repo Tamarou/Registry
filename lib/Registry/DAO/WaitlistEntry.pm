@@ -37,7 +37,7 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
     field $place_day :param :reader = undef;    # the day whose place the offer holds
     field $offer_expires_at :param :reader = undef;
     field $offer_token_hash :param :reader = undef;
-    field $tenant_id :param :reader = undef;    # the studio it became
+    field $tenant_id :param :reader = undef;    # the tenant it became
 
     sub table { 'waitlist_entries' }
 
@@ -239,7 +239,7 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
         $db = $db->db if $db isa Registry::DAO;
         $class->_signup_limit( $db, $data->{resource_id} );
         # The form's whitespace is not part of a name or an address.
-        $data = { %$data, map { $_ => ( $data->{$_} // '' ) =~ s/\A\s+|\s+\z//gr } qw( name email studio_name ) };
+        $data = { %$data, map { $_ => trim( $data->{$_} // '' ) } qw( name email studio_name ) };
         refuse("$_ is needed to wait for a place") for grep { !length $data->{$_} } qw( name email studio_name );
         require Registry::DAO::Notification;
         refuse("'$data->{email}' is not one plain address") unless Registry::DAO::Notification::plain_address( $data->{email} );
@@ -253,7 +253,7 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
         require Registry::DAO::Notification;
         Registry::DAO::Notification->create( $db, {
             to_email => $entry->email, to_name => $entry->name, type => 'signup_waitlist_joined', channel => 'email',
-            subject  => 'You are on the waitlist for a new studio place',
+            subject  => 'You are on the waitlist for a new tenant place',
             message  => 'We have added you to the waitlist.',
             metadata => { studio_name => $entry->studio_name },
         } );

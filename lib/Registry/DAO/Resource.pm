@@ -21,6 +21,14 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
 
     sub table { 'resources' }
 
+    # Registry's resource named $name exactly, or undef: the platform's rights are found by
+    # name (registry-resource-names-unique), whichever schema $db is in.
+    sub in_registry ( $class, $db, $name ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $row = $db->query( q{SELECT * FROM registry.resources WHERE name = ?}, $name )->expand->hash;
+        return $row ? $class->new(%$row) : undef;
+    }
+
     # The limit on metered use of $meter_key, or undef.
     method limit_for ($meter_key) { ( grep { $_->{meter} eq $meter_key } @$limits )[0] }
 

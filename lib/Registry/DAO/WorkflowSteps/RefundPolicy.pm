@@ -17,9 +17,9 @@ class Registry::DAO::WorkflowSteps::RefundPolicy :isa(Registry::DAO::WorkflowSte
     # cannot carry a policy past it.
     sub refusal ( $class, $db, $data, $policy ) {
         my $kind = $policy->{kind};
-        return "Say whether a refund needs the studio's approval"
+        return "Say whether a refund needs the tenant's approval"
             unless ( $policy->{approval} // '' ) =~ /\A(?:required|none)\z/;
-        return 'With no refund there is nothing for the studio to approve'
+        return 'With no refund there is nothing for the tenant to approve'
             if $kind eq 'none' && $policy->{approval} eq 'required';
         if ( $kind eq 'full_until_cutoff' ) {
             # A session's cutoff counts from its first day.

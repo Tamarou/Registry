@@ -1,0 +1,3 @@
+%# ABOUTME: Why nobody can open a page, in the one place that says it. A workflow is only switched off when the tenant's plan no longer has it.
+%# ABOUTME: $kept says that the admin has a text of their own there, which is not lost. Each screen says that once.
+Nobody can open this page now, because your plan does not include it.<% if ($kept) { %> Your text is kept.<% } %>

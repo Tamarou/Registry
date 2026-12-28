@@ -1,0 +1,45 @@
+%# ABOUTME: The answer to a button of the editor whose sign-in ended (typed_text_back): what happened, and after a save the typed text to copy.
+%# ABOUTME: A document of its own: the shell would bring a token, which begins a session, and nothing here may send the text.
+% my %says = (
+%     signed_out => 'You were signed out, so nothing was saved. Copy your text, sign in, and paste it into the page again.',
+%     no_admin   => 'You are not signed in as an admin of this site, so nothing was saved. Copy your text.',
+%     other      => 'Somebody else is signed in now, so nothing was saved. Copy your text.',
+% );
+% my %says_unchanged = (
+%     signed_out => 'You were signed out, so nothing was changed.',
+%     no_admin   => 'You are not signed in as an admin of this site, so nothing was changed.',
+%     other      => 'Somebody else is signed in now, so nothing was changed.',
+% );
+% my $nothing = $ended->{is_save} ? 'Nothing was saved' : 'Nothing was changed';
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="<%= static_url %>/css/theme.css">
+    <link rel="stylesheet" href="<%= static_url %>/css/app.css">
+    <%= include 'brand/_head', brand_page => $nothing %>
+</head>
+<body data-layout="app">
+    <main class="shell-main stack">
+        <h1><%= $nothing %></h1>
+        <div class="alert alert-error" role="alert"><%= ( $ended->{is_save} ? \%says : \%says_unchanged )->{ $ended->{why} } %></div>
+        % if ( !$ended->{is_save} ) {
+        %# There is no text to give back.
+        % } elsif ( !defined $ended->{text} ) {
+        <p>What you sent is too long to show here. Press Back to have your text whole, and copy it there.</p>
+        % } else {
+        % if ( $ended->{is_more} ) {
+        <p>Only the first 102,400 characters are here, which is as long as a page may be. Press Back to have your text whole.</p>
+        % }
+        %# A browser drops the first line break of a textarea. So one of ours comes before the text.
+        <div class="form-group">
+            <label for="typed">Your text, which is not saved</label>
+            <textarea id="typed" class="page-source" rows="24" readonly>
+<%= $ended->{text} %></textarea>
+        </div>
+        % }
+        <p><a href="/auth/login" target="_blank" rel="noopener">Sign in, in a new tab</a></p>
+    </main>
+</body>
+</html>

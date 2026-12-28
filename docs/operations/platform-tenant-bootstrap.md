@@ -246,10 +246,9 @@ exception (see section 6).
 
 1. `sqitch deploy`
 2. `./registry workflow import registry`
-3. `./registry template import registry`
-4. `./registry platform bootstrap`
+3. `./registry platform bootstrap`
 
-Steps 1 to 3 stop the boot in any mode. Step 4 stops it only in production. The
+Steps 1 and 2 stop the boot in any mode. Step 3 stops it only in production. The
 worker service runs none of them.
 
 The boot log shows the outcome:
@@ -324,14 +323,14 @@ a boot failed.
 5. Sign in as the platform admin. Go to `<BASE_URL>/auth/login`, enter
    `PLATFORM_ADMIN_EMAIL`, and follow the magic link sent to it.
 
-   Verify: the link signs you in, and `/platform/tenants` loads.
+   Verify: the link signs you in, and `/platform-tenants` loads (`/platform/tenants` redirects there).
 
-6. Open `<BASE_URL>/admin/billing`.
+6. Open `<BASE_URL>/offer-publishing` (Payments; `/admin/billing` redirects there).
 
    Verify: with `PLATFORM_STRIPE_READY=true` it shows **You can take
    payments.** With `false` it shows **Stripe still needs something from
    you.** In neither case does its button send you to Stripe: for the platform
-   tenant, `POST /admin/billing/connect` redirects back to `/admin/billing`
+   tenant, `POST /admin/billing/connect` redirects back to `/offer-publishing`
    and never creates a Stripe account.
 
 ---
@@ -396,15 +395,30 @@ The operator right is the resource named `operator`. A tenant that holds it
 lets its admins:
 
 - act as another tenant (the `X-As-Tenant` header or the `as-tenant` cookie),
-  provided the requested tenant exists;
+  provided the requested tenant exists and the request is on the platform's own address (below);
 - use `/platform/jobs`, Minion's job dashboard;
-- read `/platform/revenue`, the cross-tenant revenue view.
+- read `/platform-revenue`, the cross-tenant revenue view, and `/platform-usage`,
+  the metered uses per tenant (`/platform/revenue` and `/platform/usage`
+  redirect there).
 
 Two conditions both apply. The tenant must hold the right, and the user must be
 a member of that tenant whose membership role is `admin`. `users.user_type` is
 never read. Code asks the data (`Registry::DAO::Tenant->holds` and
 `admin_of_holder`), never the platform's slug or id, so removing the platform's
 holding refuses everyone, platform admins included.
+
+The header and cookie work only on the platform's own address: a host that names
+no tenant, or names `registry`. That is a platform base domain
+(`REGISTRY_BASE_DOMAINS`), `www.` or `registry.` and one, a custom domain of
+`registry`, or a host nobody has claimed, such as the service's own address at the
+hosting provider. The table in `docs/specs/custom-domains.md` has the details. On a
+tenant's subdomain or custom domain they are ignored, unverified domains
+included, so a script on one tenant's page cannot ask for another.
+
+An operator who acts as a tenant with a canonical domain is redirected to that
+domain with a 301. Acting as a tenant stops applying there: the header and cookie
+are ignored, and the operator's session does not follow from the platform's
+address.
 
 Only `registry` holds it. `operator-right-entitlement` seeds it as the
 platform's $0 one-time offer to itself, with the `holder_is_offerer`

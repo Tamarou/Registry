@@ -2,61 +2,17 @@
 // ABOUTME: Tests navigation, program overview, data export, and tool access.
 
 const { test, expect } = require('./fixtures/base');
-const { execSync } = require('child_process');
+const { captureScreens } = require('./fixtures/screens');
+const { openMenu, newTenant, seedTenant, loginToken, loginWithToken } = require('./journey_helpers');
 
 test.describe.configure({ mode: 'serial', timeout: 120000 });
 
-function seedAdminData(testDB) {
-  const output = execSync(
-    'carton exec perl t/playwright/setup_admin_test_data.pl',
-    {
-      cwd: process.cwd(),
-      env: { ...process.env, DB_URL: testDB.dbUrl },
-      encoding: 'utf8',
-    }
-  ).trim();
+// Jordan's tenant, signed up through the funnel; every page is opened on its host.
+const tenant = {};
+test.use({ baseURL: async ({}, use) => use(tenant.base) });
 
-  if (!output) {
-    throw new Error('setup_admin_test_data.pl produced no output');
-  }
-  return JSON.parse(output);
-}
-
-// Mint a fresh single-use magic link token for the given user.
-// Magic link tokens are single-use; call this right before each loginWithToken.
-// Perl sigils must be escaped with \\$ so the shell does not consume them.
-function freshToken(testDB, userId) {
-  const script = `
-    use lib qw(lib t/lib);
-    use Registry::DAO;
-    use Registry::DAO::MagicLinkToken;
-    my \\$dao = Registry::DAO->new(url => '${testDB.dbUrl}');
-    my \\$db  = \\$dao->db;
-    my (undef, \\$pt) = Registry::DAO::MagicLinkToken->generate(\\$db, {
-        user_id    => '${userId}',
-        purpose    => 'login',
-        expires_in => 24,
-    });
-    print \\$pt;
-  `;
-
-  const plaintext = execSync(
-    `carton exec perl -e "${script.trim().replace(/\n\s*/g, ' ')}"`,
-    { cwd: process.cwd(), encoding: 'utf8' }
-  ).trim();
-
-  if (!plaintext) {
-    throw new Error('freshToken: empty output from Perl helper');
-  }
-  return plaintext;
-}
-
-async function loginWithToken(page, token) {
-  await page.goto(`/auth/magic/${token}`);
-  await page.waitForSelector('button[type="submit"]');
-  await page.click('button[type="submit"]');
-  await page.waitForLoadState('networkidle');
-}
+// A fresh single-use magic link for Jordan, in his tenant: call it right before each loginWithToken.
+const freshToken = (testDB, userId) => loginToken(testDB, tenant.slug, userId);
 
 // ===========================================================================
 // Jordan's Admin Dashboard Journey
@@ -64,8 +20,10 @@ async function loginWithToken(page, token) {
 test.describe('Jordan admin dashboard journey', () => {
   let testData;
 
-  test.beforeAll(async ({ testDB }) => {
-    testData = seedAdminData(testDB);
+  test.beforeAll(async ({ browser, testDB }) => {
+    test.setTimeout(240000);
+    await newTenant(browser, testDB, tenant);
+    testData = seedTenant(testDB, 'setup_admin_test_data.pl', tenant.slug);
   });
 
   test('Jordan logs in via magic link', async ({ registryPage, testDB }) => {
@@ -83,46 +41,53 @@ test.describe('Jordan admin dashboard journey', () => {
     await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
     await registryPage.goto('/admin/dashboard');
 
-    // Dashboard renders with navigation
-    await expect(registryPage.locator('nav.dashboard-nav')).toBeVisible();
+    // Dashboard renders in the shell, under its bar
+    await expect(registryPage.locator('header.shell-bar')).toBeVisible();
     await expect(registryPage).toHaveTitle(/Admin Dashboard/);
   });
 
-  test('Jordan sees navigation with admin tools', async ({ registryPage, testDB }) => {
+  test('Jordan sees navigation with admin tools', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
     await registryPage.goto('/admin/dashboard');
 
-    // Check nav links exist
-    const nav = registryPage.locator('nav.dashboard-nav');
-    await expect(nav.locator('a[href="/program-creation"]')).toBeVisible();
-    await expect(nav.locator('a[href="/admin/templates"]')).toBeVisible();
-    await expect(nav.locator('a[href="/admin/domains"]')).toBeVisible();
-    await expect(nav.locator('a[href="/teacher/"]')).toBeVisible();
+    // The bar carries his home's menu; the Settings panel reaches the admin
+    // pages no menu entry fronts. From 768px each group is a dropdown in the bar.
+    await expect((await openMenu(registryPage, 'People')).getByRole('link', { name: 'People', exact: true })).toBeVisible();
+    await expect((await openMenu(registryPage, 'Money')).getByRole('link', { name: 'Payments', exact: true })).toBeVisible();
+    const settings = registryPage.locator('#home-settings');
+    await expect(settings.locator('a[href="/admin/domains"]')).toBeVisible();
+    await expect(settings.locator('a[href="/admin/connections"]')).toBeVisible();
+    await expect(settings.locator('a[href="/admin/brand"]')).toBeVisible();
+    await expect(settings.locator('a[href="/admin/messaging"]')).toBeVisible();
+    await captureScreens(registryPage, 'admin-dashboard/overview-nav', testInfo);
   });
 
-  test('Jordan can navigate to program creation', async ({ registryPage, testDB }) => {
+  test('Jordan can navigate to people from the menu', { tag: ['@journey:user-creation'] }, async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
     await registryPage.goto('/admin/dashboard');
 
-    // Click program creation link
-    await registryPage.locator('nav.dashboard-nav a[href="/program-creation"]').click();
+    // Open the menu's group (a dropdown from 768px) and follow its entry
+    const menu = await openMenu(registryPage, 'People');
+    await menu.getByRole('link', { name: 'People', exact: true }).click();
     await registryPage.waitForLoadState('networkidle');
 
-    // Should be on the program creation page
-    await expect(registryPage).toHaveURL(/program-creation/);
+    await expect(registryPage).toHaveURL(/\/user-creation$/);
+    await captureScreens(registryPage, 'user-creation/index', testInfo);
   });
 
-  test('Jordan can navigate to template editor', async ({ registryPage, testDB }) => {
+  test('Jordan can navigate to domains from Settings', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
     await registryPage.goto('/admin/dashboard');
 
-    await registryPage.locator('nav.dashboard-nav a[href="/admin/templates"]').click();
+    await registryPage.locator('#home-settings a[href="/admin/domains"]').click();
     await registryPage.waitForLoadState('networkidle');
 
-    await expect(registryPage).toHaveURL(/admin\/templates/);
+    await expect(registryPage).toHaveURL(/admin\/domains/);
+    await expect(registryPage.locator('header.shell-bar')).toBeVisible();
+    await captureScreens(registryPage, 'admin/domains', testInfo);
   });
 
-  test('Jordan can export enrollment data', async ({ registryPage, testDB }) => {
+  test('Jordan can export enrollment data', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.admin_id));
     await registryPage.goto('/admin/dashboard');
     await registryPage.waitForLoadState('networkidle');
@@ -135,6 +100,7 @@ test.describe('Jordan admin dashboard journey', () => {
 
     const link = registryPage.locator('#export-dropdown a', { hasText: 'Enrollments (CSV)' });
     await expect(link, 'the dropdown offers a CSV of enrolments').toBeVisible();
+    await captureScreens(registryPage, 'admin-dashboard/export-dropdown-open', testInfo);
 
     // Followed rather than guessed: the href the screen carries is the one that
     // must work, so a link pointing at the wrong type or format fails here.

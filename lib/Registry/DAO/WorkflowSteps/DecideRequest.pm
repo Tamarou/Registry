@@ -83,7 +83,7 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
         my $decision = $form_data->{decision};
         return again('Choose approve or decline') unless defined $decision && !ref $decision && $decision =~ /\A(?:approve|decline)\z/;
         my $note = $form_data->{note};
-        $note = defined $note && !ref $note ? $note =~ s/\A\s+|\s+\z//gr : '';
+        $note = defined $note && !ref $note ? trim($note) : '';
         return again('Say why you decline, so the family can be told') if $decision eq 'decline' && !length $note;
         my $admin = ( $run->data->{user} // {} )->{id} or return again('Sign in to decide a request');
 
@@ -144,9 +144,9 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
                 user_id => $payer, type => 'general', channel => 'email',
                 subject => $line->( "Your request for $what was " . ( $to eq 'approved' ? 'approved' : "declined$says" ) ),
                 message => $to eq 'approved'
-                    ? "The studio approved your request for $what." . ( length $note ? " They wrote: $note" : '' )
+                    ? "The tenant approved your request for $what." . ( length $note ? " They wrote: $note" : '' )
                         . ( $pay ? " Pay what it costs to finish the change: $pay" : '' )
-                    : "The studio declined your request for $what$says",
+                    : "The tenant declined your request for $what$says",
                 metadata => $mail } );
         }
         Registry::DAO::Notification->alert_admins( $db,

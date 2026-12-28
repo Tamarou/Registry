@@ -82,7 +82,7 @@ sub register ( $class, $server ) {
     tool(
         $server,
         name         => 'tenant_overview',
-        description  => 'Counts for the studio today: active enrollments and programs, waitlist entries, events today, pending requests, and this month\'s revenue where you may see money.',
+        description  => 'Counts for the tenant today: active enrollments and programs, waitlist entries, events today, pending requests, and this month\'s revenue where you may see money.',
         code         => sub ( $args, $x ) {
             my $stats = Registry::DAO::AdminDashboard->get_overview_stats( $x->{db} );
             delete $stats->{monthly_revenue} unless $x->{finances};
@@ -157,7 +157,7 @@ sub register ( $class, $server ) {
             properties => { through => { type => 'string', pattern => $DATE, description => 'Last first day, local date YYYY-MM-DD, inclusive; today to 366 days ahead.' } },
         },
         code => sub ( $args, $x ) {
-            my ( $first, $last ) = Registry::DAO::AdminDashboard->local_today_range( $x->{db} );    # the studio's own todays, not the server's
+            my ( $first, $last ) = Registry::DAO::AdminDashboard->local_today_range( $x->{db} );    # the tenant's own todays, not the server's
             my $date = sub ($d) { my $t = eval { Time::Piece->strptime( $d, '%Y-%m-%d' ) }; $t && $t->ymd eq $d ? $t : undef };
             my $through = defined $args->{through} ? $date->( $args->{through} ) : $date->($last) + 90 * 86400;
             return $x->{tool}->text_result( 'through must be a real date, YYYY-MM-DD.', 1 ) unless $through;
@@ -169,7 +169,7 @@ sub register ( $class, $server ) {
     tool(
         $server,
         name         => 'list_programs',
-        description  => 'The studio\'s programs and its in-studio classes. range is current (running today), upcoming (not yet begun, the default) or all. A program shows its sessions with capacity, seats held, children waiting and dates, and where you may see money its revenue for each currency; a class shows its occurrences\' total capacity, filled seats and waitlist count.',
+        description  => 'The tenant\'s programs and its in-studio classes. range is current (running today), upcoming (not yet begun, the default) or all. A program shows its sessions with capacity, seats held, children waiting and dates, and where you may see money its revenue for each currency; a class shows its occurrences\' total capacity, filled seats and waitlist count.',
         input_schema => { type => 'object', properties => { range => { type => 'string', enum => [qw( current upcoming all )] } } },
         code         => sub ( $args, $x ) {
             my $range = $args->{range} // 'upcoming';
@@ -186,7 +186,7 @@ sub register ( $class, $server ) {
         input_schema => { type => 'object', properties => { program_id => { type => 'string', pattern => $UUID } }, required => ['program_id'] },
         code         => sub ( $args, $x ) {
             return Registry::DAO::AdminDashboard->program_detail( $x->{db}, $args->{program_id}, finances => $x->{finances} ? 1 : 0 )
-                // $x->{tool}->text_result( 'No program with that id in this studio.', 1 );
+                // $x->{tool}->text_result( 'No program with that id in this tenant.', 1 );
         },
     );
     tool(

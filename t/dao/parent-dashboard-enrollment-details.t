@@ -24,7 +24,8 @@ my $noor    = Registry::DAO::Family->add_child( $db, $parent->id, { child_name =
 
 # Three days, a few days from now, so they are upcoming; the location is in Chicago.
 my $location = Test::Registry::Fixtures::create_location( $db,
-    { name => 'Maple Street School', slug => 'maple-street', time_zone => 'America/Chicago' } );
+    { name => 'Maple Street School', slug => 'maple-street', time_zone => 'America/Chicago',
+      address_info => { street_address => '7 Maple St', city => 'Springfield', state => 'IL', postal_code => '62701' } } );
 my $session = make_session( $db, name => 'Summer Coding', location_id => $location->id, teacher_id => $teacher->id,
     days => [ map { DateTime->now( time_zone => 'America/Chicago' )->add( days => $_ )->ymd } 2 .. 4 ] );
 my $version = session_offer( $db, $session );
@@ -45,6 +46,7 @@ is $dash->{stats}{bookings}, 2, 'two children, two bookings counted';
 my $upcoming = Registry::DAO::Event->get_upcoming_for_parent( $db, $parent->id, 7 );
 is scalar @$upcoming, 6, 'three days for each of the two children, not multiplied by the join';
 is $upcoming->[0]{location_name}, 'Maple Street School', 'the location is named';
+is $upcoming->[0]{location_address}, '7 Maple St, Springfield, IL 62701', 'and its address given';
 is $upcoming->[0]{session_name},  'Summer Coding',       'the session is named';
 like $upcoming->[0]{start}, qr/\A09:00 AM\z/, 'the start is 09:00 in Chicago, not in UTC';
 is $upcoming->[0]{days_away}, 2, 'two of the location\'s days away';

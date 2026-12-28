@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: An anonymous signup form must not mail addresses typed into it by whoever filled it in.
-# ABOUTME: Delivery became real (Postmark) after #289 predicted this exact thing would (#438).
+# ABOUTME: Delivery became real after #289 predicted this exact thing would (#438).
 
 BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 

@@ -83,7 +83,7 @@ subtest 'the roster is the session holders' => sub {
     is_deeply [ sort map { $_->attr('data-entitlement-id') } $dom->find('[data-entitlement-id]')->each ],
         [ sort map { $_->id } @booking{qw( Ada Bo )} ], 'one row for each child holding a place in the session';
     $t->content_like(qr/Ada/)->content_like(qr/Bo/)->content_unlike(qr/\bCy\b/);
-    $t->text_like( 'p', qr/\d{4}-\d\d-\d\d 09:00 \(America\/New_York\)/, "the day's time is in the location's zone" );
+    $t->text_like( 'main p', qr/\d{4}-\d\d-\d\d 09:00 \(America\/New_York\)/, "the day's time is in the location's zone" );
     ok !$dom->at('[data-entitlement-id] input:checked'), 'and nobody is marked yet';
 
     $t->get_ok('/teacher/attendance/00000000-0000-0000-0000-000000000000')->status_is(404);

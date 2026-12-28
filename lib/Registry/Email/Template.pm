@@ -34,7 +34,7 @@ sub _html_layout {
 <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f4;">
   <tr>
     <td align="center" style="padding:20px 0;">
-      <table width="600" cellpadding="0" cellspacing="0" style="background-color:#ffffff;border-radius:8px;overflow:hidden;">
+      <table width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background-color:#ffffff;border-radius:8px;overflow:hidden;">
         <tr>
           <td style="background-color:#2c5f8a;padding:24px 32px;">
             <h1 style="margin:0;color:#ffffff;font-size:24px;font-weight:bold;">Registry</h1>
@@ -303,14 +303,14 @@ END
         my $html = <<"END";
 <h2 style="color:#2c5f8a;margin-top:0;">You Are on the Waitlist</h2>
 <p style="color:#333333;line-height:1.6;">Hello $name,</p>
-<p style="color:#333333;line-height:1.6;">We are welcoming a limited number of new studios each day. We have added <strong>$studio</strong> to the waitlist, and we will email you when a place opens. You will have 48 hours to use it.</p>
+<p style="color:#333333;line-height:1.6;">We are welcoming a limited number of new tenants each day. We have added <strong>$studio</strong> to the waitlist, and we will email you when a place opens. You will have 48 hours to use it.</p>
 END
         my $text = <<"END";
 You Are on the Waitlist
 
 Hello $v{name},
 
-We are welcoming a limited number of new studios each day. We have added
+We are welcoming a limited number of new tenants each day. We have added
 $v{studio_name} to the waitlist, and we will email you when a place opens.
 You will have 48 hours to use it.
 END
@@ -327,7 +327,7 @@ END
 <h2 style="color:#2c5f8a;margin-top:0;">A Place Is Open</h2>
 <p style="color:#333333;line-height:1.6;">Hello $name,</p>
 <p style="color:#333333;line-height:1.6;">A place has opened for <strong>$studio</strong>, and we are holding it for you until <strong>$deadline</strong>.</p>
-<p style="text-align:center;margin:24px 0;"><a href="$url" style="background-color:#2c5f8a;color:#ffffff;padding:12px 24px;text-decoration:none;border-radius:4px;font-weight:bold;">Sign up your studio</a></p>
+<p style="text-align:center;margin:24px 0;"><a href="$url" style="background-color:#2c5f8a;color:#ffffff;padding:12px 24px;text-decoration:none;border-radius:4px;font-weight:bold;">Sign up your tenant</a></p>
 <p style="color:#666666;font-size:14px;line-height:1.6;">Or copy and paste this URL into your browser:<br>$url</p>
 <p style="color:#333333;line-height:1.6;">If you do not use it by then, it goes to the next person waiting.</p>
 END
@@ -453,31 +453,49 @@ END
 
     magic_link_login => sub {
         my (%v) = @_;
-        my $tenant_name      = _escape_html($v{tenant_name}      // '');
-        my $magic_link_url   = _escape_html($v{magic_link_url}   // '');
-        my $expires_in_hours = _escape_html($v{expires_in_hours} // '');
+        my $tenant_name    = _escape_html($v{tenant_name}    // '');
+        my $magic_link_url = _escape_html($v{magic_link_url} // '');
+        my $raw_hours      = $v{expires_in_hours} // '';
+        my $valid_for      = $raw_hours eq '1' ? '1 hour' : "$raw_hours hours";
+        my $html_valid_for = _escape_html($valid_for);
 
+        # After the button, so that the lines a lock screen shows do not reach it.
+        # A mail nobody can type a code for (see AccountCheck) has none.
+        my $code = _escape_html($v{sign_in_code} // '');
+        my $html_code = length $code ? <<"END" : '';
+<p style="color:#333333;line-height:1.6;">Or type this code on the page where you asked for this mail. It signs in the device that shows that page.</p>
+<p style="margin:16px 0;color:#333333;font-size:32px;font-weight:bold;letter-spacing:6px;">$code</p>
+<p style="color:#333333;line-height:1.6;"><strong>Never give this code to anyone. We will never ask you for it by phone or message.</strong></p>
+END
         my $html = <<"END";
 <h2 style="color:#2c5f8a;margin-top:0;">Sign In to $tenant_name</h2>
-<p style="color:#333333;line-height:1.6;">Click the link below to sign in to your account. This link will expire in $expires_in_hours hours.</p>
+<p style="color:#333333;line-height:1.6;">Press the button to sign in on the device where you read this mail. It works once, within $html_valid_for.</p>
 <p style="margin:24px 0;">
   <a href="$magic_link_url" style="background-color:#2c5f8a;color:#ffffff;padding:12px 24px;text-decoration:none;border-radius:4px;font-weight:bold;">Sign In</a>
 </p>
-<p style="color:#666666;font-size:14px;line-height:1.6;">If you did not request this sign-in link, you can safely ignore this email.</p>
-<p style="color:#666666;font-size:14px;line-height:1.6;">Or copy and paste this URL into your browser:<br>$magic_link_url</p>
+$html_code
+<p style="color:#666666;font-size:14px;line-height:1.6;">If you did not ask to sign in, you can safely ignore this email.</p>
+<p style="color:#666666;font-size:14px;line-height:1.6;word-break:break-all;">Or copy and paste this URL into your browser:<br>$magic_link_url</p>
 END
 
-        my $raw_tenant_name      = $v{tenant_name}      // '';
-        my $raw_magic_link_url   = $v{magic_link_url}   // '';
-        my $raw_expires_in_hours = $v{expires_in_hours} // '';
+        my $raw_tenant_name    = $v{tenant_name}    // '';
+        my $raw_magic_link_url = $v{magic_link_url} // '';
+        my $text_code = length $code ? <<"END" : '';
+
+Or type this code on the page where you asked for this mail. It signs in the device that shows that page.
+
+    $v{sign_in_code}
+
+Never give this code to anyone. We will never ask you for it by phone or message.
+END
         my $text = <<"END";
 Sign In to $raw_tenant_name
 
-Click the link below to sign in to your account. This link will expire in $raw_expires_in_hours hours.
+Open this link to sign in on the device where you read this mail. It works once, within $valid_for.
 
 $raw_magic_link_url
-
-If you did not request this sign-in link, you can safely ignore this email.
+$text_code
+If you did not ask to sign in, you can safely ignore this email.
 END
         return ($html, $text);
     },

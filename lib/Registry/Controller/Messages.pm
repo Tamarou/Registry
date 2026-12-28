@@ -1,4 +1,4 @@
-# ABOUTME: Controller for the parent message center and staff message composition endpoints
+# ABOUTME: Controller for the family message center (parents and students) and staff message composition endpoints
 # ABOUTME: Handles inbox display, message sending, marking as read, and recipient previews
 use 5.42.0;
 use utf8;
@@ -11,18 +11,31 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
     use DateTime::Format::Pg;
     use Registry::DAO::Message;
 
-    # Show message center (inbox for parents, compose for staff)
+    # Show message center (inbox for the family, compose for staff)
     method index {
         my $user = $self->stash('current_user');
         return $self->render(status => 401, text => 'Unauthorized') unless $user;
 
-        if ($user->{role} eq 'parent') {
+        if ($self->_family($user)) {
             return $self->_parent_inbox($user);
-        } elsif ($user->{role} =~ /^(admin|staff|instructor)$/) {
+        } elsif ($self->_staff($user)) {
             return $self->_staff_compose($user);
         } else {
-            return $self->render(status => 403, text => 'Forbidden');
+            return $self->render_forbidden;
         }
+    }
+
+    # Admin and staff compose and manage messages; a teacher is staff (ADR 008).
+    method _staff ($user) {
+        my $role = $user->{role} // '';
+        return $role =~ /\A(?:admin|staff)\z/;
+    }
+
+    # Parents and students read the messages addressed to them, and only those; neither composes
+    # (ADR 008, decision 10).
+    method _family ($user) {
+        my $role = $user->{role} // '';
+        return $role =~ /\A(?:parent|student)\z/;
     }
 
     # Parent inbox view
@@ -60,7 +73,8 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
 
         # Programs, sessions and locations to address
         my $choices = Registry::DAO::Message->scope_choices($db);
-        $self->stash( %$choices, scheduled => Registry::DAO::Message->get_scheduled_unsent($db) );
+        $self->stash( %$choices, scheduled => Registry::DAO::Message->get_scheduled_unsent($db),
+            reaches => Registry::DAO::Message->reach_choices($db), reach_labels => \%Registry::DAO::Message::REACH_LABEL );
 
         $self->render(template => 'messages/compose');
     }
@@ -71,12 +85,30 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         return $self->param( $field{ $scope // '' } // 'scope_id' ) // $self->param('scope_id');
     }
 
+    # The reach the sender chose, undef for the tenant's own; a reach wider than the tenant's
+    # answers 400 and returns nothing.
+    method _reach ($db) {
+        my $reach = $self->param('reach');
+        return ( 1, undef ) unless defined $reach && length $reach;
+        return ( 1, $reach ) if grep { $_ eq $reach } Registry::DAO::Message->reach_choices($db)->@*;
+        $self->render( json => { error => "message reach '$reach' is not one this tenant allows" }, status => 400 );
+        return;
+    }
+
+    # The instant a posted time names, as Postgres reads it: ISO 8601 with a zone, as the page's script
+    # sends it, since only the browser knows the sender's. Undef for anything else, or a time gone by.
+    method _send_time ($posted) {
+        return unless $posted =~ /\A(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d(?:\.\d+)?)(Z|[+-]\d\d:\d\d)\z/;
+        my $at = eval { DateTime::Format::Pg->parse_timestamptz( "$1 $2" . ( $3 eq 'Z' ? '+00' : $3 ) ) } or return;
+        return $at > DateTime->now ? DateTime::Format::Pg->format_timestamptz($at) : undef;
+    }
+
     # Send a new message
     method create {
         my $user = $self->stash('current_user');
         return $self->render(status => 401, text => 'Unauthorized') unless $user;
-        return $self->render(status => 403, text => 'Forbidden')
-            unless $user->{role} =~ /^(admin|staff|instructor)$/;
+        return $self->render_forbidden
+            unless $self->_staff($user);
 
         my $db = $self->dao($self->stash('tenant'))->db;
 
@@ -87,18 +119,24 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         my $scope = $self->param('scope');
         my $scope_id = $self->_scope_id($scope);
         my $send_now = $self->param('send_now');
-        my $scheduled_for = $self->param('scheduled_for');
+        my $posted_time = $self->param('scheduled_for');
 
         unless ($subject && $body && $message_type && $scope) {
             return $self->render(json => {
                 error => 'Subject, body, message type, and scope are required'
             }, status => 400);
         }
+        my $scheduled_for;
+        if ( length( $posted_time // '' ) ) {
+            $scheduled_for = $self->_send_time($posted_time)
+                // return $self->render( json => { error => 'The time to send at must be in the future' }, status => 400 );
+        }
+        my ( $ok, $reach ) = $self->_reach($db) or return;
 
         try {
-            # Get recipients based on scope
+            # Get recipients based on scope, reaching whom the sender chose
             my $recipients = Registry::DAO::Message->recipients_for(
-                $db, { scope => $scope, id => $scope_id }
+                $db, { scope => $scope, id => $scope_id, reach => $reach }
             );
 
             unless (@$recipients) {
@@ -117,8 +155,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
                 message_type => $message_type,
                 scope => $scope,
                 scope_id => $scope_id || undef,
-                scheduled_for => $scheduled_for ?
-                    DateTime::Format::Pg->parse_datetime($scheduled_for) : undef
+                scheduled_for => $scheduled_for,
             };
 
             # Send the message
@@ -133,11 +170,12 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
                 success => 1,
                 message_id => $message->id,
                 recipients_count => scalar(@recipient_ids),
-                sent_now => $send_now ? 1 : 0
+                sent_now => $send_now && !$scheduled_for ? 1 : 0
             };
 
             if ($self->accepts('', 'html')) {
-                $self->flash(success => "Message sent to " . scalar(@recipient_ids) . " recipients");
+                $self->flash( success => sprintf 'Message %s %d %s',
+                    $scheduled_for ? 'scheduled for' : 'sent to', scalar @recipient_ids, @recipient_ids == 1 ? 'recipient' : 'recipients' );
                 return $self->redirect_to('messages_index');
             } else {
                 return $self->render(json => $response);
@@ -173,14 +211,14 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         return $self->render(status => 404, text => 'Message not found') unless $message;
 
         # Check if user has access to this message
-        if ($user->{role} eq 'parent') {
-            # Verify parent is a recipient
-            return $self->render(status => 403, text => 'Forbidden') unless $message->is_sent_to($db, $user->{id});
+        if ($self->_family($user)) {
+            # Verify the reader is a recipient
+            return $self->render_forbidden unless $message->is_sent_to($db, $user->{id});
 
             # Mark as read
             $message->mark_as_read($db, $user->{id});
-        } elsif ($user->{role} !~ /^(admin|staff|instructor)$/) {
-            return $self->render(status => 403, text => 'Forbidden');
+        } elsif (!$self->_staff($user)) {
+            return $self->render_forbidden;
         }
 
         # Get sender info
@@ -200,8 +238,8 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
     method cancel {
         my $user = $self->stash('current_user');
         return $self->render(status => 401, text => 'Unauthorized') unless $user;
-        return $self->render(status => 403, text => 'Forbidden')
-            unless $user->{role} =~ /^(admin|staff|instructor)$/;
+        return $self->render_forbidden
+            unless $self->_staff($user);
 
         my $db = $self->dao($self->stash('tenant'))->db;
         my $message = Registry::DAO::Message->find($db, { id => $self->param('id') });
@@ -220,7 +258,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         my $user = $self->stash('current_user');
         return $self->render(status => 401, text => 'Unauthorized') unless $user;
         return $self->render(status => 403, text => 'Forbidden')
-            unless $user->{role} eq 'parent';
+            unless $self->_family($user);
 
         my $message_id = $self->param('id');
         my $db = $self->dao($self->stash('tenant'))->db;
@@ -228,7 +266,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         my $message = Registry::DAO::Message->find($db, { id => $message_id });
         return $self->render(status => 404, text => 'Message not found') unless $message;
 
-        # Verify parent is a recipient
+        # Verify the reader is a recipient
         return $self->render(status => 403, text => 'Forbidden') unless $message->is_sent_to($db, $user->{id});
 
         # Mark as read
@@ -242,14 +280,15 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         my $user = $self->stash('current_user');
         return $self->render(status => 401, text => 'Unauthorized') unless $user;
         return $self->render(status => 403, text => 'Forbidden')
-            unless $user->{role} =~ /^(admin|staff|instructor)$/;
+            unless $self->_staff($user);
 
         my $scope = $self->param('scope');
         my $scope_id = $self->_scope_id($scope);
         my $db = $self->dao($self->stash('tenant'))->db;
+        my ( $ok, $reach ) = $self->_reach($db) or return;
 
         my $recipients = Registry::DAO::Message->recipients_for(
-            $db, { scope => $scope, id => $scope_id }
+            $db, { scope => $scope, id => $scope_id, reach => $reach }
         );
 
         $self->render(json => {
@@ -263,7 +302,7 @@ class Registry::Controller::Messages :isa(Registry::Controller) {
         my $user = $self->stash('current_user');
         return $self->render(status => 401, text => 'Unauthorized') unless $user;
         return $self->render(status => 403, text => 'Forbidden')
-            unless $user->{role} eq 'parent';
+            unless $self->_family($user);
 
         my $db = $self->dao($self->stash('tenant'))->db;
         my $count = Registry::DAO::Message->get_unread_count($db, $user->{id});

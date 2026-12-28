@@ -9,6 +9,7 @@ class Registry::DAO::WorkflowSteps::SignupPlace :isa(Registry::DAO::WorkflowStep
     use Registry::DAO::MeteringEvent;
     use Registry::DAO::Resource;
     use Registry::DAO::WaitlistEntry;
+    use Registry::Guard;
 
     use constant RESOURCE => 'new studio signup';
 
@@ -27,10 +28,22 @@ class Registry::DAO::WorkflowSteps::SignupPlace :isa(Registry::DAO::WorkflowStep
         return defined $left && $left == 0;
     }
 
+    # Signup is the platform's: it makes a tenant against the platform's places.
+    use constant AUTHORITY => 'request_on_platform';
+
+    # Dies with a Registry::Refusal unless $db is the platform's schema: the
+    # check this step and signup's later steps make before they read or write,
+    # whichever workflow row composed them.
+    sub refuse_off_platform ( $class, $db ) { Registry::Guard::refuse_in_schema( $db, AUTHORITY ) }
+
     # What the first page shows, from the request's params and what the run
     # has recorded (a person who has just joined or given a place up). Also
-    # called without a run, by the page that starts one.
-    sub landing_data ( $class, $db, $params = {}, $run_data = {} ) {
+    # called without a run, by the page that starts one. Named: requester (see
+    # Registry::Guard), run_data. A requester the platform's signup does not
+    # serve, or none, gets a Registry::Refusal and nothing read.
+    sub landing_data ( $class, $db, $params = {}, %opt ) {
+        if ( my $refusal = Registry::Guard::step_refusal( $db, $opt{requester}, AUTHORITY ) ) { return $refusal }
+        my $run_data = $opt{run_data} // {};
         my $data = { map { $_ => $run_data->{$_} } grep { $run_data->{$_} } qw( waitlist_joined waitlist_error place_declined ) };
         my $resource = $class->signup_resource($db) or return $data;
         if ( my $place = Registry::DAO::WaitlistEntry->signup_place( $db, $params->{place} ) ) {
@@ -47,10 +60,14 @@ class Registry::DAO::WorkflowSteps::SignupPlace :isa(Registry::DAO::WorkflowStep
     }
 
     method prepare_template_data ( $db, $run, $params = {} ) {
-        return { %{ $run->data || {} }, %{ $self->landing_data( $db, $params, $run->data || {} ) } };
+        my $landing = $self->landing_data( $db, $params,
+            run_data => $run->data || {}, requester => Registry::Guard::schema_requester($db) );
+        die $landing if $landing isa Registry::Refusal;
+        return { %{ $run->data || {} }, %$landing };
     }
 
     method process ( $db, $form_data, $run = undef ) {
+        $self->refuse_off_platform($db);
         my $WAIT = 'Registry::DAO::WaitlistEntry';
 
         # A mailed place: let the signup through with the place named, or give it up.
@@ -67,17 +84,17 @@ class Registry::DAO::WorkflowSteps::SignupPlace :isa(Registry::DAO::WorkflowStep
         return {} unless $self->is_full( $db, $resource );
 
         # Today is full: the page asks for a place in the line.
-        my %given = map { $_ => $form_data->{"waitlist_$_"} } qw( name email studio );
-        my $ask = { name => 'Please enter your name.', email => 'Please enter your email address.', studio => "Please enter your studio's name." };
-        for my $field (qw( name email studio )) {
-            $given{$field} = ( $given{$field} // '' ) =~ s/\A\s+|\s+\z//gr;
+        my %given = map { $_ => $form_data->{"waitlist_$_"} } qw( name email tenant );
+        my $ask = { name => 'Please enter your name.', email => 'Please enter your email address.', tenant => "Please enter your tenant's name." };
+        for my $field (qw( name email tenant )) {
+            $given{$field} = trim( $given{$field} // '' );
             return { stay => 1, waitlist_error => $ask->{$field} } unless length $given{$field};
         }
         require Registry::DAO::Notification;
         return { stay => 1, waitlist_error => 'Please enter a valid email address.' }
             unless Registry::DAO::Notification::plain_address( $given{email} );
         try {
-            $WAIT->join_signup( $db, { resource_id => $resource->id, name => $given{name}, email => $given{email}, studio_name => $given{studio} } );
+            $WAIT->join_signup( $db, { resource_id => $resource->id, name => $given{name}, email => $given{email}, studio_name => $given{tenant} } );
         }
         catch ($e) {
             die $e unless $e isa Registry::DAO::Entitlement::Refused;

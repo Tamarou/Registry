@@ -117,7 +117,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
                 && !@{ Registry::DAO::Payment->instalment_settlement( $db, $entitlement->id, $delta )->{rows} } ) {
             my $why = 'the instalments it was to be settled against have been billed';
             return $self->_needs_admin( $db, $tx, $run, $data, $payment, $why ) if ref $payment;
-            return $self->_stay("This booking cannot move: $why. The studio can sort it out with you.");
+            return $self->_stay("This booking cannot move: $why. The tenant can sort it out with you.");
         }
         my $moved = $entitlement;
         if ( my $to = $change->{transfer} ) { $moved = $self->_transfer( $db, $hold, $entitlement, $to ) }
@@ -228,7 +228,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         my $short   = $owed - List::Util::sum0( map { $_->{cents} } @$sources );
         Registry::DAO::Notification->alert_admins( $db, 'A change owed more than was paid',
             sprintf( 'Booking %s changed on run %s and was owed %d cents back, but only %d cents of its payments can be '
-                . 'refunded. The rest is not refunded; check the charges in the studio\'s Stripe dashboard.',
+                . 'refunded. The rest is not refunded; check the charges in the tenant\'s Stripe dashboard.',
                 $moved->id, $run->id, $owed, $owed - $short ),
             { workflow_run_id => $run->id } ) if $short;
         return undef unless @$sources;
@@ -376,7 +376,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
     method _needs_admin ( $db, $tx, $run, $data, $payment, $why ) {
         my $change  = $data->{change_hold};
         my $back    = ref $payment ? ( $change->{charge_cents} // 0 ) - ( $change->{fee_cents} // 0 ) : 0;
-        my $told    = "Your change fee is paid, but $why, so your booking has not moved. The studio has been told and will sort it out with you.";
+        my $told    = "Your change fee is paid, but $why, so your booking has not moved. The tenant has been told and will sort it out with you.";
         my $refund;
         # The booking's own payment, as when the move is made: linked with the refund of the difference (see
         # _refund), or here when there is none.
@@ -399,7 +399,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         }
         if ( $back > 0 ) {
             $told  = sprintf 'Your change could not be made: %s, so your booking has not moved. $%.2f of your payment is being refunded; '
-                . 'the change fee is kept. The studio has been told and will sort it out with you.', $why, $back / 100;
+                . 'the change fee is kept. The tenant has been told and will sort it out with you.', $why, $back / 100;
             $refund = { made => 0, told => $told, refunds => [ {
                 payment_id      => $payment->id,
                 entitlement_id  => $change->{entitlement_id},

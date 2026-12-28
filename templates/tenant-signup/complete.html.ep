@@ -1,5 +1,6 @@
-% extends 'layouts/default';
-% title 'Your studio is live';
+% page_requires('request_on_platform') if app->renderer->get_helper('page_requires');
+% layout 'workflow';
+% title 'Your tenant is live';
 % my $plan = stash('plan') || {};
 % my $url  = stash('tenant_url') || '';
 
@@ -59,7 +60,7 @@
                     <h3>Connect Your Stripe Account</h3>
                     <p>So families can pay you online. A program with a price cannot be
                        published until this is done &mdash; free programs work without it.</p>
-                    <a href="<%= $url %>/admin/billing" class="btn btn-primary" target="_blank">Set Up Payments &rarr;</a>
+                    <a href="<%= $url %>/offer-publishing" class="btn btn-primary" target="_blank">Set Up Payments &rarr;</a>
                 </div>
             </article>
 

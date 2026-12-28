@@ -57,7 +57,7 @@ my $WAIT      = 'Registry::DAO::WaitlistEntry';
 my $registry  = Registry::DAO::Tenant->find( $db, { slug => 'registry' } );
 my $alex      = Registry::DAO::Tenant->platform($db)->primary_user($db);
 my $signup_id = Registry::DAO::Resource->find( $db, { name => 'new studio signup' } )->id;
-my $LIMITED   = q{We're welcoming a limited number of new studios each day. Leave your details and we'll email you when a place opens. You'll have 48 hours to use it.};
+my $LIMITED   = q{We're welcoming a limited number of new tenants each day. Leave your details and we'll email you when a place opens. You'll have 48 hours to use it.};
 my $VERIFY    = 'Verify your domain to remove the limit.';
 
 sub signup_used () { $METER->allowance( $db, undef, 'new studio signup', {} )->{used} }
@@ -108,7 +108,7 @@ my ( $ALPHA, $BETA, $CY, $DI ) = ( 'Alpha Clay', 'Beta Kiln', 'Cy Glaze', 'Di Sl
 subtest 'alex sets the daily signup limit to two on the usage view' => sub {
     my $t = client($alex);
     $t->post_ok( "/platform/usage/limits/$signup_id/tenant_signups" => form => { units => 2 } )->status_is(302);
-    $t->get_ok('/platform/usage')->status_is(200)
+    $t->get_ok('/platform-usage')->status_is(200)
       ->text_like( 'tr[data-limit-resource="new studio signup"][data-limit-meter="tenant_signups"] .units', qr/^2$/ );
     is $METER->remaining( $db, undef, 'new studio signup', {} ), 2, 'two places today';
 };
@@ -123,7 +123,7 @@ subtest 'two studios sign up; the third visitor meets the waitlist form and join
        ->element_exists_not( '.start-form', 'and the way in is not offered' );
     for my $who ( [ $CY, 'cy@acceptance.example' ], [ $DI, 'di@acceptance.example' ] ) {
         client()->post_ok( '/tenant-signup' => form => { waitlist_name => $who->[0], waitlist_email => $who->[1],
-            waitlist_studio => $who->[0] } )->status_is(302);
+            waitlist_tenant => $who->[0] } )->status_is(302);
     }
     is $WAIT->waiting_count( $db, $signup_id ), 2, 'two people wait';
     ok !tenant_named($_), "nothing is provisioned for $_" for $CY, $DI;
@@ -185,7 +185,7 @@ subtest 'each new studio holds solo v5 and its emails and runs are recorded' => 
     # The admin's dashboard is a staff run on the studio's Solo, a visitor's storefront run is anonymous.
     for my $name ( $ALPHA, $BETA ) {
         my $s = studio($name);
-        $s->{t}->get_ok( '/admin/dashboard' => $s->{host} )->status_is(200);
+        $s->{t}->get_ok( '/admin-dashboard' => $s->{host} )->status_is(200);
         client()->get_ok( '/session-checkout' => $s->{host} )->status_is(200);
         my @runs = events_for( $db, holder_tenant_id => $s->{tenant}->id, meter_key => 'workflow_runs' )->@*;
         my ($dash)  = grep { $_->{labels}{workflow} eq 'admin-dashboard' } @runs;
@@ -201,7 +201,7 @@ subtest 'each new studio holds solo v5 and its emails and runs are recorded' => 
 # Alpha's families: ten, each paying for a child in a session, four of them in a second.
 my ( $alpha, @payers, $session_ten, $session_four );
 sub dashboard_line ($s) {
-    $s->{t}->get_ok( '/admin/dashboard' => $s->{host} )->status_is(200);
+    $s->{t}->get_ok( '/admin-dashboard' => $s->{host} )->status_is(200);
     my $line = $s->{t}->tx->res->dom->at('#bulk-allowance');
     return $line ? $line->all_text =~ s/\s+/ /gr =~ s/^ | $//gr : '';
 }
@@ -250,7 +250,7 @@ subtest 'the studio\'s announcement is refused at compose past the allowance' =>
 
 my $scheduled;
 subtest 'a scheduled announcement holds allowance until staff cancel it' => sub {
-    compose( $session_four, scheduled_for => '2031-01-01 09:00:00+00' );
+    compose( $session_four, scheduled_for => '2031-01-01T09:00:00.000Z' );
     $alpha->{t}->status_is(302);
     ($scheduled) = $alpha->{db}->query( q{SELECT id FROM messages WHERE scheduled_for IS NOT NULL} )->array->@*;
     ok $scheduled, 'it is scheduled';
@@ -356,7 +356,7 @@ subtest 'another studio is isolated' => sub {
     is dashboard_line($one), '', 'and alpha\'s verified domain is alpha\'s alone';
 
     my $t = client($alex);
-    $t->get_ok('/platform/usage')->status_is(200);
+    $t->get_ok('/platform-usage')->status_is(200);
     for my $s ( $one, $two ) {
         my $slug = $s->{tenant}->slug;
         for my $meter (qw( email_sends workflow_runs )) {

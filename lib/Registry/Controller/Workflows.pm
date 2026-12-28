@@ -6,6 +6,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
     use Carp qw(confess);
     use DateTime;
     use Mojo::Promise ();
+    use Registry::FormNote;
+    use Registry::Refusal;
     use Registry::Utility::BaseDomain ();
 
     method workflow ( $slug = $self->param('workflow') ) {
@@ -72,10 +74,16 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # Bound before its first step runs: a signed-in starter by the `user`
         # written below, anyone else by this session.
         $self->_bind_to_session($run) unless ref $self->stash('current_user');
-        my $data =
-          $self->_apply_server_owned_data( $self->req->params->to_hash, $run );
 
-        $run->process( $dao->db, $first_step, $data );
+        # Only a form is checked for its token. A GET may be a link that anyone sent, so its first step is
+        # given nothing of the address but the names it says a link may carry. Nor is a step that is a page and
+        # nothing more given a form here, where the promise it may answer with is dropped (?_method=GET, a callcc).
+        my $sent      = $self->req->params->to_hash;
+        my $page_only = $first_step->can('page_only') && $first_step->page_only;
+        $sent = { map { exists $sent->{$_} ? ( $_ => $sent->{$_} ) : () } $first_step->link_may_carry }
+            if $page_only || uc( $self->req->method ) ne 'POST';
+
+        $run->process( $dao->db, $first_step, $self->_apply_server_owned_data( $sent, $run ) );
         return $run;
     }
 
@@ -138,10 +146,14 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # waitlist_entry_id names the offered entry whose run may take the queue's seat; only the offer sets it.
         # checkout_outcome is each cart line booked or refunded; only CompleteSessionCheckout writes it.
         # subscription, setup_intent_id and payment_method_id: signup takes no card and runs no subscription.
+        # payment_attempts counts a signup's presses of the commit button; only TenantPayment writes it.
         # payment_user_id is who a payment is made for when that is not the one acting (a change staff run); only PayChangeDifference writes it.
+        # redirect, stay, next_step, errors, field_errors, _validation_errors and template_data are what a step
+        # returns to say where the run goes and what is shown. The base step returns what it was sent, so a posted
+        # one would speak for it. _page_note is the signed note in the form of a page (see _note_sent).
         for my $key ( keys %$data ) {
             delete $data->{$key}
-                if $key =~ /\A(?:user|user_id|payment_user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|change_approved|change_declined|change_refused|decision_state|decision_run_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome|waitlist_entry_id|offered_line|checkout_requeued|subscription|setup_intent_id|payment_method_id)(?:\[|\z)/;
+                if $key =~ /\A(?:user|user_id|payment_user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|change_approved|change_declined|change_refused|decision_state|decision_run_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome|waitlist_entry_id|offered_line|checkout_requeued|subscription|setup_intent_id|payment_method_id|payment_attempts|redirect|stay|next_step|errors|field_errors|_validation_errors|template_data|_page_note)(?:\[|\z)/;
         }
 
         # Mojolicious fills remote_address from X-Forwarded-For only in
@@ -233,10 +245,12 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         my $index_template = $workflow_slug . '/index';
         if ($self->app->renderer->template_path({ template => $index_template, format => 'html', handler => 'ep' })) {
             # A first step that knows what its page says before any run exists
-            # (signup's waitlist and held place) says it.
+            # (signup's waitlist and held place) says it, to the requester it is
+            # told of; it answers a requester it refuses with a refusal alone.
             my $first = $workflow->first_step($dao->db);
             my $landing = $first && $first->can('landing_data')
-                ? $first->landing_data( $dao->db, $self->req->params->to_hash ) : {};
+                ? $first->landing_data( $dao->db, $self->req->params->to_hash, requester => $self->requester, log => $self->app->log ) : {};
+            return $self->render_forbidden if $landing isa Registry::Refusal;
             return $self->render(
                 template => $index_template,
                 action   => $self->url_for('workflow_start'),
@@ -282,7 +296,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # screen showed a location selected above a list that had not been
         # narrowed at all.
         my $params = $self->req->params->to_hash;
-        my $template_data = $step->prepare_template_data($dao->db, $run, $params);
+        my $template_data = $self->_page_data( $step, $run, $params );
+        return $self->reply->not_found if delete $template_data->{_not_found};
         $self->_drive_waiting($template_data);
         my $workflow_progress = $self->_get_workflow_progress($run, $step);
 
@@ -299,8 +314,15 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             data_json => $data_json,
             errors_json => $errors_json,
             workflow_progress => $workflow_progress,
-            %$template_data,
+            $self->_given_step_data( $workflow_slug . '/' . $step->slug, $template_data ),
         );
+    }
+
+    # How the template $name is given what its step prepared. A page of the theme gets it whole, under one
+    # key, so that no field called status, title or action takes the place of the page's own. An .ep file
+    # reads each field from the stash, so it gets those that may be there.
+    method _given_step_data ( $name, $data ) {
+        return $self->page_for($name) ? ( step_data => $data ) : $self->_as_variables($data);
     }
 
     method _find_or_create_run ($workflow) {
@@ -330,7 +352,15 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # Same gate as index(), for the same routes.
         return unless $self->require_workflow_role($workflow_slug);
         my $workflow = $self->workflow($workflow_slug);
-        
+
+        # A page and nothing more (the platform's screens): its GET is all
+        # there is, so a POST starts no run and changes nothing.
+        my $first = $workflow->first_step( $dao->db );
+        if ( $first && $first->can('page_only') && $first->page_only ) {
+            $self->res->headers->allow('GET');
+            return $self->render( text => 'Method Not Allowed', status => 405 );
+        }
+
         # A first step that fails (a refused class, a dying process) surfaces as the error it is.
         my $run = $self->new_run($workflow);
 
@@ -338,10 +368,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         my $next_step = $run->next_step($dao->db);
         unless ($next_step) {
             # If there's no next step but we have a step, we might be at the end already
-            if ($run->latest_step($dao->db)) {
-                $self->render(text => 'DONE', status => 201);
-                return;
-            }
+            return $self->_go_home if $run->latest_step($dao->db);
             
             die "Workflow (${\ $workflow->slug}) unable to process";
         }
@@ -349,8 +376,9 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         $self->redirect_to(
             $self->url_for(
                 'workflow_step',
-                run  => $run->id,
-                step => $next_step->slug,
+                workflow => $workflow->slug,    # at / the address names none
+                run      => $run->id,
+                step     => $next_step->slug,
             )
         );
     }
@@ -404,22 +432,24 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # and the button looked like it had done nothing. The tenant-signup
         # rate limit is the refusal that made this visible.
         my $errors = $self->flash('validation_errors') || [];
+
+        # Pass query params to prepare_template_data so step classes can
+        # load section-specific data (e.g., admin dashboard filters).
+        return $self->_render_asked_step( $run, $step, $errors, $self->req->params->to_hash );
+    }
+
+    # The step that the address names, with these errors. %also is what its template is given besides.
+    method _render_asked_step ( $run, $step, $errors, $params = {}, %also ) {
+        my $dao = $self->dao;
         my $data_json = Mojo::JSON::encode_json($run->data || {});
         my $errors_json = Mojo::JSON::encode_json($errors);
 
         # Get workflow progress data
         my $workflow_progress = $self->_get_workflow_progress($run, $step);
-
-        # Pass query params to prepare_template_data so step classes can
-        # load section-specific data (e.g., admin dashboard filters).
-        my $params = $self->req->params->to_hash;
-        my $template_data = $step->prepare_template_data($dao->db, $run, $params);
+        my $template_data = $self->_page_data( $step, $run, $params );
+        # A step answers _not_found for a request it has nothing for (an unknown section).
+        return $self->reply->not_found if delete $template_data->{_not_found};
         $self->_drive_waiting($template_data);
-
-        # HTMX: render fragment (no layout) for partial page updates
-        if ($self->is_htmx_request) {
-            $self->stash(_htmx_fragment => 1);
-        }
 
         # If the step returned a _section key, render that section's
         # sub-template instead of the main step template.
@@ -445,8 +475,67 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             data_json => $data_json,
             errors_json => $errors_json,
             workflow_progress => $workflow_progress,
-            %$template_data,
+            %also,
+            $self->_given_step_data( $template, $template_data ),
         );
+    }
+
+    # The theme's page whose form this request sent, or undef: for an .ep page, and for a GET, because
+    # Stripe's return is one, and a page made for a form must not be what a reload of that address shows.
+    method _page_posted_from () {
+        return undef if $self->req->method ne 'POST';
+        return $self->page_for( $self->param('workflow') . '/' . $self->param('step') );
+    }
+
+    # The note in the form that was sent, or undef unless it was made for a form of this page in this run.
+    method _note_sent ( $run, $page ) {
+        my $note = Registry::FormNote->open( $self->app->secrets->[0], $self->req->params->to_hash->{_page_note} ) // return undef;
+        my $is_ours = $note->{run} eq $run->id && $note->{page} eq $page->{name} && ( $page->{contract}{forms} // {} )->{ $note->{form} };
+        return $is_ours ? $note : undef;
+    }
+
+    # Adds to $data, the answers sent to $step from its $page, what the form did not show. Some steps take an
+    # answer that was not sent for a blank one, and a page may leave out any field that is not required, so
+    # each of those gets the value it has now. The form's note says what it showed: a field that it did show
+    # and that was not sent was left blank. Without a note nothing is added. Call this before
+    # _apply_server_owned_data, which drops the names that no form may send.
+    method _add_unshown ( $run, $step, $page, $data ) {
+        my $note    = $self->_note_sent( $run, $page ) // return;
+        my $fields  = $page->{contract}{forms}{ $note->{form} }{fields} // {};
+        my %is_told = map { $_ => 1 } $note->{fields}->@*, map {/\A([^\[]+)/} keys %$data;
+        my @unshown = grep { !$is_told{$_} && !( $fields->{$_} // {} )->{required} } keys %$fields or return;
+
+        # A failure here has to end the request, because the step would erase what could not be read.
+        my $now = $self->page_answers( $page, $self->_page_data( $step, $run ) )->{ $note->{form} } // {};
+        for my $field (@unshown) {
+            my $answer = $now->{$field};
+            my @texts  = map {"$_"} grep { defined && length } ref $answer eq 'ARRAY' ? @$answer : $answer;
+            $data->{$field} = @texts > 1 ? \@texts : $texts[0] if @texts;
+        }
+        return;
+    }
+
+    # Answers a refused form of $page with the page itself, which holds all that was typed. So nothing that
+    # was typed is kept anywhere. $result is what the step gave.
+    method _render_refusal ( $run, $step, $page, $result ) {
+        my %field_errors = ( $result->{field_errors} // {} )->%*;
+        my @errors;
+        for my $error ( ( $result->{_validation_errors} || $result->{errors} )->@* ) {
+            my $of_base = ref $error eq 'HASH';
+            push @errors, $of_base ? $error->{message} : $error;
+            $field_errors{ $error->{field} } //= $error->{message} if $of_base;
+        }
+
+        my $typed = $self->req->params->to_hash;
+        my $note  = $self->_note_sent( $run, $page );
+        delete $typed->@{qw( csrf_token _page_note )};
+        return $self->_render_asked_step( $run, $step, \@errors, {}, refused => {
+            form         => $note && $note->{form},
+            shown        => $note && $note->{fields},
+            errors       => \@errors,
+            field_errors => \%field_errors,
+            typed        => $typed,
+        } );
     }
 
     method process_workflow_run_step {
@@ -454,24 +543,39 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
 
         # Same refusal as the GET, through the same run() -- a POST is what a
         # crawler replaying a form does (#431), and what advances a run.
-        my $run = $self->run() or return $self->reply->not_found;
+        # An admin's save in the page editor ends here when another admin signed in meanwhile.
+        my $run = $self->run() or return $self->typed_text_back( run_is_not_theirs => 1 ) || $self->reply->not_found;
 
         # if we're done, stop now
-        if ( $run->completed( $dao->db ) ) {
-            return $self->render( text => 'DONE', status => 201 );
-        }
+        return $self->_go_home if $run->completed( $dao->db );
 
         # we're not done so process the next step
         my ($step) = $run->next_step( $dao->db );
         die "No step found" unless $step;
 
-        # A replay (back button, double submit) is sent to where the run is.
-        return $self->redirect_to( $self->url_for(
-            'workflow_step',
-            workflow => $self->param('workflow'),
-            run      => $run->id,
-            step     => $step->slug,
-        ) ) unless $step->slug eq $self->param('step');
+        # A step behind the run: an edit when the run's step offers one there, else a
+        # replay (back button, double submit), which changes nothing. Both go to where the run is.
+        if ( ( my $posted = $self->param('step') ) ne $step->slug ) {
+            my $show = $step->slug;
+            if ( $step->can('revises') ) {
+                my $data  = $self->req->params->to_hash;
+                my $page  = $self->_page_posted_from;
+                my $asked = $page && Registry::DAO::WorkflowStep->find( $dao->db, { workflow_id => $run->workflow_id, slug => $posted } );
+                $self->_add_unshown( $run, $asked, $page, $data ) if $asked && grep { $_ eq $posted } $step->revises($run);
+                $self->_apply_server_owned_data( $data, $run );
+                if ( my $refused = $run->revise( $dao->db, $step, $posted, $data ) ) {
+                    if ($page) {
+
+                        # Read again, because what the step wrote before it refused was undone.
+                        return $self->_render_refusal( $self->run, $asked, $page, $refused );
+                    }
+                    $self->flash( validation_errors => $refused->{_validation_errors} || $refused->{errors} );
+                    $show = $posted;
+                }
+            }
+            return $self->redirect_to( $self->url_for(
+                'workflow_step', workflow => $self->param('workflow'), run => $run->id, step => $show ) );
+        }
 
         my $data = $self->req->params->to_hash;
         
@@ -500,6 +604,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             }
         }
 
+        my $page = $self->_page_posted_from;
+        $self->_add_unshown( $run, $step, $page, $data ) if $page;
         return $self->_process_step( $run, $step, $data );
     }
 
@@ -514,17 +620,46 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # the response can only be rendered once it settles. render_later keeps
         # Mojolicious from closing the transaction in the meantime.
         if ( $result isa Mojo::Promise ) {
-            $self->render_later;
+            # The controller holds its transaction weakly. Without this it goes with a browser that has left, and
+            # what comes of the promise dies of that.
+            my $tx = $self->render_later->tx;
             return $result->then(
                 sub ($resolved) { $self->_render_step_result( $run, $step, $resolved ) },
                 sub ($error) {
                     $self->app->log->error("Workflow step failed: $error");
                     $self->render( text => 'Workflow error', status => 500 );
                 },
-            );
+            )->finally( sub { undef $tx } );
         }
 
         return $self->_render_step_result( $run, $step, $result );
+    }
+
+    # Names that say what is rendered and how, or that this controller gives a page itself. Mojolicious runs
+    # an argument named inline as Perl, and self and c are the controller in every template. The last line is
+    # what the application keeps in the stash about the request and the page: current_user says who is asking.
+    my %IS_NO_DATA = map { $_ => 1 } qw(
+        action app cb controller data extends format handler inline json layout namespace path template text variant
+        run step workflow errors_json data_json workflow_progress outcome_definition_id self c
+        current_user tenant request_started title_html refused
+    );
+
+    # The names by which a step's page data directs this controller.
+    my @DIRECTIONS = qw( _not_found _section resume_run_ids status );
+
+    # What $step gives its page, in a hash of its own. A run holds whatever was posted to it, and most steps
+    # give their page all of that, so a direction the run's data has is not taken for the step's.
+    method _page_data ( $step, $run, @params ) {
+        my %data = ( $step->prepare_template_data( $self->dao->db, $run, @params ) // {} )->%*;
+        delete $data{$_} for grep { exists( ( $run->data // {} )->{$_} ) } @DIRECTIONS;
+        return \%data;
+    }
+
+    # The entries of $data that may be arguments of render: those that a template can have as variables, and
+    # that take the place of nothing. An answer posted under another name is still in data_json.
+    method _as_variables ($data) {
+        my $stash = $self->stash;
+        return map { $_ => $data->{$_} } grep { /\A[a-zA-Z]\w*\z/a && !$IS_NO_DATA{$_} && !exists $stash->{$_} } keys %$data;
     }
 
     # A page that found runs whose wait is over (a request moot because its booking ended) names them;
@@ -578,12 +713,15 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # Steps may use either '_validation_errors' or 'errors' key.
         my $validation_errors = $result->{_validation_errors} || $result->{errors};
         if ($validation_errors) {
+            if ( my $page = $self->_page_posted_from ) {
+                return $self->_render_refusal( $run, $step, $page, $result );
+            }
+
             if ($self->is_htmx_request) {
-                # HTMX: re-render current step as fragment with errors
-                $self->stash(_htmx_fragment => 1);
+                # HTMX: re-render current step (a fragment) with errors
                 my $workflow_slug = $self->param('workflow');
                 my $step_slug    = $self->param('step');
-                my $template_data = $step->prepare_template_data($dao->db, $run);
+                my $template_data = $self->_page_data( $step, $run );
                 return $self->render(
                     template    => $workflow_slug . '/' . $step_slug,
                     errors_json => Mojo::JSON::encode_json($validation_errors),
@@ -592,7 +730,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                         run      => $self->param('run'),
                         step     => $step_slug),
                     run         => $run,
-                    %$template_data,
+                    $self->_given_step_data( $workflow_slug . '/' . $step_slug, $template_data ),
                 );
             }
 
@@ -613,7 +751,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # the step result reaches the template (redirect loses POST context).
         if ($result->{stay}) {
             my $template_data = {
-                %{ $step->prepare_template_data($dao->db, $run) },
+                %{ $self->_page_data( $step, $run ) },
                 %{ $result->{template_data} || {} },
             };
             my $workflow_slug = $self->param('workflow');
@@ -624,11 +762,6 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                 $result->{errors} || $self->flash('validation_errors') || []
             );
             my $workflow_progress = $self->_get_workflow_progress($run, $step);
-
-            # HTMX: render fragment (no layout), no URL push for stay
-            if ($self->is_htmx_request) {
-                $self->stash(_htmx_fragment => 1);
-            }
 
             return $self->render(
                 template          => $workflow_slug . '/' . $step_slug,
@@ -643,7 +776,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                 data_json         => $data_json,
                 errors_json       => $errors_json,
                 workflow_progress => $workflow_progress,
-                %$template_data,
+                $self->_given_step_data( $workflow_slug . '/' . $step_slug, $template_data ),
             );
         }
 
@@ -680,11 +813,10 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             my $next_url = $self->url_for( step => $next->slug );
 
             if ($self->is_htmx_request) {
-                # HTMX: render next step as fragment, push URL
-                $self->stash(_htmx_fragment => 1);
+                # HTMX: render next step (a fragment), push URL
                 $self->htmx->res->push_url($next_url);
                 my $workflow_slug = $self->param('workflow');
-                my $template_data = $next->prepare_template_data($dao->db, $run);
+                my $template_data = $self->_page_data( $next, $run );
                 my $workflow_progress = $self->_get_workflow_progress($run, $next);
                 return $self->render(
                     template          => $workflow_slug . '/' . $next->slug,
@@ -698,7 +830,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                     data_json         => Mojo::JSON::encode_json($run->data || {}),
                     errors_json       => Mojo::JSON::encode_json([]),
                     workflow_progress => $workflow_progress,
-                    %$template_data,
+                    $self->_given_step_data( $workflow_slug . '/' . $next->slug, $template_data ),
                 );
             }
 
@@ -723,7 +855,18 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             return $self->redirect_to($url);
         }
 
-        return $self->render( text => 'DONE', status => 201 );
+        return $self->_go_home;
+    }
+
+    # A finished run with nowhere to return to sends its person home (home_url: their
+    # home, or / with none or nobody signed in), never anywhere the request names. An
+    # HTMX post is told with HX-Redirect, since it would follow a 302 and swap the
+    # whole home into the form's target.
+    method _go_home () {
+        my $home = $self->home_url;
+        return $self->redirect_to($home) unless $self->is_htmx_request;
+        $self->htmx->res->redirect($home);
+        return $self->rendered(204);
     }
 
     method get_outcome_definition {
@@ -915,13 +1058,6 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         return Registry::DAO::Tenant->available_slug_for_name($db, $name);
     }
     
-    method _slug_exists($db, $slug) {
-        my $result = $db->query('SELECT COUNT(*) FROM registry.tenants WHERE slug = ?', $slug);
-        return $result->array->[0] > 0;
-    }
-    
-    
-
     method start_continuation {
         # The target is a workflow slug in its own right, so it needs the same
         # role check the /:workflow guard applies -- otherwise a callcc out of

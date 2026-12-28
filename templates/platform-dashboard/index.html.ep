@@ -1,0 +1,73 @@
+%# ABOUTME: platform-dashboard's page: the platform admin's home, with the platform panels and the platform tenant's own settings.
+%# ABOUTME: Its menu is the shell's (the bar shows the viewer's home menu); each panel is a platform page fetched as an HTMX fragment. A platform-admin page.
+% page_requires('platform_admin') if app->renderer->get_helper('page_requires');
+% layout 'app';
+% title 'Platform';
+
+%# The panels are the platform pages themselves, each asked for as a fragment,
+%# and shown only when the run gate admits the viewer to that page: without the
+%# operator right, revenue and usage are neither listed nor embedded.
+% my @panels = grep { may_start_workflow( $_->[0] ) } (
+%     [ 'platform-tenants', 'Tenants' ],
+%     [ 'platform-revenue', 'Revenue' ],
+%     [ 'platform-usage',   'Usage' ],
+% );
+<div data-home="platform-dashboard">
+    <div class="stack">
+        <h1><%= title %></h1>
+        %= include 'page-editor/_attention'
+    </div>
+
+    <div class="dashboard-grid">
+        % for my $panel (@panels) {
+            % my ( $slug, $label ) = @$panel;
+        <section class="dashboard-card dashboard-card-large" aria-label="<%= $label %>">
+            <div class="dashboard-card-header">
+                <h2><a href="/<%= $slug %>"><%= $label %></a></h2>
+            </div>
+            <div class="dashboard-card-content" data-home-panel="<%= $slug %>"
+                 hx-get="/<%= $slug %>" hx-trigger="load" hx-swap="innerHTML">
+                <p class="form-help">Loading <%= lc $label %>…</p>
+            </div>
+        </section>
+        % }
+
+        %# The platform tenant's own tenant-admin pages: routes no menu entry
+        %# fronts, so they are reached from here, as the admin home reaches them.
+        <section class="dashboard-card" id="home-settings" aria-label="Settings">
+            <div class="dashboard-card-header">
+                <h2>Settings</h2>
+            </div>
+            <div class="dashboard-card-content">
+                <ul class="item-list">
+                    <li><a href="/admin/domains">Domains</a></li>
+                    <li><a href="/admin/connections">Connected apps</a></li>
+                    <li><a href="/admin/brand">Brand</a></li>
+                    %# The workflow builder is in no platform menu; its run gate decides the link.
+                    % if ( may_start_workflow('workflow-creation') ) {
+                    <li><a href="/workflow-creation">Workflows</a></li>
+                    % }
+                </ul>
+            </div>
+        </section>
+
+        <section class="dashboard-card" id="home-links" aria-label="More">
+            <div class="dashboard-card-header">
+                <h2>More</h2>
+            </div>
+            <div class="dashboard-card-content">
+                <ul class="item-list">
+                    <li><a href="/messages">Messages</a></li>
+                    %# Minion::Admin's own pages, mounted by the plugin under the operator guard.
+                    % if ( allows('operator') ) {
+                    <li><a href="/platform/jobs">Jobs</a></li>
+                    % }
+                    %# The operator's fee-refund exception is in no menu; its run gate decides the link.
+                    % if ( may_start_workflow('platform-fee-refund-exception') ) {
+                    <li><a href="/platform-fee-refund-exception">Fee refund exceptions</a></li>
+                    % }
+                </ul>
+            </div>
+        </section>
+    </div>
+</div>

@@ -2,62 +2,17 @@
 // ABOUTME: Tests dashboard access, the register of a session day, and marking present or absent on it.
 
 const { test, expect } = require('./fixtures/base');
-const { queryJson } = require('./journey_helpers');
-const { execSync } = require('child_process');
+const { captureScreens } = require('./fixtures/screens');
+const { queryJson, openMenu, newTenant, seedTenant, loginToken, loginWithToken } = require('./journey_helpers');
 
 test.describe.configure({ mode: 'serial', timeout: 120000 });
 
-function seedTeacherData(testDB) {
-  const output = execSync(
-    'carton exec perl t/playwright/setup_teacher_test_data.pl',
-    {
-      cwd: process.cwd(),
-      env: { ...process.env, DB_URL: testDB.dbUrl },
-      encoding: 'utf8',
-    }
-  ).trim();
+// Amara's tenant, signed up through the funnel; every page is opened on its host.
+const tenant = {};
+test.use({ baseURL: async ({}, use) => use(tenant.base) });
 
-  if (!output) {
-    throw new Error('setup_teacher_test_data.pl produced no output');
-  }
-  return JSON.parse(output);
-}
-
-// Mint a fresh single-use magic link token for the given user.
-// Magic link tokens are single-use; call this right before each loginWithToken.
-// Perl sigils must be escaped with \\$ so the shell does not consume them.
-function freshToken(testDB, userId) {
-  const script = `
-    use lib qw(lib t/lib);
-    use Registry::DAO;
-    use Registry::DAO::MagicLinkToken;
-    my \\$dao = Registry::DAO->new(url => '${testDB.dbUrl}');
-    my \\$db  = \\$dao->db;
-    my (undef, \\$pt) = Registry::DAO::MagicLinkToken->generate(\\$db, {
-        user_id    => '${userId}',
-        purpose    => 'login',
-        expires_in => 24,
-    });
-    print \\$pt;
-  `;
-
-  const plaintext = execSync(
-    `carton exec perl -e "${script.trim().replace(/\n\s*/g, ' ')}"`,
-    { cwd: process.cwd(), encoding: 'utf8' }
-  ).trim();
-
-  if (!plaintext) {
-    throw new Error('freshToken: empty output from Perl helper');
-  }
-  return plaintext;
-}
-
-async function loginWithToken(page, token) {
-  await page.goto(`/auth/magic/${token}`);
-  await page.waitForSelector('button[type="submit"]');
-  await page.click('button[type="submit"]');
-  await page.waitForLoadState('networkidle');
-}
+// A fresh single-use magic link for Amara, in her tenant: call it right before each loginWithToken.
+const freshToken = (testDB, userId) => loginToken(testDB, tenant.slug, userId);
 
 // ===========================================================================
 // Amara's Teacher Attendance Journey
@@ -65,8 +20,10 @@ async function loginWithToken(page, token) {
 test.describe('Amara teacher attendance journey', () => {
   let testData;
 
-  test.beforeAll(async ({ testDB }) => {
-    testData = seedTeacherData(testDB);
+  test.beforeAll(async ({ browser, testDB }) => {
+    test.setTimeout(240000);
+    await newTenant(browser, testDB, tenant);
+    testData = seedTenant(testDB, 'setup_teacher_test_data.pl', tenant.slug);
   });
 
   test('Amara logs in via magic link', async ({ registryPage, testDB }) => {
@@ -82,32 +39,37 @@ test.describe('Amara teacher attendance journey', () => {
       .toBeVisible({ timeout: 10000 });
   });
 
-  test('Amara sees the teacher dashboard', async ({ registryPage, testDB }) => {
+  test('Amara lands on her home from the teacher page', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.teacher_id));
     await registryPage.goto('/teacher/');
 
-    // Dashboard renders with navigation and teacher-specific content
-    await expect(registryPage.locator('nav.dashboard-nav')).toBeVisible();
-    await expect(registryPage).toHaveTitle(/Teacher Dashboard/);
+    // The teacher page is the admin and staff home now, with her classes on it.
+    await expect(registryPage).toHaveURL(/\/admin-dashboard$/);
+    await expect(registryPage.locator('header.shell-bar')).toBeVisible();
+    await expect(registryPage).toHaveTitle(/Admin Dashboard/);
+    await expect(registryPage.locator('#home-events')).toContainText('My Classes');
+    await captureScreens(registryPage, 'teacher-dashboard/overview', testInfo);
   });
 
   test('Amara sees navigation with staff links', async ({ registryPage, testDB }) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.teacher_id));
     await registryPage.goto('/teacher/');
 
-    const nav = registryPage.locator('nav.dashboard-nav');
-    await expect(nav.locator('a[href="/teacher/"]')).toBeVisible();
-    await expect(nav.locator('a[href="/admin/dashboard"]')).toBeVisible();
+    // The brand takes her home; the bar carries her home's menu
+    await expect(registryPage.locator('a.shell-brand')).toHaveAttribute('href', '/admin-dashboard');
+    const menu = await openMenu(registryPage, 'Today');
+    await expect(menu.getByRole('link', { name: 'Day view', exact: true })).toBeVisible();
 
     // Staff should NOT see admin-only domains link
-    await expect(nav.locator('a[href="/admin/domains"]')).toHaveCount(0);
+    await expect(registryPage.locator('a[href="/admin/domains"]')).toHaveCount(0);
   });
 
-  test('Amara can view attendance page for her event', async ({ registryPage, testDB }) => {
+  test('Amara can view attendance page for her event', async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.teacher_id));
     await registryPage.goto(`/teacher/attendance/${testData.event_id}`);
 
     await expect(registryPage).toHaveTitle(/Take Attendance/);
+    await captureScreens(registryPage, 'teacher-dashboard/attendance-register', testInfo);
   });
 
   test('Amara can navigate from dashboard to attendance', async ({ registryPage, testDB }) => {
@@ -130,12 +92,13 @@ test.describe('Amara teacher attendance journey', () => {
   // The bug this test exists for: a form that looks submitted and records
   // nothing. This one presses the real button, reads the rows back out of the
   // database, and then reopens the register the way Amara does after lunch.
-  test('Amara marks attendance on the real screen and it is recorded', async ({ registryPage, testDB }) => {
+  test('Amara marks attendance on the real screen and it is recorded', { tag: ['@journey:admin-dashboard', '@route:teacher_attendance'] }, async ({ registryPage, testDB }, testInfo) => {
     await loginWithToken(registryPage, freshToken(testDB, testData.teacher_id));
     await registryPage.goto(`/teacher/attendance/${testData.event_id}`);
 
     const rows = registryPage.locator('[data-entitlement-id]');
     await expect(rows).toHaveCount(testData.entitlement_ids.length);
+    await captureScreens(registryPage, 'teacher-dashboard/attendance-roster', testInfo);
 
     // Pick a mark per child, taking the ids from the screen rather than the
     // fixture, and mixing present with absent so a server that recorded one
@@ -153,7 +116,7 @@ test.describe('Amara teacher attendance journey', () => {
 
     const recorded = queryJson(
       testDB,
-      'registry',
+      tenant.slug,
       'SELECT entitlement_id, mark, recorded_by FROM entitlement_uses WHERE event_id = ?',
       testData.event_id
     );
@@ -169,7 +132,7 @@ test.describe('Amara teacher attendance journey', () => {
     // The absence earned a make-up credit.
     const credits = queryJson(
       testDB,
-      'registry',
+      tenant.slug,
       'SELECT count(*)::int AS n FROM entitlement_uses WHERE event_id = ? AND credit_entitlement_id IS NOT NULL',
       testData.event_id
     );
@@ -179,6 +142,7 @@ test.describe('Amara teacher attendance journey', () => {
     // come back carrying the mark she made.
     await registryPage.goto(`/teacher/attendance/${testData.event_id}`);
     await expect(rows).toHaveCount(ids.length);
+    await captureScreens(registryPage, 'teacher-dashboard/attendance-marked-reopened', testInfo);
 
     for (const id of ids) {
       const checked = registryPage.locator(`[data-entitlement-id="${id}"] input:checked`);

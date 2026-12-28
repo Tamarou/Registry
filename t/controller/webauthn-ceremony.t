@@ -22,7 +22,6 @@ my $user = Registry::DAO::User->create( $db->db, {
     username => 'ceremony_user',
     email    => 'ceremony@example.com',
     name     => 'Ceremony User',
-    password => 'test_password',
 } );
 Registry::DAO::Tenant->platform( $db->db )->add_user( $db->db, $user, 0, q{admin} );    # sign-in needs a role here
 
@@ -44,7 +43,7 @@ sub signed_in_browser {
 }
 
 sub sign_in_with ( $b, $authenticator ) {
-    $b->post_ok( '/auth/webauthn/auth/begin' => \%json => json => { email => $user->email } )->status_is(200);
+    $b->post_ok( '/auth/webauthn/auth/begin' => \%json => json => {} )->status_is(200);
     return $b->post_ok( '/auth/webauthn/auth/complete' => \%json => json => $authenticator->assertion( $b->tx->res->json ) );
 }
 
@@ -60,7 +59,27 @@ subtest 'a passkey registers and then signs in' => sub {
     my $fresh = browser();
     sign_in_with( $fresh, $key )->status_is(200)->json_is( '/ok' => 1 );
     diag $fresh->tx->res->body unless $fresh->tx->res->code == 200;
-    is $fresh->tx->res->json(q{/redirect_to}), q{/admin/dashboard}, q{and lands on their dashboard};
+    is $fresh->tx->res->json(q{/redirect_to}), q{/platform-dashboard}, q{and lands on their home};
+};
+
+# A password manager shows these, and people tell their passkeys apart by them.
+subtest 'a passkey is named by the email address' => sub {
+    my $b = signed_in_browser();
+    my $save = sub ($profile) {
+        $db->db->update( 'user_profiles', $profile, { user_id => $user->id } );
+        $b->post_ok( '/auth/webauthn/register/begin' => \%json )->status_is(200);
+        my $said = $b->tx->res->json('/user');
+        is $said->{id}, $user->id, 'the id stays the account\'s';
+        return [ $said->@{qw( name displayName )} ];
+    };
+    my ( $email, $name ) = ( 'ceremony@example.com', 'Ceremony User' );
+    is_deeply $save->( { email => $email, name => $name } ), [ $email, $name ], 'the address, and the name to show';
+    is_deeply $save->( { email => $email, name => $_ } ), [ $email, $email ], 'the address twice, with no name' for '', '  ';
+    is_deeply $save->( { email => '', name => $name } ), [ 'ceremony_user', $name ], 'the username, with no address';
+    is_deeply $save->( { email => '', name => '' } ), [ 'ceremony_user', 'ceremony_user' ], 'the username twice, with neither';
+    $db->db->delete( 'user_profiles', { user_id => $user->id } );
+    is_deeply $save->( { name => '' } ), [ 'ceremony_user', 'ceremony_user' ], 'and with no profile at all';
+    $db->db->insert( 'user_profiles', { user_id => $user->id, email => $email, name => $name } );
 };
 
 subtest 'the sign count is stored' => sub {

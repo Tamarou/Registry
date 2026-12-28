@@ -12,9 +12,10 @@ use Test::Registry::DB;
 
 use Registry::DAO::User;
 use Registry::DAO::Passkey;
+use Registry::Middleware::RateLimit;
 
 use Digest::SHA    qw(sha256);
-use MIME::Base64   qw(encode_base64url decode_base64url);
+use MIME::Base64   qw(encode_base64url);
 use Mojo::JSON     qw(encode_json decode_json);
 
 my $tdb = Test::Registry::DB->new;
@@ -29,7 +30,6 @@ my $user = Registry::DAO::User->create( $db->db, {
     email     => 'webauthn_ctrl@example.com',
     name      => 'WebAuthn Ctrl User',
     user_type => 'parent',
-    password  => 'test_password',
 } );
 
 # Inject current_user into every request. We use around_dispatch so this
@@ -139,55 +139,14 @@ subtest 'POST /auth/webauthn/register/complete requires authentication' => sub {
 # webauthn_auth_begin
 # ---------------------------------------------------------------------------
 
-subtest 'POST /auth/webauthn/auth/begin returns authentication options' => sub {
-    # auth_begin does not require prior auth -- it IS the login flow.
-    # It accepts an email to look up the user's passkeys.
-    my $t_anon = Test::Registry::Mojo->new('Registry');
-    $t_anon->app->helper( dao => sub { $db } );
-
-    $t_anon->post_ok( '/auth/webauthn/auth/begin',
-        { Accept => 'application/json', 'Content-Type' => 'application/json' },
-        json => { email => $user->email } )
-      ->status_is( 200, 'Returns 200 OK' )
-      ->json_has( '/challenge',        'Has challenge field' )
-      ->json_has( '/rpId',             'Has rpId field' )
-      ->json_has( '/allowCredentials', 'Has allowCredentials field' )
-      ->json_has( '/userVerification', 'Has userVerification field' );
-};
-
-subtest 'POST /auth/webauthn/auth/begin with known user includes their credentials' => sub {
-    # Create a passkey for the user so it can be included in allowCredentials
-    my $cred_id = 'test_credential_' . time;
-    Registry::DAO::Passkey->create( $db->db, {
-        user_id       => $user->id,
-        credential_id => $cred_id,
-        public_key    => 'fake_public_key_bytes',
-        sign_count    => 0,
-        device_name   => 'Test Device',
-    } );
-
-    my $t_anon = Test::Registry::Mojo->new('Registry');
-    $t_anon->app->helper( dao => sub { $db } );
-
-    $t_anon->post_ok( '/auth/webauthn/auth/begin',
-        { Accept => 'application/json', 'Content-Type' => 'application/json' },
-        json => { email => $user->email } )
-      ->status_is( 200 );
-
-    my $body = decode_json( $t_anon->tx->res->body );
-    ok( scalar @{ $body->{allowCredentials} } >= 1,
-        'allowCredentials includes user passkey' );
-};
-
-subtest 'POST /auth/webauthn/auth/begin requires email' => sub {
-    my $t_anon = Test::Registry::Mojo->new('Registry');
-    $t_anon->app->helper( dao => sub { $db } );
-
-    $t_anon->post_ok( '/auth/webauthn/auth/begin',
-        { Accept => 'application/json', 'Content-Type' => 'application/json' },
-        json => {} )
-      ->status_is( 400, 'Returns 400 without email' )
-      ->json_is( '/error', 'Email is required' );
+subtest 'POST /auth/webauthn/auth/begin asks for no email and says nothing of any account' => sub {
+    Registry::DAO::Passkey->create( $db->db, { user_id => $user->id, credential_id => 'a passkey of theirs', public_key => 'its key' } );
+    for my $sent ( {}, { email => $user->email }, { email => 'nobody-here@example.com' }, { email => { '!=' => 'x' } }, ['nobody@example.com'] ) {
+        my $t_anon = Test::Registry::Mojo->new('Registry');
+        $t_anon->app->helper( dao => sub { $db } );
+        $t_anon->post_ok( '/auth/webauthn/auth/begin', { Accept => 'application/json' }, json => $sent )
+          ->status_is(200)->json_has('/challenge')->json_has('/rpId')->json_is( '/allowCredentials' => [] );
+    }
 };
 
 # ---------------------------------------------------------------------------
@@ -227,25 +186,7 @@ subtest 'POST /auth/webauthn/auth/complete requires authentication' => sub {
       ->status_isnt( 501, 'Endpoint is implemented (not 501)' );
 };
 
-subtest 'auth/begin answers an email with no passkey as it answers one with a passkey' => sub {
-    my $ask = sub ($email) {
-        my $t_anon = Test::Registry::Mojo->new('Registry');
-        $t_anon->app->helper( dao => sub { $db } );
-        $t_anon->post_ok( '/auth/webauthn/auth/begin', { Accept => 'application/json' }, json => { email => $email } )->status_is(200);
-        return [ map { $_->{id} } $t_anon->tx->res->json->{allowCredentials}->@* ];
-    };
-    my $nobody = $ask->('nobody-here@example.com');
-    is scalar @$nobody, 1, 'an unknown email is offered one credential, as a user with one passkey is';
-    is length( decode_base64url( $nobody->[0] ) ), 32, 'of a plausible length';
-    is_deeply $ask->('nobody-here@example.com'), $nobody, 'the same one each time, so asking twice reveals nothing';
-    isnt $ask->('someone-else@example.com')->[0], $nobody->[0], 'and a different one for a different email';
-
-    my $bare = Registry::DAO::User->create( $db->db, { username => 'no_passkey_user', email => 'no_passkey@example.com', name => 'No Passkey' } );
-    is scalar $ask->( $bare->email )->@*, 1, 'a real user with no passkey looks the same';
-};
-
 subtest 'passkey sign-in is held to the sign-in rate limit' => sub {
-    require Registry::Middleware::RateLimit;
     is( Registry::Middleware::RateLimit->_limit_for_path($_), $Registry::Middleware::RateLimit::AUTH_LIMIT, "$_ is an auth path" )
         for '/auth/webauthn/auth/begin', '/auth/webauthn/auth/complete';
 };

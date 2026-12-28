@@ -10,7 +10,7 @@ use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::PricingProbe qw( give_tenant_terms );
-use Test::Registry::Helpers qw( authenticate_as );
+use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
 use Mojo::File;
@@ -18,6 +18,8 @@ use Mojo::File;
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
+# The platform screens are page workflows, served from registry's rows.
+import_all_workflows($dao);
 
 # The platform tenant and its primary user: the only person in the system who is
 # Alex. Created the way create-default-pricing-relationships.sql does, because
@@ -265,14 +267,14 @@ subtest 'the tenant fleet screen is behind the same guard, and names what is bro
     my $refused = Test::Registry::Mojo->new('Registry');
     $refused->app->helper( dao => sub { $dao } );
     authenticate_as( $refused, $morgan );
-    $refused->get_ok('/platform/tenants')->status_is( 403,
+    $refused->get_ok('/platform-tenants')->status_is( 403,
         'a tenant admin cannot read the fleet' );
 
     my $t = Test::Registry::Mojo->new('Registry');
     $t->app->helper( dao => sub { $dao } );
     authenticate_as( $t, $alex );
 
-    $t->get_ok('/platform/tenants')->status_is(200)
+    $t->get_ok('/platform-tenants')->status_is(200)
       ->content_like( qr/never_provisioned/,
           'the tenant that never provisioned is on the page' )
       ->content_like( qr/schema was never created/,
@@ -323,14 +325,14 @@ subtest 'the revenue screen is behind the guard, and admits its gaps' => sub {
     my $refused = Test::Registry::Mojo->new('Registry');
     $refused->app->helper( dao => sub { $dao } );
     authenticate_as( $refused, $morgan );
-    $refused->get_ok('/platform/revenue')->status_is( 403,
+    $refused->get_ok('/platform-revenue')->status_is( 403,
         'a tenant admin cannot read the platform books' );
 
     my $t = Test::Registry::Mojo->new('Registry');
     $t->app->helper( dao => sub { $dao } );
     authenticate_as( $t, $alex );
 
-    $t->get_ok('/platform/revenue')->status_is(200)
+    $t->get_ok('/platform-revenue')->status_is(200)
       ->content_like( qr/\$2\.50/, 'the recorded fee is shown as money' )
       ->content_like( qr/id="unrecorded-warning"/,
           'the unrecorded charge is declared, so the total reads as a floor' )
@@ -377,14 +379,14 @@ subtest 'the runbook queue is behind the guard, and names the family owed' => su
     my $refused = Test::Registry::Mojo->new('Registry');
     $refused->app->helper( dao => sub { $dao } );
     authenticate_as( $refused, $morgan );
-    $refused->get_ok('/platform/runbook')->status_is( 403,
+    $refused->get_ok('/platform-runbook')->status_is( 403,
         'a tenant admin cannot read every tenant\'s unpaid obligations' );
 
     my $t = Test::Registry::Mojo->new('Registry');
     $t->app->helper( dao => sub { $dao } );
     authenticate_as( $t, $alex );
 
-    $t->get_ok('/platform/runbook')->status_is(200)
+    $t->get_ok('/platform-runbook')->status_is(200)
       ->content_like( qr/Owed Family/,
           'the family owed money is named, because the next step is contacting them' )
       ->content_like( qr/\$45\.00/, 'with what is still owed, as money' )

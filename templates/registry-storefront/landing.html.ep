@@ -1,12 +1,7 @@
-% layout 'default';
-% title 'Tiny Art Empire';
+% layout 'app';
 % stash no_container => 1, enable_background_effects => 1;
 
 <div class="landing-page">
-  <nav class="landing-nav">
-    <div class="landing-logo">Tiny Art Empire</div>
-  </nav>
-
   <!-- Hero: The Why -->
   <section class="landing-hero">
     <h1>Your art deserves a real business.</h1>

@@ -1,5 +1,5 @@
 #!/usr/bin/env perl
-# ABOUTME: Playwright test helper seeding Nancy's world: a program with an open session, a full session with a waitlist, and a returning parent with a child.
+# ABOUTME: Playwright test helper seeding Nancy's world in tenant SCHEMA: a program with an open session, a full session with a waitlist, and a returning parent with a child.
 # ABOUTME: Sessions are PriceOps session resources with published offer versions and published days; names are numbered from the process id.
 
 use strict;
@@ -10,7 +10,6 @@ use experimental 'signatures';
 use lib qw(lib t/lib);
 
 use Registry::DAO;
-use Registry::DAO::Tenant;
 use Registry::DAO::FamilyMember;
 use Registry::DAO::MagicLinkToken;
 use Registry::DAO::OfferVersion;
@@ -19,7 +18,9 @@ use Test::Registry::Sessions qw( make_session session_offer book_child );
 use JSON::PP qw( encode_json );
 
 my $db_url = $ENV{DB_URL} or die "DB_URL environment variable must be set\n";
-my $dao    = Registry::DAO->new( url => $db_url );
+my $schema = $ENV{SCHEMA}
+    or die "SCHEMA (the tenant's slug) environment variable must be set\n";
+my $dao    = Registry::DAO->new( url => $db_url, schema => $schema );
 my $db     = $dao->db;
 my $ts     = time() . '_' . $$;
 
@@ -55,14 +56,13 @@ my $filler = Test::Registry::Fixtures::create_user( $db, { username => "nancy_fi
 book_child( $db, $full, $full_offer, $filler->id,
     Registry::DAO::FamilyMember->create( $db, { family_id => $filler->id, child_name => "Filler Child $ts", birth_date => '2018-01-01' } )->id );
 
-# Nancy signs in on the platform host, where she is a parent of the platform tenant.
+# Nancy is a parent of the tenant's own schema, and signs in on its host.
 my $parent = $dao->create( User => {
     username  => "nancy_returning_$ts",
     email     => "nancy.returning_${ts}\@example.com",
     name      => 'Nancy Returning',
     user_type => 'parent',
 } );
-Registry::DAO::Tenant->platform($db)->add_user( $db, $parent, 0, 'parent' );
 my $child = Registry::DAO::FamilyMember->create( $db, {
     family_id         => $parent->id,
     child_name        => 'Emma Johnson',

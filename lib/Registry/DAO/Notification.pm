@@ -10,7 +10,6 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     use Encode ();
     use MIME::QuotedPrint ();
     use Email::Sender::Simple qw(sendmail);
-    use Email::Sender::Transport::SMTP;
     use Registry::Email::Template;
     
     field $id :param :reader;
@@ -334,8 +333,10 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         );
     }
 
-    # Send an email notification using HTML templates
-    method send_email ($db) {
+    # Send an email notification using HTML templates. %unstored goes into the
+    # mail and nowhere else: a secret such as a sign-in code, which this row must
+    # not keep. A mail that the drainer sends again later goes without it.
+    method send_email ($db, %unstored) {
         return unless $channel eq 'email';
         return if $sent_at; # Already sent
         # A caller's transaction would own the rollback of a failed send, and a
@@ -351,7 +352,7 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
 
             # Render HTML and plain-text versions via the template system
             my $tmpl_name = $self->_template_name_for_type;
-            my %vars      = $self->_template_vars($user_profile);
+            my %vars      = ( $self->_template_vars($user_profile), %unstored );
             my $rendered  = Registry::Email::Template->render($tmpl_name, %vars);
 
             # Use a unique boundary for the multipart message
@@ -405,14 +406,9 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
                 labels      => { type => $type, bulk => $self->is_bulk_type($type) ? JSON::PP::true : JSON::PP::false },
             });
 
-            # Send email. In production we route through Postmark's SMTP
-            # relay; tests set EMAIL_SENDER_TRANSPORT=Test and bypass this.
-            if (my $transport = _postmark_transport()) {
-                sendmail($email, { transport => $transport });
-            }
-            else {
-                sendmail($email);
-            }
+            # Email::Sender picks the transport from EMAIL_SENDER_TRANSPORT and
+            # the names beside it: the SMTP relay in production, Test in tests.
+            sendmail($email);
 
             $tx->commit;
             return 1;
@@ -441,12 +437,12 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         return 1;
     }
     
-    # Send notification via appropriate channel
-    method send ($db) {
+    # Send notification via appropriate channel. %unstored: see send_email.
+    method send ($db, %unstored) {
         return if $sent_at; # Already sent
         
         if ($channel eq 'email') {
-            return $self->send_email($db);
+            return $self->send_email( $db, %unstored );
         }
         elsif ($channel eq 'in_app') {
             return $self->send_in_app($db);
@@ -643,26 +639,6 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
         push @params, $limit;
 
         return $db->query($sql, @params)->hashes->to_array;
-    }
-
-    # Build an SMTP transport pointed at Postmark when POSTMARK_SERVER_TOKEN
-    # is present in the environment. Returns undef otherwise (including when
-    # EMAIL_SENDER_TRANSPORT=Test is set, so tests fall back to the default
-    # Email::Sender::Simple auto-discovery path and pick up the Test
-    # transport unchanged).
-    sub _postmark_transport () {
-        return undef if ($ENV{EMAIL_SENDER_TRANSPORT} // '') eq 'Test';
-
-        my $token = $ENV{POSTMARK_SERVER_TOKEN};
-        return undef unless defined $token && length $token;
-
-        return Email::Sender::Transport::SMTP->new({
-            host          => 'smtp.postmarkapp.com',
-            port          => 587,
-            sasl_username => $token,
-            sasl_password => $token,
-            ssl           => 'starttls',
-        });
     }
 
     # Tell a tenant how domain verification turned out.

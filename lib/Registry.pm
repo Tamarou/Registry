@@ -7,6 +7,7 @@ use Registry::Utility::BaseDomain ();
 use Registry::Middleware::RateLimit;
 use Registry::Terms;
 use Registry::MCP;
+use Registry::PageReader;
 use Registry::Job::AttendanceCheck;
 use Registry::Job::ContinueWorkflowRun;
 use Registry::Job::DomainVerification;
@@ -23,13 +24,13 @@ use Registry::Job::SupersededRefund;
 use Registry::Job::Recurring;
 use Registry::Job::WaitlistOffers;
 use Registry::Command::schema;
-use Registry::Command::template;
 use Registry::Command::workflow;
 
 class Registry :isa(Mojolicious) {
     our $VERSION = v0.001;
     use Sys::Hostname            qw( hostname );
     use Mojo::Util               qw( steady_time );
+    use Registry::Guard          qw( guarded );
     use YAML::XS                 qw(Load);
     use Registry::Utility::Logger;
     use Registry::DAO::Entitlement;
@@ -50,10 +51,15 @@ class Registry :isa(Mojolicious) {
     #   STRIPE_CONNECT_WEBHOOK_SECRET  the Connect endpoint refuses every
     #                          delivery with a 500, so no event on a seller's
     #                          own account is settled.
-    #   POSTMARK_SERVER_TOKEN  Notification builds no transport, so nothing is
-    #                          delivered.
+    #   EMAIL_SENDER_TRANSPORT and the _HOST and _SASL_ names beside it: the
+    #                          mail relay. Email::Sender reads them itself;
+    #                          without them mail goes to a local mailer the
+    #                          container does not have, or the relay refuses it.
     #   LOG_LEVEL              the per-request access line is at debug, so it is
     #                          not emitted. This is the one that started #459.
+    #
+    # web_only marks what only the web service uses: it answers the webhooks and
+    # writes the access line. The worker is not asked for those.
     my @PRODUCTION_CONFIG = (
         { key => 'DB_URL', secret => 1,
           cost => 'the app falls back to postgresql://localhost/registry' },
@@ -61,13 +67,20 @@ class Registry :isa(Mojolicious) {
           cost => 'magic-link URLs are built with an empty base' },
         { key => 'STRIPE_SECRET_KEY', secret => 1,
           cost => 'every priced payment is refused' },
-        { key => 'STRIPE_WEBHOOK_SECRET', secret => 1,
+        { key => 'STRIPE_WEBHOOK_SECRET', secret => 1, web_only => 1,
           cost => 'webhooks are refused, so no payment settles' },
-        { key => 'STRIPE_CONNECT_WEBHOOK_SECRET', secret => 1,
+        { key => 'STRIPE_CONNECT_WEBHOOK_SECRET', secret => 1, web_only => 1,
           cost => "Connect webhooks are refused, so no event on a seller's account settles" },
-        { key => 'POSTMARK_SERVER_TOKEN', secret => 1,
-          cost => 'no email is delivered' },
-        { key => 'LOG_LEVEL',
+        { key => 'EMAIL_SENDER_TRANSPORT',
+          cost => 'there is no mail relay, so no email is delivered' },
+        { key => 'EMAIL_SENDER_TRANSPORT_HOST',
+          cost => 'the mail relay is localhost, so no email is delivered' },
+        # A provider may issue the username as a key, so it is treated as one.
+        { key => 'EMAIL_SENDER_TRANSPORT_SASL_USERNAME', secret => 1,
+          cost => 'the mail relay is not signed in to, so no email is delivered' },
+        { key => 'EMAIL_SENDER_TRANSPORT_SASL_PASSWORD', secret => 1,
+          cost => 'the mail relay cannot be signed in to, so no email is delivered' },
+        { key => 'LOG_LEVEL', web_only => 1,
           cost => 'the per-request access line is not emitted' },
     );
 
@@ -77,7 +90,12 @@ class Registry :isa(Mojolicious) {
         my @effective;
         my @missing;
 
+        # Unset is web, as in docker-entrypoint.sh.
+        my $is_web = ( $ENV{SERVICE_TYPE} || 'web' ) eq 'web';
+
         for my $var (@PRODUCTION_CONFIG) {
+            next if $var->{web_only} && !$is_web;
+
             my $value = $ENV{ $var->{key} };
             my $set   = defined $value && length $value;
 
@@ -109,6 +127,34 @@ class Registry :isa(Mojolicious) {
     # its own tokens, and always answered at the host's own tenant.
     my sub is_connector_path ($path) {
         return $path =~ m{\A/(?:mcp\z|oauth/|\.well-known/oauth-)};
+    }
+
+    # Each handler registered with add_page_handler, by name: the code the
+    # renderer was given. Only add_page_handler writes it.
+    field %page_handlers;
+
+    # Registers a template handler with the check for authority in the page: a
+    # template Registry::Guard::%PAGE_AUTHORITY lists is refused before it
+    # renders, whether or not its file declares the guard. The renderer's own
+    # add_handler skips it.
+    # Two handlers are left alone: epl compiles what ep hands it and nothing
+    # selects it by name, and csv writes data from the stash and never reads a page.
+    method add_page_handler ( $handler_name, $code ) {
+        $page_handlers{$handler_name} = sub ( $renderer, $c, $output, $options ) {
+            # The template asked for, not its file name, which a variant or the handler's own name changes.
+            my $guard = defined $options->{inline} ? undef : Registry::Guard::page_authority( $options->{template} );
+            $c->page_requires($guard) if $guard;
+            return $code->( $renderer, $c, $output, $options );
+        };
+        $self->renderer->add_handler( $handler_name => $page_handlers{$handler_name} );
+        return $self;
+    }
+
+    # The sorted names of the handlers registered with add_page_handler, less
+    # any the renderer has since been given other code for.
+    method page_handlers {
+        my $serving = $self->renderer->handlers;
+        return sort grep { ( $serving->{$_} // '' ) eq $page_handlers{$_} } keys %page_handlers;
     }
 
     method startup {
@@ -178,16 +224,42 @@ class Registry :isa(Mojolicious) {
         # HTMX plugin provides is_htmx_request, htmx->res->push_url, etc.
         $self->plugin('Mojolicious::Plugin::HTMX');
 
-        # DB-stored templates as first-class renderer citizens
-        $self->plugin('Mojolicious::Plugin::DBTemplates');
+        # Mojolicious's own handler of .ep files serves every page, include and
+        # layout by name, so it goes back through the check.
+        $self->add_page_handler( ep => $self->renderer->handlers->{ep} );
 
-        # Wrap the layout helper so templates' `% layout 'foo'` becomes a
-        # no-op when the controller sets _htmx_fragment in the stash.
-        my $original_layout = $self->renderer->helpers->{layout};
-        $self->renderer->helpers->{layout} = sub ($c, @args) {
-            return if $c->stash('_htmx_fragment');
-            $original_layout->($c, @args);
-        };
+        # The theme's Markdown pages, which take the place of the .ep files of their names.
+        $self->plugin('Registry::Plugin::Pages');
+
+        # An HTMX request answers with the page's body alone, for every page:
+        # HX-Request: true marks it, unless the request is boosted or restores
+        # history, which swap the answer in for the whole document.
+        $self->hook( before_dispatch => sub ($c) {
+            $c->stash( _htmx_fragment => 1 )
+                if $c->is_htmx_request
+                && !$c->htmx->req->boosted
+                && !$c->htmx->req->history_restore_request;
+        } );
+
+        # Both answers have one address. Without this a browser that goes Back to it
+        # shows the fragment it kept as a page of its own, with no styles or menus.
+        $self->hook( after_dispatch => sub ($c) {
+            $c->res->headers->append( Vary => 'HX-Request, HX-Boosted, HX-History-Restore-Request' )
+                if !$c->stash('mojo.static');
+        } );
+
+        # A fragment skips the page's wrapper, whichever way the template names
+        # it (`% layout 'foo'` or `% extends 'layouts/foo'`); the stash values
+        # given alongside (title and the like) are still set.
+        for my $name (qw( layout extends )) {
+            my $original = $self->renderer->helpers->{$name};
+            $self->renderer->helpers->{$name} = sub ( $c, @args ) {
+                return $original->( $c, @args ) unless @args && $c->stash('_htmx_fragment');
+                my ( undef, @values ) = @args;
+                $c->stash(@values) if @values;
+                return;
+            };
+        }
 
         # Register background jobs
         Registry::Job::AttendanceCheck->register($self);
@@ -320,113 +392,71 @@ class Registry :isa(Mojolicious) {
 
         $self->helper(
             tenant => sub ($c, $explicit_tenant = undef) {
-                # Determine tenant: explicit param > header/cookie (authed only) > subdomain > default
-                # X-As-Tenant and as-tenant cookie are restricted to authenticated
-                # users to prevent unauthenticated cross-tenant access.
-                # Check both session auth and bearer token (API key) auth.
-                # Acting as a tenant requires MEMBERSHIP of it, not merely a
-                # login. This value becomes __tenant_slug, which selects the
-                # Postgres schema every subsequent query runs against and the
-                # Stripe Connect account a charge is destined for -- so
-                # authentication alone let any logged-in user read and write
-                # another tenant's database and point settlement elsewhere.
+                # An explicit argument wins, and is returned before anything is
+                # looked up: the lookups below go through $c->dao('registry'),
+                # and the dao helper calls back here with that argument.
+                # Tenant slugs must be safe SQL identifiers, here and below.
+                my $slug_shape = qr/\A[a-z][a-z0-9_]{0,62}\z/;
+                return $explicit_tenant =~ $slug_shape ? $explicit_tenant : 'registry'
+                    if $explicit_tenant;
+
+                # Worked out once per request.
+                my ( $host_tenant, $source ) =
+                    @{ $c->stash->{'registry.host_tenant'} //= [ $self->_host_tenant($c) ] };
+                $host_tenant //= 'registry';
+
+                # The X-As-Tenant header and the as-tenant cookie work only on the
+                # platform's own address: an operator can act as any tenant, so a
+                # script on one tenant's page must not be able to ask for another.
+                # A host whose domain lookup failed, or that is somebody's
+                # unverified domain, is not the platform's address either.
                 #
-                # req->cookie returns a Mojo::Cookie::Request OBJECT, not a
-                # string. Passing it through stringified it to
-                # "as-tenant=<slug>", which failed the slug regex below and fell
-                # back to registry -- so the cookie half has never worked at all,
-                # including for t/playwright/payment-smoke.spec.js, which sets it
-                # and expects to be routed to a tenant.
-                # Skipped entirely when an explicit tenant is passed. That is
-                # not just an optimisation: the membership check below goes
-                # through $c->dao('registry'), and the dao helper calls
-                # $c->tenant(...) -- so without this short-circuit the recursive
-                # call re-enters here and never terminates. An explicit argument
-                # wins over the header regardless.
-                my $header_tenant;
+                # They need a signed-in person who may act as that tenant (see
+                # _acting_tenant_for): the value becomes __tenant_slug, which
+                # selects the Postgres schema every query runs against and the
+                # Stripe Connect account a charge is destined for.
+                #
                 # Never on a connector path: consent, codes and tokens bind to the
                 # host's tenant, not to whichever one an operator is acting as.
-                if ( !$explicit_tenant
+                # Nor on a sessionless request (the logo): it is the host's tenant's, whoever asks.
+                if (   $host_tenant eq 'registry'
+                    && $source !~ /\A(?:unknown|unverified)\z/
+                    && !$c->stash('registry.sessionless')
                     && !is_connector_path( $c->req->url->path->to_route )  # the decoded path, as the router matches
                     && ( $c->session('user_id') || $c->stash('current_user') ) ) {
-                    my $cookie    = $c->req->cookie('as-tenant');
+                    my $cookie    = $c->req->cookie('as-tenant');    # an object, not its value
                     my $requested = $c->req->headers->header('X-As-Tenant')
                                  || ( $cookie ? $cookie->value : undef );
-                    $header_tenant = $self->_acting_tenant_for( $c, $requested );
+                    my $acting_as = $self->_acting_tenant_for( $c, $requested );
+                    return $acting_as if $acting_as;
                 }
 
-                my $subdomain_tenant = $self->_extract_tenant_from_subdomain($c);
-                my $raw = $explicit_tenant
-                    || $header_tenant
-                    || $subdomain_tenant;
-
-                # Whether $raw came from the (heuristic) subdomain path -- the
-                # only path the defensive schema check guards (explicit param,
-                # X-As-Tenant, and verified custom domains are deliberate or
-                # already validated).
-                my $from_subdomain = !$explicit_tenant
-                    && !$header_tenant
-                    && defined $subdomain_tenant;
-
-                # Custom domain lookup: if no tenant found via subdomain/header/cookie,
-                # check whether the Host header matches a verified custom domain.
-                # Uses $c->dao('registry')->db so the lookup goes through the existing
-                # helper (respecting $ENV{DB_URL}) rather than a bare Registry::DAO->new.
-                # The per-request query is an accepted trade-off; the domain index makes
-                # it sub-millisecond.
-                unless ($raw) {
-                    my $host = lc($c->req->url->to_abs->host // '');
-                    if ($host && $host !~ /\blocalhost\b/) {
-                        try {
-                            require Registry::DAO::TenantDomain;
-                            # Keep the DAO object alive while using its db handle.
-                            # Without this, the Mojo::Pg object is garbage collected,
-                            # invalidating the database connection.
-                            my $registry_dao = $c->dao('registry');
-                            my $db = $registry_dao->db;
-                            my $td = Registry::DAO::TenantDomain->find_by_domain($db, $host);
-                            if ($td && $td->status eq 'verified') {
-                                require Registry::DAO::Tenant;
-                                my $tenant = Registry::DAO::Tenant->find($db, { id => $td->tenant_id });
-                                $raw = $tenant->slug if $tenant;
-                            }
-                        }
-                        catch ($e) {
-                            $c->app->log->warn("Custom domain lookup failed: $e");
-                        }
-                    }
-                }
-
-                $raw //= 'registry';
-
-                # Sanitize: tenant slugs must be safe SQL identifiers
-                return 'registry' unless $raw =~ /\A[a-z][a-z0-9_]{0,62}\z/;
-
-                return $raw if $raw eq 'registry';
+                return 'registry' unless $host_tenant =~ $slug_shape;
+                return $host_tenant if $host_tenant eq 'registry';
 
                 # Defensive fallback (subdomain path only): if a subdomain-resolved
                 # tenant has no Postgres schema, degrade to the registry/platform
                 # site instead of letting a "relation does not exist" 500 escape.
-                # Explicit param / X-As-Tenant / verified custom domains are
-                # deliberate and not second-guessed here. Cache positive
-                # (schema-exists) results per process to bound the catalog query
-                # to once per valid tenant; never cache a miss, so a freshly
-                # provisioned schema is picked up on its next request.
-                return $raw unless $from_subdomain;
+                # A verified custom domain is deliberate and not second-guessed
+                # here. Cache positive (schema-exists) results per process to
+                # bound the catalog query to once per valid tenant; never cache a
+                # miss, so a freshly provisioned schema is picked up on its next
+                # request.
+                return $host_tenant unless $source eq 'subdomain';
                 state %schema_exists;
-                unless ( $schema_exists{$raw} ) {
+                unless ( $schema_exists{$host_tenant} ) {
                     my $found = eval {
                         my $registry_dao = $c->dao('registry');
                         $registry_dao->db->query(
                             'SELECT 1 FROM information_schema.schemata WHERE schema_name = ?',
-                            $raw
+                            $host_tenant
                         )->rows;
                     };
                     my $eval_err = $@;
 
                     if ($found) {
                         # Query succeeded and found the schema -- cache the hit.
-                        $schema_exists{$raw} = 1;
+                        $schema_exists{$host_tenant} = 1;
                     }
                     elsif ($eval_err) {
                         # The eval threw: a DB or infrastructure error, not a
@@ -434,18 +464,18 @@ class Registry :isa(Mojolicious) {
                         # tell "tenant schema genuinely absent" from "DB is down".
                         # Resilience is preserved either way (serve registry).
                         $c->app->log->error(
-                            "schema-existence check failed for tenant '$raw': $eval_err; serving registry");
+                            "schema-existence check failed for tenant '$host_tenant': $eval_err; serving registry");
                         return 'registry';
                     }
                     else {
                         # Query succeeded but returned 0 rows: schema genuinely absent.
                         $c->app->log->warn(
-                            "tenant '$raw' resolved but has no schema; serving registry");
+                            "tenant '$host_tenant' resolved but has no schema; serving registry");
                         return 'registry';
                     }
                 }
 
-                return $raw;
+                return $host_tenant;
             }
         );
 
@@ -458,6 +488,28 @@ class Registry :isa(Mojolicious) {
                     url => $ENV{DB_URL},
                     schema => $tenant
                 );
+            }
+        );
+
+        # The request tenant's brand (Registry::DAO::TenantBrand->brand), read once per request.
+        # A host with no tenant row is the platform's, named as the sign-in mail names it.
+        # A failed read is logged and falls back to the tenant's name (or the platform's),
+        # because every page needs a brand, error pages included.
+        $self->helper(
+            brand => sub ($c) {
+                return $c->stash->{'registry.brand'} //= do {
+                    my %unset = ( logo_url => undef, accent => undef, accent_dark => undef );
+                    my $tenant;
+                    my $brand = eval {
+                        my $db = $c->dao('registry')->db;
+                        $tenant = Registry::DAO::Tenant->find( $db, { slug => $c->tenant } );
+                        $tenant ? $tenant->brand($db) : { display_name => 'Registry', %unset };
+                    };
+                    $brand // do {
+                        $c->app->log->error("Brand read failed; using the fallback name: $@");
+                        { display_name => $tenant ? $tenant->name : 'Registry', %unset };
+                    };
+                };
             }
         );
 
@@ -511,6 +563,80 @@ class Registry :isa(Mojolicious) {
             return $stashed;
         };
 
+        # A logo is served to anyone and held by Render's edge cache, which holds
+        # no response that sets a cookie. Mojolicious writes the session cookie
+        # back whenever anything reads the session (rolling its expiry), and
+        # hooks read it before any route is chosen, so route order cannot keep
+        # it out. The request is marked here, in the outermost hook this app
+        # registers (before the rate limiter's), and every hook that reads the
+        # session skips a marked request.
+        #
+        # A file under public/, served to a GET or HEAD, is marked too. Its
+        # response would otherwise write back the session the request carried,
+        # and a request sent before sign-in and answered after it (the sign-in
+        # page's favicon, queued behind the sign-in POST) would put back the
+        # signed-out session over the one the sign-in just set.
+        #
+        # The predicate is Mojolicious::Static::dispatch and serve's rule, step for
+        # step, so it marks exactly the requests the static dispatcher answers: GET
+        # or HEAD, the stash's path when one is set, canonicalised, no leading ../
+        # and no backslash, under the static prefix when one is set, naming a file.
+        my $static_file = sub ($c) {
+            my $req = $c->req;
+            return 0 unless $req->method eq 'GET' || $req->method eq 'HEAD';
+            my $static = $c->app->static;
+            my $path   = $c->stash->{path} ? $req->url->path->new( $c->stash->{path} ) : $req->url->path->clone;
+            my @parts  = @{ $path->canonicalize->parts } or return 0;
+            my $rel    = join '/', @parts;
+            return 0 if $rel =~ m{\A\.\./|\\};
+            if ( my $prefix = $static->prefix ) {
+                $rel = "/$rel";
+                return 0 unless $rel =~ s{\A\Q$prefix\E/}{};
+            }
+            return $static->file($rel) ? 1 : 0;
+        };
+        # A request of a great many small parts is refused before anything reads it.
+        # A form of millions of fields, or JSON of as many lists, fits in the size
+        # that a request may have, but took 15 seconds and over 2 GB to read, for
+        # anyone who sent it, signed in or not. So its separators are counted first,
+        # which takes no time. No Content-Type is trusted for this. Text in a form
+        # does not count: it arrives with its separators encoded. Mojolicious
+        # itself limits the parts of a multipart form, which is how a file comes.
+        #
+        # Mojolicious reads a body that calls itself a stream of events while it
+        # arrives, before any hook, event by event, also in a part of a form. No
+        # page takes one, so it loses its type and is read as a text like any other.
+        $self->hook(
+            after_build_tx => sub ( $tx, $app ) {
+                my $read_as_text = sub ($content) { $content->headers->remove('Content-Type') if $content->is_sse };
+                my $content      = $tx->req->content;
+                $content->on( body    => $read_as_text );
+                $content->on( upgrade => sub ( $, $multipart ) {
+                    # A part may call itself one too, and no form of ours has parts within parts.
+                    $multipart->on( part => sub ( $, $part ) { $part->auto_upgrade(0)->on( body => $read_as_text ) } );
+                } );
+            }
+        );
+        # Registered before every other around_dispatch hook, so it runs first.
+        my $MOST_PARTS = 10_000;
+        $self->hook(
+            around_dispatch => sub ( $next, $c ) {
+                my $content = $c->req->content;
+                return $next->() if $content->is_multipart || $content->body_size <= $MOST_PARTS;
+                return $next->() if $content->asset->slurp =~ tr/&,[{// <= $MOST_PARTS;
+                $c->app->log->warn( 'Refused a request of too many parts: ' . $content->body_size . ' bytes' );
+                $c->render( text => 'This request has too many parts.', status => 413 );
+            }
+        );
+
+        $self->hook(
+            around_dispatch => sub ( $next, $c ) {
+                $c->stash( 'registry.sessionless' => 1 )
+                    if $c->req->url->path->to_route =~ m{\A/brand/logo/} || $c->$static_file;
+                $next->();
+            }
+        );
+
         $self->hook(
             before_dispatch => sub ($c) {
                 # 0. HTTPS redirect in production
@@ -523,6 +649,9 @@ class Registry :isa(Mojolicious) {
                         return;
                     }
                 }
+
+                # Public and sessionless (above): no user to load.
+                return if $c->stash('registry.sessionless');
 
                 # 1. Bearer token auth (API keys)
                 my $auth_header = $c->req->headers->authorization // '';
@@ -643,7 +772,7 @@ class Registry :isa(Mojolicious) {
 
                 $c->app->log->set_context({
                     request_id => $c->req->request_id,
-                    user_id    => $c->session('user_id'),
+                    user_id    => $c->stash('registry.sessionless') ? undef : $c->session('user_id'),
                     tenant_id  => $c->tenant,
                 }) if $c->app->log->can('set_context');
             }
@@ -773,115 +902,154 @@ class Registry :isa(Mojolicious) {
             }
         );
 
-        # Helper: require an authenticated session AND one of the given roles.
-        # Calls require_auth first, then checks the user's role in the current
-        # tenant -- their membership's, not the global user_type (ADR 005,
-        # ruling 4) -- against allowed roles.
-        # Sends 403 to wrong-role browser requests; 403 JSON to API clients.
+        # Who is asking, as the guard predicates read it: the signed-in user
+        # (or undef), their role in this request's tenant, and that tenant's
+        # slug. See Registry::Guard.
+        $self->helper(
+            requester => sub ($c) {
+                my $user = $c->stash('current_user');
+                return {
+                    user   => ref $user ? $user : undef,
+                    role   => ref $user ? $c->tenant_role : undef,
+                    tenant => $c->tenant,
+                };
+            }
+        );
+
+        # The guard predicates, asked for this request's requester unless one
+        # is passed. They answer 1 or 0 and never render.
+        $self->helper( allows => sub ( $c, $name, $requester = $c->requester ) {
+            return Registry::Guard::predicate($name)->( $c->dao('registry')->db, $requester );
+        } );
+        $self->helper( has_role => sub ( $c, @roles ) {
+            return Registry::Guard::has_role( $c->dao('registry')->db, $c->requester, @roles );
+        } );
+        $self->helper( is_platform_admin   => sub ($c) { $c->allows('platform_admin') } );
+        $self->helper( is_operator         => sub ($c) { $c->allows('operator') } );
+        $self->helper( request_on_platform => sub ($c) { $c->allows('request_on_platform') } );
+
+        # The refusal every guard renders for a requester it does not admit:
+        # 403, as JSON to a JSON or XHR client, otherwise the 403 page
+        # (errors/forbidden) in the shell, or alone to an htmx request, which
+        # already sits in a page and swaps it in where the request's content
+        # would have gone (layouts/app's htmx-config swaps a 403); no reload,
+        # which a refused panel would repeat. None of a refused page's own choices (handler,
+        # layout, title, content blocks) reach it. 403 rather than 404 on the
+        # platform's screens too: hiding a route from a signed-in tenant admin
+        # buys nothing, since they can read the same refusal from the status
+        # code either way. Returns 0.
+        $self->helper(
+            render_forbidden => sub ($c) {
+                my $headers = $c->req->headers;
+                if ( $headers->header('X-Requested-With') || ( $headers->accept // '' ) =~ m{application/json} ) {
+                    $c->render( json => { error => 'Forbidden' }, status => 403 );
+                    return 0;
+                }
+                delete $c->stash->@{qw( handler layout extends title mojo.content )};
+                $c->render( template => 'errors/forbidden', format => 'html', status => 403,
+                    layout => $headers->header('HX-Request') ? undef : 'app' );
+                return 0;
+            }
+        );
+
+        # Did a page of this very address send the request, by its Origin or else its Referer: the same
+        # scheme, host and port? One that names neither, or `null`, did not.
+        $self->helper(
+            is_from_here => sub ($c) {
+                my $headers = $c->req->headers;
+                my $from    = $headers->origin || $headers->referrer or return 0;
+                my ( $src, $own ) = ( Mojo::URL->new($from), $c->req->url->to_abs );
+                return 0 if lc( $src->host // '' ) ne lc( $own->host // '' );
+                return 0 if ( $src->port // '' ) ne ( $own->port // '' );
+                return ( $src->scheme // '' ) eq ( $own->scheme // '' ) ? 1 : 0;
+            }
+        );
+
+        # A save of the page editor whose sign-in ended reaches no step, and the typed text is nowhere else. So the
+        # refusal shows it, to copy: status 403, true. The editor's other buttons send no text, and are told that nothing
+        # was changed. For any other request it does nothing and returns false. Asked wherever such a request can end; $opt{run_is_not_theirs} when the reason is that. Anyone may ask, signed in or not:
+        # the page holds nothing that saves, begins no session, and is given to a form of this address only.
+        $self->helper(
+            typed_text_back => sub ( $c, %opt ) {
+                my $req = $c->req;
+                return 0 if $req->method ne 'POST' || $req->url->path->to_route !~ m{\A/page-editor/} || !$c->is_from_here;
+
+                # The end of a request that is too long never came, and `do` is the last field of the form.
+                my $is_cut = $req->is_limit_exceeded;
+                my $do      = $is_cut ? 'save' : $req->param('do') // '';
+                my $is_save = $do eq 'save';
+                return 0 if !$is_save && !grep { $do eq $_ } qw( put-back start-again use-shipped use-own );
+                my $text = $is_cut || !$is_save ? undef : $req->param('source');
+                return 0 if $is_save && !$is_cut && !defined $text;
+
+                # As long as a page may be, a line end counted once. What cannot be shown is dropped before anything goes
+                # through it: twice as much and one more is always too long, however its lines end.
+                my $most    = 102_400;
+                my $is_more = 0;
+                if ( defined $text ) {
+                    $text    = Registry::PageReader->with_lf( substr $text, 0, 2 * $most + 1 );
+                    $is_more = length $text > $most;
+                    $text    = substr $text, 0, $most;
+                }
+                my $why = !$c->stash('current_user') ? 'signed_out'
+                  : !$c->has_role('admin')           ? 'no_admin'
+                  : $opt{run_is_not_theirs}          ? 'other'
+                  :                                    'signed_out';    # the token ended
+                $c->res->headers->cache_control('no-store');
+                $c->render( template => 'page-editor/ended', format => 'html', status => 403,
+                    ended => { why => $why, is_save => $is_save, text => $text, is_more => $is_more } );
+                return 1;
+            }
+        );
+
+        # The rendering wrapper around the named guard $name: sign-in first
+        # (require_auth), then the predicate, rendering the refusal on false.
+        # An unknown name dies rather than admits. guarded('name') is this as
+        # an `under` callback.
+        $self->helper(
+            require_guard => sub ( $c, $name ) {
+                my $predicate = Registry::Guard::predicate($name);
+                return 0 unless $c->require_auth;
+                return 1 if $predicate->( $c->dao('registry')->db, $c->requester );
+                return $c->render_forbidden;
+            }
+        );
+
+        # require_auth, then one of the given roles in the current tenant --
+        # the membership's, not the global user_type (ADR 005, ruling 4).
         $self->helper(
             require_role => sub ( $c, @allowed_roles ) {
                 return 0 unless $c->require_auth;
-
-                my $user_role = $c->tenant_role // '';
-
-                for my $allowed (@allowed_roles) {
-                    return 1 if $user_role eq $allowed;
-                }
-
-                # Wrong role - send 403
-                if (   $c->req->headers->header('X-Requested-With')
-                    || ( $c->req->headers->accept // '' ) =~ m{application/json} )
-                {
-                    $c->render(
-                        json   => { error => 'Forbidden' },
-                        status => 403
-                    );
-                }
-                else {
-                    $c->render( text => 'Forbidden', status => 403 );
-                }
-                return 0;
+                return 1 if $c->has_role(@allowed_roles);
+                return $c->render_forbidden;
             }
         );
 
-        # Helper: is this Alex?
-        #
-        # #426's blocker: the app could ask "what role does this user have in
-        # this tenant" and could not ask "is this the platform's owner". Those
-        # are different questions and the second had no answer, which is why
-        # there is no platform surface at all -- nothing could be put behind
-        # anything.
-        #
-        # Deliberately not a user_type. check_user_type caps that column at
-        # parent/student/staff/admin, and Morgan running a studio is every bit
-        # as much an 'admin' as Alex; what distinguishes them is membership of
-        # the platform tenant with the admin role. See
-        # Registry::DAO::Tenant::is_platform_admin.
-        $self->helper(
-            require_platform_admin => sub ($c) {
-                return 0 unless $c->require_auth;
+        # Is this Alex? Membership of the platform tenant with the admin role,
+        # not a user_type: Morgan running a tenant is every bit as much an
+        # 'admin' as Alex. See Registry::DAO::Tenant::is_platform_admin.
+        $self->helper( require_platform_admin => sub ($c) { $c->require_guard('platform_admin') } );
 
-                my $user = $c->stash('current_user');
-                require Registry::DAO::Tenant;
-                return 1 if Registry::DAO::Tenant->is_platform_admin(
-                    $c->dao->db, ref $user ? $user->{id} : undef );
-
-                # 403 rather than 404: hiding the route from a signed-in tenant
-                # admin buys nothing -- they can read the same refusal from the
-                # status code either way -- and a plain Forbidden is what
-                # require_role already answers, so the two surfaces agree.
-                if (   $c->req->headers->header('X-Requested-With')
-                    || ( $c->req->headers->accept // '' ) =~ m{application/json} )
-                {
-                    $c->render( json => { error => 'Forbidden' }, status => 403 );
-                }
-                else {
-                    $c->render( text => 'Forbidden', status => 403 );
-                }
-                return 0;
-            }
-        );
-
-        # Helper: may this user use the operator right?
-        #
-        # The surfaces that cross tenants -- the job queue, every tenant's
-        # arguments included, and the cross-tenant revenue view -- are one
-        # resource held by a tenant like any other, and usable by that
-        # tenant's admins. Asked of the data, never of the platform's slug or
-        # id, so removing the platform's holding refuses even Alex. See
-        # Registry::DAO::Tenant::admin_of_holder.
-        $self->helper(
-            require_operator => sub ($c) {
-                return 0 unless $c->require_auth;
-
-                my $user = $c->stash('current_user');
-                require Registry::DAO::Tenant;
-                return 1 if Registry::DAO::Tenant->admin_of_holder(
-                    $c->dao->db, ref $user ? $user->{id} : undef, 'operator' );
-
-                if (   $c->req->headers->header('X-Requested-With')
-                    || ( $c->req->headers->accept // '' ) =~ m{application/json} )
-                {
-                    $c->render( json => { error => 'Forbidden' }, status => 403 );
-                }
-                else {
-                    $c->render( text => 'Forbidden', status => 403 );
-                }
-                return 0;
-            }
-        );
+        # May this user use the operator right? The surfaces that cross tenants
+        # -- the job queue, every tenant's arguments included, and the
+        # cross-tenant revenue view -- are one resource held by a tenant like
+        # any other, usable by that tenant's admins. Asked of the data, never of
+        # the platform's slug or id, so removing the platform's holding refuses
+        # even Alex. See Registry::DAO::Tenant::admin_of_holder.
+        $self->helper( require_operator => sub ($c) { $c->require_guard('operator') } );
 
         # Who the request's run is for, on the meter and for can_run's audience: the signed-in user's role in
-        # this tenant is admin, staff or instructor -> staff; no role here but an operator acting as this
+        # this tenant is admin or staff -> staff; no role here but an operator acting as this
         # tenant -> operator (support work); any other signed-in user -> parent; nobody -> anonymous.
         # Derived from the session alone, never from a parameter: a parent who posts started_by=staff is
-        # still a parent.
+        # still a parent. A requester the server built (see the requester helper) is asked instead of the
+        # stash when passed: sign-in resolves a home before it stashes anyone.
         $self->helper(
-            started_by => sub ($c) {
-                my $user = $c->stash('current_user');
+            started_by => sub ( $c, $requester = undef ) {
+                my $user = $requester ? $requester->{user} : $c->stash('current_user');
                 return 'anonymous' unless ref $user;
-                my $role = $user->{role} // '';
-                return 'staff' if $role =~ /\A(?:admin|staff|instructor)\z/;
+                my $role = ( $requester ? $requester->{role} : $user->{role} ) // '';
+                return 'staff' if $role =~ /\A(?:admin|staff)\z/;
                 return 'operator' if $role eq ''
                     && Registry::DAO::Tenant->admin_of_holder( $c->dao('registry')->db, $user->{id}, 'operator' );
                 return 'parent';
@@ -898,15 +1066,41 @@ class Registry :isa(Mojolicious) {
                 {
                     return $c->render( json => { error => $copy }, status => 403 );
                 }
-                # htmx swaps no 4xx body, so a step partial would silently do nothing: have it reload the page.
-                $c->res->headers->header( 'HX-Refresh' => 'true' ) if $c->req->headers->header('HX-Request');
-                return $c->render( template => 'workflow-not-included', status => 403, message => $copy );
+                # To htmx, the page without the shell: the shell's htmx config swaps a 403 where the content would
+                # have gone. No HX-Refresh, which would have a refused load-triggered panel request itself forever.
+                delete $c->stash->@{qw( handler layout extends title mojo.content )};
+                return $c->render( template => 'workflow-not-included', format => 'html', status => 403, message => $copy,
+                    layout => $c->req->headers->header('HX-Request') ? undef : 'app' );
             }
         );
+        # A page's declaration of whose authority it needs: `% page_requires
+        # 'operator';` as a template's first line. Throws a Registry::Refusal
+        # when this request's requester fails the named guard (an unknown name
+        # refuses), never rendering from inside the template; around_action
+        # renders the refusal with none of the page. Returns '' otherwise.
+        $self->helper(
+            page_requires => sub ( $c, $name ) {
+                my $refusal = Registry::Guard::refusal( $c->dao('registry')->db, $c->requester, $name );
+                if ($refusal) {
+                    $c->app->log->error("page_requires names no guard '@{[ $name // '' ]}'")
+                        unless defined $name && exists $Registry::Guard::GUARD{$name};
+                    die $refusal;
+                }
+                return '';
+            }
+        );
+
+        # A refusal thrown anywhere in an action (a page's page_requires, a
+        # step's authority check) renders the guard refusal; a plan refusal its
+        # plan page. Only these classes: any other error stays the error it is.
         $self->hook(
             around_action => sub ( $next, $c, $action, $last ) {
                 my $out = eval { $next->() };
                 if ( my $e = $@ ) {
+                    if ( ref $e && $e isa Registry::Refusal ) {
+                        $c->render_forbidden;
+                        return undef;
+                    }
                     die $e unless ref $e && $e isa Registry::DAO::WorkflowRun::NotIncluded;
                     $c->render_not_included;
                     return undef;
@@ -927,85 +1121,203 @@ class Registry :isa(Mojolicious) {
             }
         );
 
-        # Helper: enforce who may run a workflow, as the current tenant's own
-        # row says: its roles, or the public mark. Shared by the /:workflow
-        # guard and by the callcc leg, which starts a run of a workflow the URL
-        # names in a different placeholder. Closed by default: a slug with no
-        # row in this tenant's schema (never registry's row instead), or a row
-        # with no roles and no public mark, is refused 403 for everyone.
-        # The public set stays open-ended without a list here: a workflow is
-        # reachable by anyone because its YAML carries the public mark
-        # (session-checkout does; it creates the visitor's account partway
-        # through, so even a login would be wrong).
-        # Then, whoever is asking, the instance must be able to run it: Workflow->can_run, one rule for
-        # every author (a disabled copy, a lapsed or spent right, no right at all refuse with the plan
-        # copy), and so is any lookup that errors. A request inside a run already started (a step URL) is
-        # not refused for the allowance its own start spent; a lapse still refuses it. Returns true when
-        # the request may proceed.
+        # The holding and the run right of may_start_workflow, as its answer, for $requester or, when
+        # undef, the signed-in user.
+        my $may_run_here = sub ( $c, $workflow, $requester = undef ) {
+            my $answer = eval {
+                my $registry = $c->dao('registry')->db;
+                my $tenant   = Registry::DAO::Tenant->find( $registry, { slug => $c->tenant } )
+                    or die "no tenant '@{[ $c->tenant // '' ]}'\n";
+                my $held = $workflow->requires_holding;
+                return [ 0, 'holding' ] if defined $held && !Registry::DAO::Tenant->holds( $registry, $tenant->id, $held );
+                my $user = $requester ? $requester->{user} : $c->stash('current_user');
+                my ( $right, $why ) = Registry::DAO::Workflow->can_run( $c->dao->db, $workflow, {
+                    tenant_id  => $tenant->id,
+                    user_id    => ref $user ? $user->{id} : undef,
+                    started_by => $c->started_by($requester),
+                } );
+                $right ? [1] : [ 0, $why // 'no_right' ];
+            };
+            return $answer if $answer;
+            $c->app->log->error("run entitlement lookup for '@{[ $workflow->slug ]}' failed: $@");
+            return [ 0, 'no_right' ];
+        };
+
+        # May this request start a run of $slug? The fresh-start decision, asked without rendering, so
+        # the gate below and every menu entry ask the same thing. In list context (1), or (0, $why):
+        #   unknown         no row in this tenant's own schema (never registry's row instead), or a row
+        #                   with no roles and no public mark: closed by default;
+        #   background      the row's first step's metadata has background: true (Workflow->background):
+        #                   a job or endpoint starts its runs, so no request may, whoever asks;
+        #   role            the row's roles do not admit the requester's role here, and it is not public;
+        #   disabled        the tenant's copy is disabled;
+        #   holding         the row requires_holding a resource this request's tenant does not hold.
+        #                   Public does not bypass it;
+        #   no_right, allowance_spent
+        #                   Workflow->can_run refuses: no live right, or one whose allowance is spent;
+        #   authority       everything above admits, but a shipped page under $slug declares a guard the
+        #                   requester fails (Registry::Guard::%PAGE_AUTHORITY). Whoever authored the
+        #                   row, and whatever its classes: the slug picks the pages, so their authority
+        #                   holds before any step runs. Public does not bypass it.
+        # Any lookup that errors refuses as no_right. In scalar context, true or false. The answer is
+        # remembered per slug (and per $requester when one is passed) for the rest of this request
+        # only, in the stash.
+        # $requester (see the requester helper) asks for someone other than the signed-in user, in
+        # this request's tenant: sign-in, before it stashes them. A requester for any other tenant is
+        # refused as role.
+        $self->helper(
+            may_start_workflow => sub ( $c, $slug, $requester = undef ) {
+                my $who = !$requester ? '' : join "\0", 'requester',
+                    map { $_ // '' } ( ref $requester->{user} eq 'HASH' ? $requester->{user}{id} : undef ),
+                    $requester->{role}, $requester->{tenant};
+                my $memo = $c->stash->{'registry.may_start_workflow'}{$who} //= {};
+                my $key  = $slug // '';
+                my $answer = $memo->{$key} //= do {
+                    my $asker     = $requester // $c->requester;
+                    my $elsewhere = ( $asker->{tenant} // '' ) ne ( $c->tenant // '' );
+                    my $workflow  = length $key && Registry::DAO::Workflow->find_for_gate( $c->dao->db, $key );
+                    my $roles     = $workflow && $workflow->roles;
+                    my $run = !$workflow                                    ? [ 0, 'unknown' ]
+                      : $workflow->background( $c->dao->db )          ? [ 0, 'background' ]
+                      : !$workflow->public && !( $roles && @$roles )  ? [ 0, 'unknown' ]
+                      : $elsewhere                                    ? [ 0, 'role' ]
+                      : !$workflow->public && !Registry::Guard::has_role( $c->dao('registry')->db, $asker, @$roles )
+                                                                      ? [ 0, 'role' ]
+                      : $workflow->disabled_at                        ? [ 0, 'disabled' ]
+                      :                                                 $c->$may_run_here( $workflow, $requester );
+                    # Asked of a spent allowance too, which a run already started gets past.
+                    ( $run->[0] || $run->[1] eq 'allowance_spent' )
+                        && grep( { !$c->allows( $_, $asker ) } Registry::Guard::slug_authority($key) )
+                        ? [ 0, 'authority' ] : $run;
+                };
+                return wantarray ? @$answer : $answer->[0];
+            }
+        );
+
+        # The gate: may_start_workflow, rendering its refusal as each always has been. A background
+        # workflow (Workflow->background: its job or endpoint starts its runs, never a person) is 404
+        # for everyone, signed in or not, at its start, its steps and as a callcc target. An unknown or
+        # closed workflow, or one whose pages' authority the requester lacks, is 403 Forbidden for
+        # everyone; a role not admitted asks a signed-out visitor
+        # to sign in (require_auth) and refuses anyone else 403; a disabled copy, a missing holding, and
+        # a lapsed, spent or absent right answer 403 with the plan copy. Shared by the /:workflow routes
+        # and by the callcc leg, which starts a run of a workflow the URL names in a different
+        # placeholder. The public set stays open-ended without a list here: a workflow is reachable by
+        # anyone because its YAML carries the public mark (session-checkout does; it creates the
+        # visitor's account partway through, so even a login would be wrong). A request inside a run
+        # already started (a step URL, or a GET resuming one) is not refused for the allowance its own
+        # start spent; a lapse still refuses it. Returns true when the request may proceed.
         $self->helper(
             require_workflow_role => sub ( $c, $slug, %opt ) {
-                my $workflow = defined $slug && length $slug && $c->dao->find( 'Registry::DAO::Workflow', { slug => $slug } );
-                my $roles    = $workflow && $workflow->roles;
-                if ( $workflow && !$workflow->public ) {
-                    return 0 if $roles && @$roles && !$c->require_role(@$roles);
-                    undef $workflow unless $roles && @$roles;
-                }
-                unless ($workflow) {
-                    if (   $c->req->headers->header('X-Requested-With')
-                        || ( $c->req->headers->accept // '' ) =~ m{application/json} )
-                    {
-                        $c->render( json => { error => 'Forbidden' }, status => 403 );
-                    }
-                    else {
-                        $c->render( text => 'Forbidden', status => 403 );
-                    }
+                my ( $ok, $why ) = $c->may_start_workflow($slug);
+                return 1 if $ok || ( $opt{continuing} && $why eq 'allowance_spent' );
+                if ( $why eq 'background' ) {
+                    $c->reply->not_found;
                     return 0;
                 }
-
-                my ( $right, $why ) = eval {
-                    my $tenant = Registry::DAO::Tenant->find( $c->dao('registry')->db, { slug => $c->tenant } )
-                        or die "no tenant '@{[ $c->tenant // '' ]}'\n";
-                    my $user = $c->stash('current_user');
-                    my $started_by = $c->started_by;
-                    Registry::DAO::Workflow->can_run( $c->dao->db, $workflow, {
-                        tenant_id  => $tenant->id,
-                        user_id    => ref $user ? $user->{id} : undef,
-                        started_by => $started_by,
-                    } );
-                };
-                if ( my $error = $@ ) {
-                    $c->app->log->error("run entitlement lookup for '@{[ $slug // '' ]}' failed: $error");
-                    ( $right, $why ) = ( undef, 'no_right' );
+                return $c->render_forbidden if $why eq 'unknown' || $why eq 'authority';
+                if ( $why eq 'role' ) {
+                    return 0 if $c->typed_text_back;
+                    return 0 unless $c->require_auth;
+                    return $c->render_forbidden;
                 }
-                return 1 if $right || ( $opt{continuing} && ( $why // '' ) eq 'allowance_spent' );
                 $c->render_not_included;
                 return 0;
+            }
+        );
+
+        # The requester's home: the first of this tenant's homes for their role
+        # (Workflow->homes_for_role, read from the request tenant's schema only) that
+        # may_start_workflow admits, as a Workflow, or undef. A home's metadata only
+        # claims a role; the gate decides, so configuration grants nothing. $requester
+        # defaults to the signed-in user's (the requester helper); sign-in passes one
+        # before it stashes anyone. Nobody signed in, or a requester for another
+        # tenant, has no home.
+        $self->helper(
+            home_for => sub ( $c, $requester = undef ) {
+                my $asker = $requester // $c->requester;
+                return undef unless Registry::Guard::predicate('signed_in')->( undef, $asker );
+                return undef unless ( $asker->{tenant} // '' ) eq ( $c->tenant // '' );
+                require Registry::DAO::Workflow;
+                my @homes = eval { Registry::DAO::Workflow->homes_for_role( $c->dao->db, $asker->{role} ) };
+                $c->app->log->error("home lookup failed: $@") if $@;
+                for my $home (@homes) {
+                    return $home if $c->may_start_workflow( $home->slug, $requester );
+                }
+                return undef;
+            }
+        );
+
+        # Where the requester's home is: /<slug>, or / when the home is the workflow
+        # this tenant serves at / for them (storefront_workflow), and / with no home.
+        $self->helper(
+            home_url => sub ( $c, $requester = undef ) {
+                my $home = $c->home_for($requester) // return '/';
+                my $user = ( $requester // $c->requester )->{user};
+                my $root = $c->app->storefront_workflow( $c->dao('registry')->db, $c->tenant,
+                    started_by => $c->started_by($requester), user_id => ref $user ? $user->{id} : undef );
+                return defined $root && $root eq $home->slug ? '/' : '/' . $home->slug;
+            }
+        );
+
+        # The signed-in viewer's home menu as the shell shows it: the `menu` of their home's
+        # (home_for) first step's metadata, read from this request's tenant on every request, keeping
+        # only the entries whose slug may_start_workflow admits, in order, each { slug, label, group? }.
+        # An entry that is not a mapping, names no plain slug, or has a label or group that is not text
+        # is dropped, so a hand-edited row can neither grant nor inject. [] with no home.
+        $self->helper(
+            home_menu => sub ($c) {
+                my $home = $c->home_for // return [];
+                my $meta = eval { Registry::DAO::Workflow->home_of( $c->dao->db, $home->slug ) };
+                $c->app->log->error("home menu lookup failed: $@") if $@;
+                my $menu = ref $meta && ref $meta->{menu} eq 'ARRAY' ? $meta->{menu} : [];
+                my $text = sub ($v) { defined $v && !ref $v && length $v };
+                return [ grep {
+                    ref $_ eq 'HASH'
+                      && $text->( $_->{slug} ) && $_->{slug} =~ /\A[a-z0-9][a-z0-9_-]*\z/
+                      && $text->( $_->{label} )
+                      && ( !defined $_->{group} || $text->( $_->{group} ) )
+                      && $c->may_start_workflow( $_->{slug} )
+                } @$menu ];
             }
         );
 
         $self->hook(
             before_server_start => sub ( $server, @ ) {
                 $self->import_schemas;
-                $self->import_templates;
                 $self->import_workflows(); # Use defaults: schema='registry', files=undef, verbose=0
                 $self->setup_recurring_jobs;
             }
         );
 
-        # DB-first template resolution handled in Controller::render.
+        # A form that another site sends comes without our cookie (SameSite=Lax),
+        # and never begins a session: its cookie would take the place of the one
+        # the browser has, and sign its person out. Whatever the answer did,
+        # nothing of a session is kept.
+        $self->hook( after_dispatch => sub ($c) {
+            return if uc( $c->req->method ) =~ /\A(?:GET|HEAD)\z/;
+            my $origin = $c->req->headers->origin // return;
+            return if ( Mojo::URL->new($origin)->host_port // '' ) eq ( $c->req->url->to_abs->host_port // '' );
+            return if defined $c->signed_cookie( $c->app->sessions->cookie_name );
+            delete @{ $c->stash }{qw( mojo.session mojo.active_session )};
+        } );
 
         # CSRF token validation for all state-changing requests.
         # Webhook endpoints use their own HMAC-based auth and are excluded.
         # Accepts token from the csrf_token form field or the X-CSRF-Token header.
         $self->hook(
             before_dispatch => sub ($c) {
-                my $method = $c->req->method;
+                my $method = uc $c->req->method;    # as the router takes it
 
                 # Only validate state-changing HTTP methods
                 return unless $method =~ /\A(?:POST|PUT|PATCH|DELETE)\z/;
 
                 # An earlier hook (a refused bearer token) has answered already; rendering again dies.
                 return if $c->stash('mojo.finished');
+
+                # The logo path: its route accepts no state-changing request and refuses it without
+                # reading the session, which checking a token here would read and write back.
+                return if $c->stash('registry.sessionless');
 
                 # Webhook endpoints use their own authentication scheme
                 return if $c->req->url->path =~ m{^/webhooks/};
@@ -1024,37 +1336,38 @@ class Registry :isa(Mojolicious) {
                 # WebAuthn endpoints have built-in origin validation via the protocol
                 return if $c->req->url->path =~ m{^/auth/webauthn/};
 
+                # Sign out, on a page that was open until its session ended: there
+                # is nothing to protect any more, and the person gets what they want.
+                return if $c->req->url->path->to_route eq '/auth/logout' && !$c->session('user_id');
+
                 # Minion's dashboard is Minion's own app, and Minion checks the
                 # CSRF token on its job and schedule changes itself. Here its
                 # requests are held to the other standard defence too: they must
                 # come from this app's own origin, by Origin or else Referer, or
                 # carry a token. A tokenless request with neither is refused, as
                 # a tokenless cross-site one is.
-                if ( $c->req->url->path =~ m{^/platform/jobs/} ) {
-                    my $own  = $c->req->url->to_abs;
-                    my $from = $c->req->headers->origin
-                        || $c->req->headers->referrer || '';
-                    my $src  = Mojo::URL->new($from);
-                    return if length $from
-                        && lc( $src->host // '' ) eq lc( $own->host // '' )
-                        && ( $src->port // '' ) eq ( $own->port // '' )
-                        && ( $src->scheme // '' ) eq ( $own->scheme // '' );
-                }
+                return if $c->req->url->path =~ m{^/platform/jobs/} && $c->is_from_here;
 
                 my $supplied =
                      $c->req->param('csrf_token')
                   || $c->req->headers->header('X-CSRF-Token')
                   || '';
 
+                # A form that another site sends comes without our cookie. No
+                # token is made for it: that would begin a new session, whose
+                # cookie takes the place of the one the browser has, and so
+                # signs its person out.
+                my $held = $c->session->{csrf_token};
+
                 # Mojolicious masks each issued token afresh (BREACH), so
                 # compare through its own unmasking check, never with eq.
-                $c->csrf_token;    # ensures the session holds a token
-                my $check = $c->app->validator->validation
-                    ->csrf_token( $c->session->{csrf_token} // '' )
+                my $check = defined $held && $c->app->validator->validation
+                    ->csrf_token($held)
                     ->input( { csrf_token => $supplied } )
                     ->csrf_protect;
 
-                if ( $check->has_error('csrf_token') ) {
+                if ( !$check || $check->has_error('csrf_token') ) {
+                    return if $c->typed_text_back;
                     $c->render( text => 'CSRF token validation failed', status => 403 );
                     $c->stash( exception => 'CSRF' );
                 }
@@ -1062,16 +1375,19 @@ class Registry :isa(Mojolicious) {
         );
 
         # Set security headers on every response
-        # Build CSP with optional static asset origin
+        # Build CSP with optional static asset origin. Scripts come from files
+        # only: a script or event attribute written into a page does not run.
         my $static_origin = $static_url ? " $static_url" : '';
         my $csp = join( '; ',
             "default-src 'self'$static_origin",
-            "script-src 'self' 'unsafe-inline' js.stripe.com$static_origin",
+            "script-src 'self' js.stripe.com$static_origin",
             "style-src 'self' 'unsafe-inline' fonts.googleapis.com$static_origin",
             "connect-src 'self' api.stripe.com",
             "frame-src js.stripe.com",
             "img-src 'self' data:$static_origin",
             "font-src 'self' fonts.googleapis.com fonts.gstatic.com$static_origin",
+            "object-src 'none'",
+            "base-uri 'none'",
         );
         $self->hook(
             after_dispatch => sub ($c) {
@@ -1079,7 +1395,9 @@ class Registry :isa(Mojolicious) {
                 $headers->header( 'X-Frame-Options'        => 'DENY' );
                 $headers->header( 'X-Content-Type-Options' => 'nosniff' );
                 $headers->header( 'X-XSS-Protection'       => '0' );
-                $headers->header( 'Content-Security-Policy' => $csp );
+                # A route may set a stricter policy of its own (the logo does); it is kept, never joined.
+                $headers->header( 'Content-Security-Policy' => $csp )
+                    unless defined $headers->header('Content-Security-Policy');
 
                 # The URL of the page is itself a secret on two routes:
                 # /auth/magic/:token and /auth/verify-email/:token carry a
@@ -1103,10 +1421,6 @@ class Registry :isa(Mojolicious) {
             }
         );
 
-        # Database-first template resolution: check the tenant's schema for a
-        # customized template before falling back to the filesystem default.
-        # This is the mechanism that enables the workflow marketplace -- tenants
-        # can customize templates without modifying platform files.
         # Inject the CSRF hidden input into every HTML form in the rendered response.
         # This covers all templates without requiring each one to be updated individually.
         # The token value comes from the session-bound csrf_token helper.
@@ -1114,6 +1428,10 @@ class Registry :isa(Mojolicious) {
             after_render => sub ($c, $output, $format) {
                 return unless $format && $format eq 'html';
                 return unless ref $output eq 'SCALAR';
+                return if $c->stash('registry.sessionless');
+
+                # A token begins a session, so only a form is a reason for one.
+                return unless $$output =~ /<form\b/i;
 
                 my $token = $c->csrf_token;
                 my $hidden = qq{<input type="hidden" name="csrf_token" value="$token">};
@@ -1215,6 +1533,10 @@ class Registry :isa(Mojolicious) {
             $c->render( 'terms', terms_version => Registry::Terms::VERSION );
         } )->name('terms');
 
+        # A tenant's logo by content hash, public on every host (Registry::Controller::Brand). Every
+        # method and name under the path comes here, so none falls through to the workflow catch-all.
+        $self->routes->any('/brand/logo/*file')->to('brand#logo')->name('brand_logo');
+
         # Webhook routes (no auth required)
         $self->routes->post('/webhooks/stripe')->to('webhooks#stripe')
           ->name('webhook_stripe');
@@ -1229,31 +1551,35 @@ class Registry :isa(Mojolicious) {
 
         my $r = $self->routes;
 
-        # Teacher routes: requires staff or admin role (staff and admin can also access)
-        my $teacher = $r->under('/teacher')->to(
-            cb => sub ($c) { $c->require_role( 'staff', 'admin' ) }
-        );
-        $teacher->get('/')->to('teacher_dashboard#dashboard')->name('teacher_dashboard');
-        $teacher->get('/dashboard')->to('teacher_dashboard#dashboard');
+        # Teacher routes: staff and admin. The teacher page is the viewer's home now
+        # (admin-dashboard's today's events link each register), so its old paths
+        # send them there: to their resolved home, which a tenant may configure.
+        my $teacher = $r->under('/teacher')->to( cb => guarded('admin_or_staff') );
+        $teacher->get( '/' => sub ($c) { $c->redirect_to( $c->home_url ) } )->name('teacher_dashboard');
+        $teacher->get( '/dashboard' => sub ($c) { $c->redirect_to( $c->home_url ) } );
         $teacher->get('/attendance/:event_id')->to('teacher_dashboard#attendance')->name('teacher_attendance');
         $teacher->post('/attendance/:event_id')->to('teacher_dashboard#mark_attendance')->name('teacher_mark_attendance');
 
-        # Parent Dashboard routes: requires parent role
+        # The family's panels, which the family home (the storefront at /) embeds.
+        # The dashboard page itself is the viewer's home now, so it redirects there.
         # Must be declared before workflow routes to avoid conflicts
-        my $parent = $r->under('/parent')->to(
-            cb => sub ($c) { $c->require_role( 'parent', 'admin', 'staff' ) }
-        );
-        $parent->get('/dashboard')->to('parent_dashboard#index')->name('parent_dashboard');
+        my $parent = $r->under('/parent')->to( cb => guarded('family_or_staff') );
+        $parent->get( '/dashboard' => sub ($c) { $c->redirect_to( $c->home_url ) } )->name('parent_dashboard');
+        # A family's own bookings and messages: a parent's or a student's alone.
+        $parent->under('/dashboard/bookings')->to( cb => guarded('family') )
+          ->get('/')->to('parent_dashboard#bookings')->name('parent_dashboard_bookings');
+        $parent->under('/dashboard/messages')->to( cb => guarded('family') )
+          ->get('/')->to('parent_dashboard#messages')->name('parent_dashboard_messages');
         $parent->get('/dashboard/upcoming_events')->to('parent_dashboard#upcoming_events')->name('parent_dashboard_upcoming_events');
         $parent->get('/dashboard/recent_attendance')->to('parent_dashboard#recent_attendance')->name('parent_dashboard_recent_attendance');
         $parent->get('/dashboard/unread_messages_count')->to('parent_dashboard#unread_messages_count')->name('parent_dashboard_unread_messages_count');
 
         # Admin Dashboard routes: requires admin or staff role
         # Must be declared before workflow routes to avoid conflicts
-        my $admin = $r->under('/admin')->to(
-            cb => sub ($c) { $c->require_role( 'admin', 'staff' ) }
-        );
-        $admin->get('/dashboard')->to('workflows#index' => { workflow => 'admin-dashboard' })->name('admin_dashboard');
+        my $admin = $r->under('/admin')->to( cb => guarded('admin_or_staff') );
+        # The admin and staff home is admin-dashboard's page; its old address goes there. A fixed
+        # same-host path: nothing in the request chooses where this goes.
+        $admin->get( '/dashboard' => sub ($c) { $c->redirect_to('/admin-dashboard') } )->name('admin_dashboard');
         $admin->get('/dashboard/program_overview')->to('admin_dashboard#program_overview')->name('admin_dashboard_program_overview');
         $admin->get('/dashboard/todays_events')->to('admin_dashboard#todays_events')->name('admin_dashboard_todays_events');
         $admin->get('/dashboard/waitlist_management')->to('admin_dashboard#waitlist_management')->name('admin_dashboard_waitlist_management');
@@ -1263,11 +1589,14 @@ class Registry :isa(Mojolicious) {
         $admin->get('/dashboard/export')->to('admin_dashboard#export_data')->name('admin_dashboard_export');
         $admin->post('/dashboard/send_bulk_message')->to('admin_dashboard#send_bulk_message')->name('admin_dashboard_send_bulk_message');
         $admin->get('/dashboard/pending_requests')->to('admin_dashboard#pending_requests')->name('admin_dashboard_pending_requests');
+        $admin->get('/dashboard/messages')->to('admin_dashboard#messages')->name('admin_dashboard_messages');
 
         # Offboarding. A departed staff member has to lose access without losing
         # the history that points at them -- events.teacher_id and
         # entitlement_uses.recorded_by are references to their row.
-        $admin->get('/people')->to('people#index')->name('admin_people');
+        # The people page is user-creation's landing page. A fixed same-host
+        # path: nothing in the request chooses where this goes.
+        $admin->get('/people' => sub ($c) { $c->redirect_to('/user-creation') })->name('admin_people');
         $admin->get('/connections')->to('connections#index')->name('admin_connections');
         $admin->post('/connections/:grant_id/revoke')->to('connections#revoke')->name('admin_connections_revoke');
         $admin->post('/people/:id/deactivate')->to('people#deactivate')->name('admin_people_deactivate');
@@ -1277,9 +1606,6 @@ class Registry :isa(Mojolicious) {
         # rule lives in the DAO, because this group is open to staff as well as
         # admin and a guard only in the template is not a guard.
         $admin->post('/people/:id/role')->to('people#role')->name('admin_people_role');
-
-        $admin->get('/templates')->to('workflows#index', workflow => 'template-editor')->name('admin_templates');
-        $admin->post('/templates')->to('workflows#start_workflow', workflow => 'template-editor');
 
         # Publish / unpublish programs and sessions.
         $admin->post('/programs/:id/status')
@@ -1298,23 +1624,22 @@ class Registry :isa(Mojolicious) {
             ->to('admin_dashboard#update_session')
             ->name('admin_session_settings');
 
-        # The platform tenant's own admin screens: the fleet and the runbook.
+        # The platform tenant's own admin screens' routes: the redirects to its
+        # page workflows and the POSTs those pages make.
         #
         # Under its own `under` rather than $admin_only: that group asks
         # require_role('admin'), which Morgan satisfies -- and these are the
         # platform's screens, not a tenant admin's to read.
-        my $platform = $r->under('/platform')->to(
-            cb => sub ($c) { $c->require_platform_admin } );
+        my $platform = $r->under('/platform')->to( cb => guarded('platform_admin') );
         $platform->get('/')->to( cb => sub ($c) {
-            $c->redirect_to('/platform/tenants');
+            $c->redirect_to('/platform-tenants');
         } )->name('platform_index');
 
         # The surfaces that cross tenants, behind the operator right rather
         # than platform-admin-ness: a sibling `under` on the same prefix, not
         # one nested inside $platform, because the right belongs to whichever
         # tenant holds it and its admins need not be the platform's.
-        my $operator = $r->under('/platform')->to(
-            cb => sub ($c) { $c->require_operator } );
+        my $operator = $r->under('/platform')->to( cb => guarded('operator') );
 
         # Minion's own dashboard. #426's first step, and the cheapest: the job
         # queue is the answer to "is the automation running" and it was
@@ -1325,102 +1650,48 @@ class Registry :isa(Mojolicious) {
         # route => the mount point, so links inside the dashboard stay under it.
         $self->plugin( 'Minion::Admin' => { route => $operator->any('/jobs') } );
 
-        # The tenant fleet: #426's step 2, and the screen everything else about
-        # a customer hangs off. "Is this customer actually working" took four
-        # psql checks per tenant -- the row, the schema, the imports, and
-        # whether the owner is resident in both schemas -- which is why a
-        # half-provisioned tenant stayed invisible until somebody complained.
-        $platform->get('/tenants')->to( cb => sub ($c) {
-            require Registry::DAO::Tenant;
-            my $fleet = Registry::DAO::Tenant->fleet( $c->dao->db );
-            $c->app->log->warn("Platform terms unreadable for tenant $_->{slug}: $_->{terms_error}")
-              for grep { $_->{terms_error} } @$fleet;
-            $c->render( template => 'platform/tenants', fleet => $fleet );
-        } )->name('platform_tenants');
+        # The platform's screens are page workflows (workflows/platform-*.yml):
+        # the fleet (#426 step 2), revenue (step 3), usage, the runbook (step 4)
+        # and settings. Each old GET answers a fixed same-host 302 to its page,
+        # behind the guard it always had; the POSTs below stay routes.
+        for my $page (qw( tenants runbook settings )) {
+            $platform->get( "/$page" => sub ($c) { $c->redirect_to("/platform-$page") } )->name("platform_$page");
+        }
+        for my $page (qw( revenue usage )) {
+            $operator->get( "/$page" => sub ($c) { $c->redirect_to("/platform-$page") } )->name("platform_$page");
+        }
 
-        # Revenue: #426 step 3, as a screen rather than a digest.
-        #
-        # It reports what payments.platform_fee_cents recorded -- what Stripe
-        # said it took -- and states how many charges it could not account for.
-        # Deriving the figure from amount x rate would look exactly as
-        # authoritative and disagree with every rate change (#277) and every
-        # fee-returning refund.
-        $operator->get('/revenue')->to( cb => sub ($c) {
-            require Registry::DAO::Tenant;
-            my $revenue = Registry::DAO::Tenant->platform_revenue( $c->dao->db );
-            $c->app->log->warn("Platform terms unreadable for tenant $_->{slug}: $_->{terms_error}")
-              for grep { $_->{terms_error} } @{ $revenue->{tenants} };
-            $c->render( template => 'platform/revenue', revenue => $revenue );
-        } )->name('platform_revenue');
-
-        # Metered uses per tenant and meter, with what Stripe has not been told.
-        $operator->get('/usage')->to( cb => sub ($c) {
-            require Registry::DAO::MeteringEvent;
-            $c->render(
-                template => 'platform/usage',
-                usage    => Registry::DAO::MeteringEvent->usage_by_tenant( $c->dao->db ),
-                limits   => Registry::DAO::MeteringEvent->resource_limits( $c->dao->db ),
-            );
-        } )->name('platform_usage');
+        # A kept POST that refuses its input answers 400 on its page: the page
+        # workflow's landing template, with its step's landing_data and the error.
+        my $platform_page = sub ( $c, $slug, $class, %extra ) {
+            my $data = $class->landing_data( $c->dao->db, {}, requester => $c->requester, log => $c->app->log );
+            return $c->render_forbidden if $data isa Registry::Refusal;
+            $c->render( template => "$slug/index", workflow => $slug, status => 400, %$data, %extra );
+        };
 
         # The operator changes a resource limit's units, e.g. studios per day.
         # A refused value answers on the page with the DAO's own message.
         $operator->post('/usage/limits/:resource_id/:meter_key')->to( cb => sub ($c) {
-            require Registry::DAO::MeteringEvent;
             require Registry::DAO::Resource;
+            require Registry::DAO::WorkflowSteps::PlatformUsage;
             my $db = $c->dao->db;
             my $ok = eval {
                 Registry::DAO::Resource->set_limit_units( $db, $c->stash('resource_id'), $c->stash('meter_key'), scalar $c->param('units') );
                 1;
             };
-            return $c->redirect_to('platform_usage') if $ok;
-            $c->render(
-                template => 'platform/usage',
-                status   => 400,
-                # Only the DAO's own messages reach the page; anything else is not ours to show.
-                error    => ( $@ =~ s/ at \S+ line \d+\.?\s*\z//sr ) =~ /\A(?:units must|no such resource|no limit on )/
-                              ? $@ =~ s/ at \S+ line \d+\.?\s*\z//sr
-                              : 'That limit could not be changed.',
-                usage    => Registry::DAO::MeteringEvent->usage_by_tenant($db),
-                limits   => Registry::DAO::MeteringEvent->resource_limits($db),
-            );
+            return $c->redirect_to('/platform-usage') if $ok;
+            my $error = $@ =~ s/ at \S+ line \d+\.?\s*\z//sr;
+            # Only the DAO's own messages reach the page; anything else is not ours to show.
+            $c->$platform_page( 'platform-usage', 'Registry::DAO::WorkflowSteps::PlatformUsage',
+                error => $error =~ /\A(?:units must|no such resource|no limit on )/ ? $error : 'That limit could not be changed.' );
         } )->name('platform_usage_limit');
-
-        # The runbook queue: #426 step 4. Payments with an unpaid obligation.
-        #
-        # The increment writer said outright that "the runbook clears it
-        # by hand; there is no automated reader", so a family could be demoted
-        # to the waitlist, be owed their money back, and appear nowhere. The
-        # debt was recorded correctly and read by nothing.
-        #
-        # No sweep section here: #470 made the sweeps finish with what they
-        # covered and skipped, and Minion::Admin at /platform/jobs already
-        # renders a job's result. A second place to look would be worse than
-        # the one that works.
-        $platform->get('/runbook')->to( cb => sub ($c) {
-            require Registry::DAO::Tenant;
-            $c->render(
-                template => 'platform/runbook',
-                queue    => Registry::DAO::Tenant->unpaid_obligations( $c->dao->db ),
-            );
-        } )->name('platform_runbook');
-
-        # Platform settings: the screen for what `registry platform settings`
-        # lists, so changing one needs no shell on the server. The same DAO the
-        # CLI calls; there is no second write path.
-        $platform->get('/settings')->to( cb => sub ($c) {
-            require Registry::DAO::PlatformSetting;
-            $c->render(
-                template => 'platform/settings',
-                settings => Registry::DAO::PlatformSetting->all( $c->dao->db ),
-            );
-        } )->name('platform_settings');
 
         # `registry platform set` and `unset` as one screen action: `unset=1`
         # returns the key to NULL, otherwise `value` is stored. The acting
         # user is passed as the actor, so updated_by records who changed it.
         $platform->post('/settings/:key')->to( cb => sub ($c) {
             require Registry::DAO::PlatformSetting;
+            require Registry::DAO::WorkflowSteps::PlatformSettings;
             my $user  = $c->stash('current_user');
             my $key   = $c->stash('key');
             my $value = $c->param('unset') ? undef : $c->param('value');
@@ -1439,25 +1710,20 @@ class Registry :isa(Mojolicious) {
                 } or $error = $@ =~ s/ at \S+ line \d+\.?\s*\z//r;
             }
 
-            return $c->redirect_to('/platform/settings') unless $error;
-            $c->render(
-                template => 'platform/settings',
-                status   => 400,
-                error    => $error,
-                settings => Registry::DAO::PlatformSetting->all( $c->dao->db ),
-            );
+            return $c->redirect_to('/platform-settings') unless $error;
+            $c->$platform_page( 'platform-settings', 'Registry::DAO::WorkflowSteps::PlatformSettings', error => $error );
         } )->name('platform_settings_update');
 
         # Domain management routes: admin-only (staff cannot access)
         # This is a separate under() group from $admin so that staff cannot reach
         # these routes even though staff can reach other /admin/* routes.
-        my $admin_only = $r->under('/admin')->to(
-            cb => sub ($c) { $c->require_role('admin') }
-        );
+        my $admin_only = $r->under('/admin')->to( cb => guarded('admin') );
         # Stripe Connect onboarding: admin-only, like domains. It decides where
         # the money lands and it is the tenant's own Stripe identity, so staff
         # who can otherwise reach /admin/* do not get to start or change it.
-        $admin_only->get('/billing')->to('StripeConnect#index')->name('admin_billing');
+        # The payments page is offer-publishing's landing page. A fixed
+        # same-host path: nothing in the request chooses where this goes.
+        $admin_only->get('/billing' => sub ($c) { $c->redirect_to('/offer-publishing') })->name('admin_billing');
         $admin_only->post('/billing/connect')->to('StripeConnect#start')->name('admin_billing_connect');
         $admin_only->get('/billing/refresh')->to('StripeConnect#refresh')->name('admin_billing_refresh');
         $admin_only->get('/billing/return')->to('StripeConnect#finish')->name('admin_billing_return');
@@ -1470,13 +1736,20 @@ class Registry :isa(Mojolicious) {
         $admin_only->post('/domains/:id/primary')->to('TenantDomains#set_primary')->name('admin_domains_primary');
         $admin_only->post('/domains/:id/remove')->to('TenantDomains#remove')->name('admin_domains_remove');
 
+        # The tenant's brand: display name, accent and logo (ADR 008 amendment keeps it a route).
+        $admin_only->get('/brand')->to('Brand#edit')->name('admin_brand');
+        $admin_only->post('/brand')->to('Brand#save')->name('admin_brand_save');
+
+        # Whom the tenant's messages reach: the people paying, the attendees or both.
+        $admin_only->get('/messaging')->to('MessageSettings#edit')->name('admin_messaging');
+        $admin_only->post('/messaging')->to('MessageSettings#save')->name('admin_messaging_save');
+
         # Auth routes (unprotected -- no require_auth)
         my $auth = $r->under('/auth');
         $auth->get('/login')->to('Auth#login');
         $auth->get('/magic-link-sent')->to('Auth#magic_link_sent');
         $auth->post('/magic/request')->to('Auth#request_magic_link');
-        $auth->get('/magic/poll/:token_hash')->to('Auth#magic_link_status');
-        $auth->post('/magic/poll/:token_hash/complete')->to('Auth#magic_link_complete_by_hash');
+        $auth->post('/magic/code')->to('Auth#sign_in_with_code');
         $auth->get('/magic/:token')->to('Auth#verify_magic_link');
         $auth->post('/magic/:token/complete')->to('Auth#complete_magic_link');
         $auth->post('/logout')->to('Auth#logout');
@@ -1511,19 +1784,24 @@ class Registry :isa(Mojolicious) {
         # Tenant signup validation routes
         $r->post('/tenant-signup/validate-subdomain')->to('workflows#validate_subdomain')->name('tenant_signup.validate_subdomain');
 
-        # Message routes -- must be declared before the /:workflow catch-all
-        $r->get('/messages')->to('messages#index')->name('messages_index');
-        $r->post('/messages')->to('messages#create')->name('messages_create');
-        $r->get('/messages/preview_recipients')->to('messages#preview_recipients')->name('messages_preview_recipients');
-        $r->get('/messages/unread_count')->to('messages#unread_count')->name('messages_unread_count');
-        $r->get('/messages/:id')->to('messages#show')->name('messages_show');
-        $r->post('/messages/:id/mark_read')->to('messages#mark_read')->name('messages_mark_read');
-        $r->post('/messages/:id/cancel')->to('messages#cancel')->name('messages_cancel');
+        # Message routes -- must be declared before the /:workflow catch-all.
+        # The guard admits the roles the controller serves at all; each action
+        # still checks which of them it serves.
+        my $messages = $r->under('/messages')->to( cb => guarded('message_center') );
+        $messages->get('/')->to('messages#index')->name('messages_index');
+        $messages->post('/')->to('messages#create')->name('messages_create');
+        $messages->get('/preview_recipients')->to('messages#preview_recipients')->name('messages_preview_recipients');
+        $messages->get('/unread_count')->to('messages#unread_count')->name('messages_unread_count');
+        $messages->get('/:id')->to('messages#show')->name('messages_show');
+        $messages->post('/:id/mark_read')->to('messages#mark_read')->name('messages_mark_read');
+        $messages->post('/:id/cancel')->to('messages#cancel')->name('messages_cancel');
 
         # Waitlist routes -- must be declared before the /:workflow catch-all
         # /waitlist/status must be declared before /waitlist/:id, or the literal
         # is captured as an :id and cast to a uuid.
-        $r->get('/waitlist/status')->to('waitlist#parent_status')->name('waitlist_status');
+        # Any signed-in user's own entries, as the controller serves them.
+        $r->under('/waitlist/status')->to( cb => guarded('signed_in') )
+          ->get('/')->to('waitlist#parent_status')->name('waitlist_status');
         $r->get('/waitlist/:id')->to('waitlist#show')->name('waitlist_show');
         $r->post('/waitlist/:id/accept')->to('waitlist#accept')->name('waitlist_accept');
         $r->post('/waitlist/:id/decline')->to('waitlist#decline')->name('waitlist_decline');
@@ -1633,20 +1911,13 @@ class Registry :isa(Mojolicious) {
         return $permitted ? $requested : undef;
     }
 
-    # The storefront $tenant serves: the first of registry-storefront and tenant-storefront that is
-    # installed in its schema, enabled, and one its instance can run (Workflow->can_run, as a visitor
-    # would, or as %runner (started_by, user_id) says: the gate passes the signed-in person); undef if
-    # neither. $db is any handle: the tenant's rows are read through its own schema.
+    # The slug of the storefront $tenant serves (Workflow->storefront, which %runner is for: the gate passes
+    # the signed-in person), or undef. $db is any handle: the tenant's rows are read through its own schema.
     method storefront_workflow ( $db, $tenant, %runner ) {
         require Registry::DAO::Tenant;
         require Registry::DAO::Workflow;
         my $holder = Registry::DAO::Tenant->find( $db, { slug => $tenant } ) or return undef;
-        my $tdb    = $self->dao($tenant)->db;
-        for my $storefront (qw( registry-storefront tenant-storefront )) {
-            my $workflow = Registry::DAO::Workflow->find( $tdb, { slug => $storefront } ) or next;
-            return $storefront if ( Registry::DAO::Workflow->can_run( $tdb, $workflow, { %runner, tenant_id => $holder->id } ) )[0];
-        }
-        return undef;
+        return Registry::DAO::Workflow->storefront( $self->dao($tenant)->db, $holder, %runner );
     }
 
     method import_workflows ($schema = 'registry', $files = undef, $verbose = 0) {
@@ -1667,24 +1938,6 @@ class Registry :isa(Mojolicious) {
             for my $line (split /\n/, $output) {
                 $self->log->debug($line) if $line;
             }
-        }
-    }
-
-    method import_templates () {
-        # Delegate to Registry::Command::template for consistent logic
-        my $template_cmd = Registry::Command::template->new(app => $self);
-
-        # Capture output and log it instead of printing to stdout
-        my $output = '';
-        {
-            local *STDOUT;
-            open STDOUT, '>', \$output;
-            $template_cmd->load('registry');
-        }
-
-        # Log each imported template
-        for my $line (split /\n/, $output) {
-            $self->log->debug($line) if $line;
         }
     }
 
@@ -1727,27 +1980,42 @@ class Registry :isa(Mojolicious) {
         return Registry::Utility::BaseDomain::base_domains();
     }
 
-    method _extract_tenant_from_subdomain ($c) {
-        my $host = lc( $c->req->headers->host || '' );
-        # Remove port if present
-        $host =~ s/:\d+$//;
+    # The tenant the request's host names, as ( $slug, $source ). $slug is undef
+    # when it names none. $source says how it was worked out:
+    #   subdomain   <slug>.<base domain>
+    #   domain      a verified custom domain
+    #   none        the platform's own address, or a host nobody has claimed
+    #   unverified  a custom domain some tenant added and has not verified
+    #   unknown     the custom domain lookup failed
+    method _host_tenant ($c) {
+        my $host = lc( $c->req->headers->host // '' ) =~ s/:\d+\z//r =~ s/\.\z//r;
+        return ( undef, 'none' ) unless length $host;
 
-        # Don't extract tenant from IP addresses
-        return if $host =~ /^\d+\.\d+\.\d+\.\d+$/;
+        # The platform's own domains come before any lookup: a row naming one of
+        # them, whoever owns it, must not take the platform's address away.
+        my @bases = $self->_base_domains;
+        return ( undef, 'none' ) if grep { $host eq $_ || $host eq "www.$_" } @bases;
 
-        # A tenant subdomain is exactly one label under a known base domain:
-        # <slug>.<base> -> slug. The bare apex (<base>) has no subdomain, and a
-        # host under no configured base is a custom domain (resolved elsewhere).
-        for my $base ( $self->_base_domains ) {
-            next unless length $base;
-            return if $host eq $base;                       # apex: no subdomain
-            if ( $host =~ /\A([^.]+)\.\Q$base\E\z/ ) {
-                my $subdomain = $1;
-                return $subdomain unless $subdomain eq 'www';
-                return;
-            }
+        # A tenant subdomain is exactly one label under a base domain.
+        for my $base (@bases) {
+            return ( $1, 'subdomain' ) if $host =~ /\A([^.]+)\.\Q$base\E\z/;
         }
-        return;
+
+        try {
+            require Registry::DAO::TenantDomain;
+            # Held while its handle is in use: the handle dies with its DAO.
+            my $registry_dao = $c->dao('registry');
+            my $db           = $registry_dao->db;
+            my $domain = Registry::DAO::TenantDomain->find_by_domain( $db, $host )
+                or return ( undef, 'none' );
+            my $slug = Registry::DAO::Tenant->find( $db, { id => $domain->tenant_id } )->slug;
+            return ( $slug, 'domain' ) if $domain->status eq 'verified';
+            return ( undef, $slug eq 'registry' ? 'none' : 'unverified' );
+        }
+        catch ($e) {
+            $c->app->log->warn("Custom domain lookup failed: $e");
+            return ( undef, 'unknown' );
+        }
     }
 }
 

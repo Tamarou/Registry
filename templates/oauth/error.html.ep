@@ -1,9 +1,10 @@
 %# ABOUTME: Error page for an authorize request that cannot be sent back to the app, shown on this host.
 %# ABOUTME: Displays the sentence from the controller stash; nothing here ever redirects.
-% layout 'default';
+% layout 'app';
 % title 'Cannot connect';
 
+<h1><%= title %></h1>
+
 <div class="card">
-    <h2>Cannot connect this app</h2>
     <p><%= stash('sentence') %></p>
 </div>

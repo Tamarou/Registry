@@ -259,6 +259,46 @@ subtest 'pressing Verify while DNS is propagating does not mark it failed' => su
     $dao->db->delete( 'tenant_domains', { id => $td->id } );
 };
 
+subtest 'check now answers HTMX with the row' => sub {
+    # The button swaps its row's outerHTML. A redirect would be followed by
+    # HTMX and the list page's body swapped into a single table row.
+    local $active_user = $admin_user;
+    @render_calls = ();
+
+    $dao->db->insert( 'tenant_domains', {
+        tenant_id        => $tenant->id,
+        domain           => 'check-now-row.example.com',
+        status           => 'pending',
+        render_domain_id => 'render-check-now',
+    } );
+    my $td = Registry::DAO::TenantDomain->find_by_domain(
+        $dao->db, 'check-now-row.example.com' );
+    my $id = $td->id;
+
+    no warnings qw(redefine once);
+    local *MockRenderService::verify_custom_domain = sub ( $self, $render_id ) {
+        push @render_calls, { action => 'verify', render_id => $render_id };
+        return { id => $render_id, verificationStatus => 'pending',
+                 verificationError  => 'DNS records not found yet' };
+    };
+
+    $t->post_ok( "/admin/domains/$id/verify" => { %$host_header, 'HX-Request' => 'true' } )
+      ->status_is( 200, 'HTMX gets an answer, not a redirect' )
+      ->element_exists( "tr#domain-row-$id", 'the answer is the row' )
+      ->element_count_is( 'tr', 1, 'and only that row' )
+      ->element_exists_not( 'html', 'with no document around it' )
+      ->element_exists_not( 'table', 'nor the table it sits in' )
+      ->element_exists_not( 'h1', 'nor the page heading' )
+      ->content_like( qr/check-now-row\.example\.com/, 'naming the domain' )
+      ->content_like( qr/DNS records not found yet/, 'with what it waits for' );
+
+    $t->post_ok( "/admin/domains/$id/verify" => $host_header )
+      ->status_is( 302, 'a plain POST still redirects' )
+      ->header_like( Location => qr{/admin/domains\z}, 'back to the list' );
+
+    $dao->db->delete( 'tenant_domains', { id => $id } );
+};
+
 # ---------------------------------------------------------------------------
 # Set primary domain tests
 # ---------------------------------------------------------------------------

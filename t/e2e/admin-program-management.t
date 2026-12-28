@@ -25,7 +25,6 @@ my $dao = $test_db->db;
 {    # Step 1: Admin Account Setup
     my $morgan = $dao->create( User => {
         username => 'morgan',
-        password => 'password123',
         email => 'morgan@afterschoolprograms.org',
         name => 'Morgan Smith',
         user_type => 'admin'
@@ -142,7 +141,6 @@ my ( %session, %version, @families, @bookings );
     # Create instructors for the sessions' days
     my $alex = $dao->create( User => {
         username => 'alex.teacher',
-        password => 'password123',
         email => 'alex.teacher@afterschool.org',
         name => 'Alex Thompson',
         user_type => 'staff'
@@ -150,7 +148,6 @@ my ( %session, %version, @families, @bookings );
 
     my $arts_instructor = $dao->create( User => {
         username => 'sarah.artist',
-        password => 'password123',
         email => 'sarah.artist@afterschool.org',
         name => 'Sarah Martinez',
         user_type => 'staff'
@@ -209,7 +206,6 @@ sub session_teachers ($session) {
     for my $i (1..25) {
         my $parent = $dao->create( User => {
             username => "parent$i",
-            password => 'password123',
             email => "parent$i\@families.com",
             name => "Parent $i",
             user_type => 'parent'

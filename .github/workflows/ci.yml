@@ -46,6 +46,7 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v4
 
+    # This also puts cpanm and carton on the PATH, so no job downloads them.
     - name: Setup Perl
       uses: shogo82148/actions-setup-perl@v1
       with:
@@ -56,15 +57,12 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y \
           libpq-dev \
+          libcmark-dev \
+          libxml2-dev \
           postgresql-client \
           build-essential \
           libssl-dev \
           libz-dev
-
-    - name: Install cpanm and carton
-      run: |
-        curl -L https://cpanmin.us | perl - App::cpanminus
-        cpanm --notest Carton
 
     # No cache step. local/ is built here, fresh, on the same pinned image
     # every consumer runs on, and passed on as an artifact (#501).
@@ -136,15 +134,12 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y \
           libpq-dev \
+          libcmark-dev \
+          libxml2-dev \
           postgresql-client \
           build-essential \
           libssl-dev \
           libz-dev
-
-    - name: Install cpanm and carton
-      run: |
-        curl -L https://cpanmin.us | perl - App::cpanminus
-        cpanm --notest Carton
 
     # local/ comes from the install job (see there for why there is no cache).
     - name: Download local/
@@ -186,14 +181,12 @@ jobs:
         export PGPASSWORD=postgres
         carton exec sqitch deploy db:pg://postgres@localhost/registry_test
 
-    - name: Import workflows and templates
+    - name: Import workflows
       run: |
         export PGPASSWORD=postgres
         export DB_URL="postgresql://postgres:postgres@localhost:5432/registry_test"
         echo "Importing workflows..."
         carton exec ./registry workflow import registry || echo "Workflow import failed, continuing..."
-        echo "Importing templates..."
-        carton exec ./registry template import registry || echo "Template import failed, continuing..."
         echo "Import phase completed"
 
     - name: Clean test database
@@ -282,11 +275,16 @@ jobs:
       with:
         perl-version: '5.42'
 
-    - name: Install Perl::Critic
+    # Perl::Critic only advises, so CPAN failing to give it must not fail the
+    # job, nor keep the check below from running.
+    - name: Install Perl::Critic (non-blocking)
+      id: critic
+      continue-on-error: true
       run: |
         cpanm --notest Perl::Critic
 
     - name: Run Perl::Critic (non-blocking)
+      if: steps.critic.outcome == 'success'
       run: |
         # Run perlcritic but don't fail the build on warnings
         # since Object::Pad code doesn't follow traditional Perl conventions
@@ -369,7 +367,7 @@ jobs:
     - name: Smoke-check the image
       run: |
         docker run --rm --entrypoint perl registry-ci \
-          -e 'use Mojolicious; use DBD::Pg; use IO::Socket::SSL; use Registry; print "ok\n"'
+          -e 'use Mojolicious; use DBD::Pg; use CommonMark; use IO::Socket::SSL; use Registry; print "ok\n"'
         # What the worker (`./registry minion worker`) loads
         docker run --rm --entrypoint perl registry-ci \
           -e 'use Minion; use Minion::Backend::Pg; use Mojolicious::Command::daemon; print "ok\n"'
@@ -430,13 +428,10 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y \
           libpq-dev \
+          libcmark-dev \
+          libxml2-dev \
           postgresql-client \
           build-essential
-
-    - name: Install cpanm and carton
-      run: |
-        curl -L https://cpanmin.us | perl - App::cpanminus
-        cpanm --notest Carton
 
     # local/ comes from the install job (see there for why there is no cache).
     - name: Download local/
@@ -508,12 +503,7 @@ jobs:
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libpq-dev postgresql-client build-essential
-
-    - name: Install dependencies and tools
-      run: |
-        curl -L https://cpanmin.us | perl - App::cpanminus
-        cpanm --notest Carton
+        sudo apt-get install -y libpq-dev libcmark-dev libxml2-dev postgresql-client build-essential
 
     # local/ comes from the install job (see there for why there is no cache).
     # `carton check` below verifies it satisfies the cpanfile.
@@ -579,12 +569,22 @@ jobs:
       with:
         name: dependency-report
         path: dependency-report.txt
-  e2e:
+  e2e-browser:
+    # One job per browser, run side by side. Chromium and Firefox in one job
+    # ran past 60 minutes on #575 once the coverage fixture (a Menu sweep after
+    # every signed-in test) and 43 more journeys landed; split, each browser
+    # takes about half. Branch protection requires a check named `e2e`, which
+    # the gate job below reports for both.
+    name: e2e (${{ matrix.browser }})
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox]
     # ubuntu-latest became 26.04, which Playwright 1.55.1 refuses ("does not
     # support chromium on ubuntu26.04-x64"), so this job stopped before any
     # test. Pinned until Playwright is moved to a release that supports it.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     # Browser tests only after the unit tests pass.
     needs: [install, test]
     # The pull_request/push events of the old Playwright workflow; not on
@@ -608,12 +608,7 @@ jobs:
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libpq-dev postgresql-client build-essential libssl-dev libz-dev
-
-    - name: Install cpanm and Carton
-      run: |
-        curl -L https://cpanmin.us | perl - App::cpanminus
-        cpanm --notest Carton
+        sudo apt-get install -y libpq-dev libcmark-dev libxml2-dev postgresql-client build-essential libssl-dev libz-dev
 
     # local/ comes from the install job (see there for why there is no cache).
     - name: Download local/
@@ -629,7 +624,7 @@ jobs:
       run: npm install
 
     - name: Install Playwright browsers
-      run: npx playwright install --with-deps chromium firefox
+      run: npx playwright install --with-deps ${{ matrix.browser }}
 
     # The harness provisions its own ephemeral Postgres via Test::PostgreSQL
     # (globalSetup), so no service container is needed. Confirm Test::PostgreSQL
@@ -646,13 +641,13 @@ jobs:
       env:
         EMAIL_SENDER_TRANSPORT: Test
       run: |
-        npx playwright test --project=chromium --project=firefox
+        npx playwright test --project=${{ matrix.browser }}
 
     - name: Upload Playwright report
       uses: actions/upload-artifact@v4
       if: always()
       with:
-        name: playwright-report
+        name: playwright-report-${{ matrix.browser }}
         path: playwright-report/
         retention-days: 14
 
@@ -660,16 +655,33 @@ jobs:
       uses: actions/upload-artifact@v4
       if: always()
       with:
-        name: playwright-test-results
+        name: playwright-test-results-${{ matrix.browser }}
         path: test-results/
         retention-days: 14
+
+  e2e:
+    # The check branch protection requires. Passes only when every browser
+    # job above passed; a failed, cancelled or skipped browser job fails it.
+    runs-on: ubuntu-24.04
+    needs: [e2e-browser]
+    if: always() && (github.event_name == 'pull_request' || github.event_name == 'push')
+    steps:
+    - name: Every browser passed
+      env:
+        BROWSERS: ${{ needs.e2e-browser.result }}
+      run: |
+        echo "e2e-browser: $BROWSERS"
+        [ "$BROWSERS" = "success" ]
 
   stripe-e2e:
     # ubuntu-latest became 26.04, which Playwright 1.55.1 refuses ("does not
     # support chromium on ubuntu26.04-x64"), so this job stopped before any
     # test. Pinned until Playwright is moved to a release that supports it.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Both browser jobs outgrew 45 minutes: e2e took 35.6 and stripe-e2e 43.7 on
+    # #574, and the coverage fixture (a Menu sweep after every signed-in test) and
+    # 43 more journeys pushed both past it on #575, which GitHub then cancelled.
+    timeout-minutes: 75
     # Browser tests only after the unit tests pass.
     needs: [install, test]
 
@@ -709,12 +721,7 @@ jobs:
     - name: Install system dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y libpq-dev postgresql-client build-essential libssl-dev libz-dev
-
-    - name: Install cpanm and Carton
-      run: |
-        curl -L https://cpanmin.us | perl - App::cpanminus
-        cpanm --notest Carton
+        sudo apt-get install -y libpq-dev libcmark-dev libxml2-dev postgresql-client build-essential libssl-dev libz-dev
 
     # local/ comes from the install job (see there for why there is no cache).
     - name: Download local/

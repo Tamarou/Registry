@@ -2,7 +2,7 @@
 # ABOUTME: Staff and admins may mark a booker present (optional attendance); the one step always stays.
 
 name: In-studio Day View
-description: One studio-local day's occurrences, seats held and bookings
+description: One local day's occurrences, seats held and bookings
 slug: in-studio-day-view
 roles: [admin, staff]
 

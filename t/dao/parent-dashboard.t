@@ -227,4 +227,40 @@ subtest 'a family with many bookings issues a bounded number of queries' => sub 
     is $six, $two, 'six bookings and six places in line cost what two do';
 };
 
+subtest 'a student sees the bookings they hold, and money only when they pay' => sub {
+    my $student = parent('dash-student');
+    my $payer   = parent('dash-sponsor');
+    my $session = make_session( $db, teacher_id => $teacher->id );
+    my $held = sub ( $paid_by = undef ) {
+        Registry::DAO::Entitlement->grant( $db, {
+            holder_user_id => $student->id, payer_user_id => $paid_by, offer_version_id => session_offer( $db, $session )->id,
+            payment_plan_id => 'pay', starts_at => '2020-01-01T00:00:00Z', ends_at => ( $session->occurrence_window($db) )[1],
+            resource_id => $session->id, units => 1,
+        } );
+    };
+    my $own       = $held->();
+    my $sponsored = $held->( $payer->id );
+    $_->[0]->mark_past_due( $db, $_->[1] ) for [ $own, 'in_student_own' ], [ $sponsored, 'in_student_sponsored' ];
+
+    is_deeply Registry::DAO::Family->held_past_due_invoice_ids( $db, $student->id ), ['in_student_own'],
+        'the invoices to ask Stripe about are those the student pays';
+    is_deeply Registry::DAO::Family->held_past_due_invoice_ids( $db, $mum->id ), [], 'a parent holds none';
+
+    my $dash = Registry::DAO::Family->holder_dashboard( $db, $student->id,
+        { in_student_own => 'https://invoice.stripe.com/i/own', in_student_sponsored => 'https://invoice.stripe.com/i/sp' } );
+    my ($entry) = $dash->{children}->@*;
+    is scalar $dash->{children}->@*, 1, 'one entry, the student';
+    is $entry->{name}, undef, 'with no name';
+    my %booking = map { $_->{entitlement_id} => $_ } $entry->{bookings}->@*;
+    is_deeply [ sort keys %booking ], [ sort $own->id, $sponsored->id ], 'every booking the student holds, and no other';
+    is $booking{ $own->id }{past_due}{invoice_url}, 'https://invoice.stripe.com/i/own', 'their own pay link';
+    ok $booking{ $own->id }{plan}, 'and what they paid';
+    is $booking{ $sponsored->id }{past_due}, undef, 'nothing of the payment someone else owes';
+    is $booking{ $sponsored->id }{plan}, undef, 'nor of what they paid';
+    is_deeply $dash->{stats}, { bookings => 2, waitlist => 0, attendance_rate => 0 }, 'and their stats';
+
+    my $none = Registry::DAO::Family->holder_dashboard( $db, $mum->id );
+    is_deeply $none->{children}[0]{bookings}, [], "a parent holds none of their children's bookings";
+};
+
 done_testing;

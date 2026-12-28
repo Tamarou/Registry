@@ -51,7 +51,7 @@ class Registry::Job::RefundPaidInstalment {
         if ($failed) {
             Registry::DAO::Notification->alert_admins( $db, 'An instalment paid after a drop was not refunded',
                 "Registry could not refund instalment payment $row_id, paid after the booking was dropped. "
-                . "Refund it by hand in the studio's Stripe dashboard. ($error)", { payment_id => $row_id } )
+                . "Refund it by hand in the tenant's Stripe dashboard. ($error)", { payment_id => $row_id } )
                 if $job->info->{attempts} <= 1;
             die "refund of instalment $row_id failed: $error";
         }

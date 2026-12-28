@@ -99,7 +99,7 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
         return { error => $error, redirect_uri => $in{redirect_uri}, state => $in{state} } if $error;
 
         my $tenant = Registry::DAO::Tenant->find( $self->dao('registry')->db, { slug => $self->tenant } )
-            or return { page => [ 400, 'This studio cannot be found.' ] };
+            or return { page => [ 400, 'This tenant cannot be found.' ] };
         return { params => \%in, client => $client, tenant => $tenant, resource => $resource };
     }
 
@@ -182,7 +182,7 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
             or return $self->_invalid_client('This app is not registered here, or sent a credential it does not have.');
         my $db     = $self->dao->db;
         my $tenant = Registry::DAO::Tenant->find( $self->dao('registry')->db, { slug => $self->tenant } )
-            or return $self->_token_response( 400, { error => 'invalid_request', error_description => 'This studio cannot be found.' } );
+            or return $self->_token_response( 400, { error => 'invalid_request', error_description => 'This tenant cannot be found.' } );
         my %who    = ( client_id => $client->id, tenant_id => $tenant->id );
 
         if ( $grant eq 'refresh_token' ) {

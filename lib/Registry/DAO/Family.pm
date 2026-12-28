@@ -40,18 +40,41 @@ class Registry::DAO::Family {
         return [ map { Registry::DAO::FamilyMember->new(%$_) } @$results ];
     }
     
+    # Which bookings a viewer's panel reads, as a WHERE condition on entitlements e and its binds.
+    # A parent's are those they pay for that a child of their family holds. A student's are those
+    # they hold themselves (ADR 008, decision 10): no user account is linked to a family member, so
+    # a booking a parent made for a child stays the parent's. `pays` is whether the viewer pays for
+    # it, the payer or a holder who paid for themselves: only then is its money theirs to see.
+    my %SCOPE = (
+        family => sub ($id) {
+            ( q{e.payer_user_id = ? AND e.holder_family_member_id IN (SELECT id FROM family_members WHERE family_id = ?)}, $id, $id );
+        },
+        holder => sub ($id) { ( q{e.holder_user_id = ?}, $id ) },
+    );
+    sub _scope ( $scope, $id ) {
+        croak "no booking scope '$scope'" unless $SCOPE{$scope};
+        croak "$scope: viewer id must be a scalar" if ref $id;
+        return $SCOPE{$scope}->($id);
+    }
+    my $PAYS = q{coalesce(e.payer_user_id, e.holder_user_id) = ?};
+
     # The Stripe invoices a payer's past due bookings owe, earliest failure
     # first. The dashboard shows each one's pay link, which only Stripe holds.
-    sub past_due_invoice_ids ( $class, $db, $payer_id ) {
+    sub past_due_invoice_ids ( $class, $db, $payer_id ) { $class->_past_due( $db, family => $payer_id ) }
+
+    # The Stripe invoices owed on the past due bookings user $user_id holds and pays for themselves.
+    sub held_past_due_invoice_ids ( $class, $db, $user_id ) { $class->_past_due( $db, holder => $user_id ) }
+
+    sub _past_due ( $class, $db, $scope, $id ) {
         $db = $db->db if $db isa Registry::DAO;
-        croak 'past_due_invoice_ids: payer id must be a scalar' if ref $payer_id;
-        return $db->query( q{
+        my ( $where, @bind ) = _scope( $scope, $id );
+        return $db->query( qq{
             SELECT p.invoice_id
               FROM entitlement_past_due_invoices p
-              JOIN entitlements e ON e.id = p.entitlement_id AND e.state = 'active' AND e.payer_user_id = ?
-              JOIN family_members fm ON fm.id = e.holder_family_member_id AND fm.family_id = ?
+              JOIN entitlements e ON e.id = p.entitlement_id AND e.state = 'active'
+             WHERE $where AND $PAYS
              ORDER BY p.failed_at, p.invoice_id
-        }, $payer_id, $payer_id )->arrays->flatten->to_array;
+        }, @bind, $id )->arrays->flatten->to_array;
     }
 
     # What a parent sees: each child of the family with the bookings the parent
@@ -70,22 +93,58 @@ class Registry::DAO::Family {
     sub dashboard ( $class, $db, $payer_id, $invoice_urls = {} ) {
         $db = $db->db if $db isa Registry::DAO;
         croak 'dashboard: payer id must be a scalar' if ref $payer_id;
-        require Registry::DAO::Entitlement;
-        require Registry::DAO::Payment;
         require Registry::DAO::WaitlistEntry;
 
         my @children = $db->select( 'family_members', [ 'id', 'child_name' ], { family_id => $payer_id },
             { -asc => [ 'child_name', 'id' ] } )->hashes->each;
         my %child = map { $_->{id} => { id => $_->{id}, name => $_->{child_name}, bookings => [], waitlist => [] } } @children;
 
-        my $bookings = $db->query( q{
+        my ( $bookings, $stats ) = $class->_bookings( $db, family => $payer_id, $invoice_urls );
+        push $child{ $_->{child_id} }{bookings}->@*, $_->{booking} for @$bookings;
+
+        my $waiting = 0;
+        for my $s ( Registry::DAO::WaitlistEntry->summaries_for_payer( $db, $payer_id )->@* ) {
+            my $kid = $child{ $s->{family_member_id} } or next;
+            push $kid->{waitlist}->@*, {
+                id => $s->{id}, session => $s->{session}, position => $s->{position}, state => $s->{state},
+                offer_expires_at => $s->{state} eq 'offered' ? $s->{deadline} : undef,
+            };
+            $waiting++;
+        }
+
+        return {
+            children => [ map { $child{ $_->{id} } } @children ],
+            stats    => { %$stats, waitlist => $waiting },
+        };
+    }
+
+    # What a student sees (ADR 008, decision 10): the bookings user $user_id holds, as dashboard
+    # gives them, under one entry for the student with no name and no waitlist (a waiting place is
+    # a family member's). Nothing of anyone else's: a booking someone else holds is never read, and
+    # one the student holds but someone else pays for shows no money (past_due and plan are undef).
+    sub holder_dashboard ( $class, $db, $user_id, $invoice_urls = {} ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my ( $bookings, $stats ) = $class->_bookings( $db, holder => $user_id, $invoice_urls );
+        return {
+            children => [ { id => $user_id, name => undef, bookings => [ map { $_->{booking} } @$bookings ], waitlist => [] } ],
+            stats    => { %$stats, waitlist => 0 },
+        };
+    }
+
+    # The bookings $scope gives viewer $id, each as { child_id, booking } in the shape dashboard
+    # documents, and their stats (bookings, attendance_rate).
+    sub _bookings ( $class, $db, $scope, $id, $invoice_urls ) {
+        require Registry::DAO::Entitlement;
+        require Registry::DAO::Payment;
+        my ( $where, @bind ) = _scope( $scope, $id );
+
+        my $bookings = $db->query( qq{
             SELECT e.id AS entitlement_id, e.holder_family_member_id AS child_id, e.state, o.name AS offer,
-                   r.name AS session, d.first_day, d.last_day,
+                   r.name AS session, d.first_day, d.last_day, $PAYS AS pays,
                    CASE WHEN e.state = 'active' AND e.past_due_since IS NOT NULL
                         THEN to_char(e.past_due_since AT TIME ZONE d.time_zone, 'YYYY-MM-DD') END AS past_due_since,
                    (SELECT q.kind FROM entitlement_requests q WHERE q.entitlement_id = e.id AND q.state = 'pending') AS pending_request
               FROM entitlements e
-              JOIN family_members fm ON fm.id = e.holder_family_member_id AND fm.family_id = ?
               JOIN offers o ON o.id = e.offer_id
               JOIN LATERAL (
                    SELECT r.id, r.name, r.event_id FROM entitlement_units u JOIN resources r ON r.id = u.resource_id
@@ -96,9 +155,9 @@ class Registry::DAO::Family {
                           coalesce(min(l.time_zone), 'UTC') AS time_zone
                      FROM events ev JOIN locations l ON l.id = ev.location_id
                     WHERE ev.session_resource_id = r.id OR ev.id = r.event_id ) d ON true
-             WHERE e.payer_user_id = ? AND e.state <> 'transferred'
+             WHERE $where AND e.state <> 'transferred'
              ORDER BY d.first_day, r.name, e.id
-        }, $payer_id, $payer_id )->hashes->to_array;
+        }, $id, @bind )->hashes->to_array;
         my @ids = map { $_->{entitlement_id} } @$bookings;
 
         my ( %owed, %invoices, %marks, %credits, %paid );
@@ -129,52 +188,40 @@ class Registry::DAO::Family {
         }, \@ids )->arrays->each;
 
         my ( $present, $marked ) = ( 0, 0 );
+        my @out;
         for my $b (@$bookings) {
             my $id    = $b->{entitlement_id};
             my $mark  = $marks{$id} // {};
+            my $pays  = $b->{pays};
             my ($url) = grep {defined} map { $invoice_urls->{$_} } ( $invoices{$id} // [] )->@*;
             $present += grep { $_ eq 'present' } values %$mark;
             $marked  += keys %$mark;
-            push $child{ $b->{child_id} }{bookings}->@*, {
+            push @out, { child_id => $b->{child_id}, booking => {
                 entitlement_id => $id,
                 offer          => $b->{offer},
                 session        => $b->{session},
                 first_day      => $b->{first_day},
                 last_day       => $b->{last_day},
                 state          => $b->{state},
-                past_due       => defined $b->{past_due_since} ? {
+                past_due       => $pays && defined $b->{past_due_since} ? {
                     since => $b->{past_due_since}, invoice_url => $url,
                     # a grace policy's last day, in the location's zone; none when the place is kept
                     ends_on => scalar( ( Registry::DAO::Entitlement->find( $db, { id => $id } )->grace_deadline($db) )[1] ),
                 } : undef,
-                plan           => {
+                plan           => $pays ? {
                     paid_cents => $paid{$id} // 0,
                     owed       => $owed{$id} // [],
-                },
+                } : undef,
                 marks           => $mark,
                 makeup_credits  => $credits{$id} // 0,
                 pending_request => $b->{pending_request},
-            };
+            } };
         }
 
-        my $waiting = 0;
-        for my $s ( Registry::DAO::WaitlistEntry->summaries_for_payer( $db, $payer_id )->@* ) {
-            my $kid = $child{ $s->{family_member_id} } or next;
-            push $kid->{waitlist}->@*, {
-                id => $s->{id}, session => $s->{session}, position => $s->{position}, state => $s->{state},
-                offer_expires_at => $s->{state} eq 'offered' ? $s->{deadline} : undef,
-            };
-            $waiting++;
-        }
-
-        return {
-            children => [ map { $child{ $_->{id} } } @children ],
-            stats    => {
-                bookings        => scalar( grep { $_->{state} eq 'active' } @$bookings ),
-                waitlist        => $waiting,
-                attendance_rate => $marked ? int( 100 * $present / $marked + 0.5 ) : 0,
-            },
-        };
+        return ( \@out, {
+            bookings        => scalar( grep { $_->{state} eq 'active' } @$bookings ),
+            attendance_rate => $marked ? int( 100 * $present / $marked + 0.5 ) : 0,
+        } );
     }
 
     # Find eligible children for a session/event

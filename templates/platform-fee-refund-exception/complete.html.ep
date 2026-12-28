@@ -1,5 +1,6 @@
 %# ABOUTME: platform-fee-refund-exception's last screen: Stripe has the application-fee refund.
 %# ABOUTME: Or that the fee was already returned and nothing more was sent.
+% page_requires('operator') if app->renderer->get_helper('page_requires');
 % extends 'layouts/workflow';
 % title 'Fee returned';
 % my $found = stash('fee_refund_payment') // {};

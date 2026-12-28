@@ -61,7 +61,7 @@ method prepare_template_data ($db, $run, $params = {}) {
         {
             key            => 'locations',
             label          => 'Locations',
-            description    => 'Add the schools and studios where programs are held.',
+            description    => 'Add the schools and other places where programs are held.',
             callcc_target  => 'location-management',
             count          => $location_count,
             status         => $location_count > 0 ? 'done' : 'todo',
@@ -87,7 +87,7 @@ method prepare_template_data ($db, $run, $params = {}) {
             label          => 'Payments',
             description    => 'Connect your Stripe account so families can pay online. '
                             . 'A program with a price cannot be published without it.',
-            href           => '/admin/billing',
+            href           => '/offer-publishing',
             count          => $connect_ready ? 1 : 0,
             status         => $connect_ready ? 'done' : 'todo',
         },

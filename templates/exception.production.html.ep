@@ -1,4 +1,4 @@
-% layout 'default';
+% layout 'app';
 % title 'Something went wrong';
 
 %# Mojolicious renders exception.<mode>.html.ep in preference to
@@ -8,6 +8,7 @@
 %# Reachable unauthenticated -- any die that escapes the workflow dispatcher
 %# lands here -- so it leaked internal identifiers and the filesystem layout.
 <div class="error-page">
+    <h1><%= title %></h1>
     <p>We hit an unexpected problem handling that request. Nothing you were
     part-way through has been charged or changed without being recorded.</p>
 
@@ -17,5 +18,5 @@
     <p class="error-reference">If you need to get in touch about this, quote
     reference <code><%= $c->req->request_id %></code>.</p>
 
-    <a href="/" class="button">Return to Homepage</a>
+    <%= include 'errors/_home_link' %>
 </div>

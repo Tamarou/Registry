@@ -1,7 +1,5 @@
 % layout 'workflow';
 % title 'Program type saved';
-% stash active_nav => 'program-types';
-
 
 <p>Your program type has been saved.</p>
 

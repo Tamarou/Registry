@@ -37,7 +37,6 @@ my $admin = $dao->create(User => {
     name      => 'Admin',
     email     => 'setup@test.local',
     user_type => 'admin',
-    password  => 'x',
 });
 join_tenant( $dao, $admin );
 authenticate_as($t, $admin);
@@ -121,7 +120,6 @@ my $staff = $dao->create(User => {
     name      => 'Staff',
     email     => 'setup-staff@test.local',
     user_type => 'staff',
-    password  => 'x',
 });
 join_tenant( $dao, $staff, 'staff' );
 my $staff_t = Test::Registry::Mojo->new('Registry');
@@ -160,6 +158,52 @@ subtest 'forged admin fields give staff no session-setup callcc' => sub {
       ->status_is(200)
       ->text_like('li[data-key="sessions"] h3', qr/Sessions/, 'the overview is re-rendered')
       ->element_exists_not($SESSION_CALLCC, 'posted fields claiming admin change nothing');
+};
+
+# Program creation is admin-only: staff see where programs stand, are told it
+# is not theirs to start, and get no callcc that would be refused.
+my $PROGRAM_CALLCC = 'form[action*="callcc/program-creation"]';
+
+subtest 'staff overview offers program creation as unavailable' => sub {
+    $staff_t->get_ok('/program-setup')
+      ->status_is(200)
+      ->text_like('li[data-key="programs"] h3', qr/Programs/, 'the programs item is shown')
+      ->element_exists_not($PROGRAM_CALLCC, 'with no program-creation callcc form')
+      ->element_exists_not('a[href="/program-creation"]', 'and no program-creation link')
+      ->text_like('li[data-key="programs"] [data-unavailable]', qr/Not available to your role/, 'but a note that it is not theirs');
+
+    $t->get_ok('/program-setup')
+      ->element_exists($PROGRAM_CALLCC, 'the admin is still offered program creation')
+      ->element_exists_not('li[data-key="programs"] [data-unavailable]', 'with no unavailable note');
+};
+
+subtest 'staff forcing the program-creation callcc are refused' => sub {
+    my ($run) = $staff_t->get_ok('/program-setup')->tx->res->body =~ m{(/program-setup/[0-9a-f-]{36})/callcc/};
+    ok $run, 'found the overview run';
+    $staff_t->post_ok("$run/callcc/program-creation" => form => {})->status_is(403);
+    $staff_t->get_ok('/program-setup')->status_is(200, 'and the overview still renders afterwards');
+};
+
+# The overview offers an item exactly when the gate would start it: a copy
+# that admits no admin, or one disabled though it names admin, refuses the
+# admin, and the note names no role, since the copy may admit none the viewer could ask.
+subtest 'the unavailable note follows the run gate' => sub {
+    my $db = $dao->db;
+    for my $case (
+        [ 'a copy admitting parents alone' => q{UPDATE workflows SET roles = '{parent}' WHERE slug = 'program-creation'} ],
+        [ 'a disabled copy'                => q{UPDATE workflows SET disabled_at = now() WHERE slug = 'program-creation'} ],
+      )
+    {
+        my ( $what, $sql ) = @$case;
+        $db->query($sql);
+        $t->get_ok('/program-setup')
+          ->status_is(200)
+          ->element_exists_not( $PROGRAM_CALLCC, "$what: the admin is offered no program-creation callcc" )
+          ->text_like( 'li[data-key="programs"] [data-unavailable]', qr/Not available to your role/, "$what: the note is neutral" )
+          ->content_unlike( qr/An admin sets up/, "$what: and names no role" );
+        $db->query(q{UPDATE workflows SET roles = '{admin}', disabled_at = NULL WHERE slug = 'program-creation'});
+        $t->get_ok('/program-setup')->element_exists( $PROGRAM_CALLCC, "$what restored: the admin is offered it again" );
+    }
 };
 
 done_testing();

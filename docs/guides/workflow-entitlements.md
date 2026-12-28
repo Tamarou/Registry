@@ -57,8 +57,8 @@ workflows. It never passes by being called `registry`.
 A tenant gains a workflow in one way only: by **accepting a platform offer**
 whose version grants the workflow's run right. Accepting creates the
 entitlement and copies the workflow into the tenant's schema in the same
-transaction. It copies the workflow's steps, templates, roles or public mark,
-and the outcome definitions its steps use. If any copy fails, the tenant gets
+transaction. It copies the workflow's steps, roles or public mark, and the
+outcome definitions its steps use. Pages come from files, so none is copied. If any copy fails, the tenant gets
 neither the entitlement nor any partial workflow.
 
 Never grant a workflow with a migration, a CLI command or a hand copy into a
@@ -80,7 +80,11 @@ published it. Its stored set is:
   right for them.
 
 `tenant-signup` and `registry-storefront` are `registry`'s alone: accepting
-never copies them, even under an offer that granted them.
+never copies them, even under an offer that granted them. The same holds for every
+workflow that `Registry::WorkflowDivergence::never_copied` names: the platform's own
+screens and home, and `page-editor`. The page editor is on that list only until it
+has a preview, because what is saved in it is public at once. Then a Solo version
+will list it.
 
 The set is data stored on the offer version. Nothing works out "every
 workflow" when a tenant accepts. A workflow shipped later reaches a studio
@@ -133,6 +137,11 @@ takes one on the new version. It is data, not code.
 A written workflow gets the roles of `workflow-creation` itself (admin and
 staff), and it cannot be marked public.
 
+A tenant cannot write a workflow under a slug Registry ships, whether the slug
+has a platform workflow or only `<slug>/...` templates. Workflow Builder refuses
+it and asks for another slug. Otherwise the tenant's row, run on its own right,
+would render shipped pages its plan does not include (#569).
+
 The storefront (section 3) is the first of its two workflows that is present,
 enabled and passes `can_run`.
 
@@ -145,37 +154,72 @@ a workflow:
 - each step URL `/<slug>/<run>/<step>`, including Stripe's return to one;
 - a callcc into another workflow;
 - the routes that name their workflow in the route rather than the URL (`/`,
-  `/admin/dashboard`, `/admin/templates`, the drop and transfer approvals).
+  the drop and transfer approvals).
 
-A refused request creates no run. Work through this checklist in order. The
-gate asks the questions in this order, and the first "no" decides.
+A refused request creates no run. The decision for a fresh start is
+`$c->may_start_workflow($slug)`, which renders nothing and answers `(1)` or
+`(0, $reason)`; the gate renders its refusal. Work through this checklist in
+order. The gate asks the questions in this order, and the first "no" decides.
 
 1. **Is there anything at that slug?** A slug with no workflow row in this
    tenant's schema and no `<slug>/index` template is a **404**, before the
    gate runs.
-2. **Is it enabled?** A row with `disabled_at` set (a platform copy whose
-   right lapsed) is refused **403** for everyone.
-3. **Does the tenant's own copy say who may run it?** The gate reads the
+   - **Is it a background workflow?** A workflow whose first step's metadata
+     has `background: true` (`Registry::DAO::Workflow->background`) answers
+     **404** at `/<slug>`, at its step URLs and as a callcc target, to every
+     visitor, anonymous or signed in, and creates no run (reason
+     `background`). Its job or endpoint starts its runs without passing
+     through the routes. `attendance-check` and `entitlement-stripe-move` are
+     background; only the JSON `true` counts, so `false`, a string or no key
+     leaves a workflow reachable.
+2. **Does the tenant's own copy say who may run it?** The gate reads the
    workflow row in this tenant's schema, never `registry`'s.
-   - If the row has the public mark, anyone is admitted.
-   - If the row has a non-empty `roles` list, go to step 4.
+   - If the row has the public mark, anyone is admitted to step 4.
+   - If the row has a non-empty `roles` list, go to step 3.
    - If the row has neither, or there is no row at all, the answer is
-     **403** for everyone. `tenant-signup` on a studio's host is refused this
-     way.
-4. **Does the visitor hold one of those roles?** The gate reads the visitor's
+     **403** for everyone (reason `unknown`). `tenant-signup` on a studio's
+     host is refused this way.
+3. **Does the visitor hold one of those roles?** The gate reads the visitor's
    role in this tenant, from their membership (ADR 005, ruling 4).
    - An anonymous visitor is sent to `/auth/login`. A request that asks for
      JSON or sends `X-Requested-With` gets a 401 instead.
-   - A signed-in user with another role gets **403**.
-5. **Does the runner hold the run right?** `can_run` must find a live right to
+   - A signed-in user with another role gets **403** (reason `role`).
+4. **Is it enabled?** A row with `disabled_at` set (a platform copy whose
+   right lapsed) is refused **403**, with "This workflow is not included in
+   your plan." (reason `disabled`).
+5. **Does the tenant hold what the workflow requires?** If the row sets
+   `requires_holding`, the tenant the host resolves to must hold that
+   resource (`Registry::DAO::Tenant->holds`), or the answer is **403**, with
+   the same copy, for everyone (reason `holding`). The public mark does not
+   bypass it. `platform-fee-refund-exception` requires `operator`, which only
+   the platform tenant holds, so a tenant admin, or the platform admin acting
+   as a tenant, is refused at the `GET`.
+6. **Does the runner hold the run right?** `can_run` must find a live right to
    `run:<slug>` from the workflow's author (section 1), or the answer is
    **403** for everyone, with "This workflow is not included in your plan."
-   That includes admins, anonymous visitors to a public workflow, and a step
-   POST on a run started before the right ended.
+   (reason `no_right` or `allowance_spent`). That includes admins, anonymous
+   visitors to a public workflow, and a step POST on a run started before the
+   right ended. A step URL, or a GET that resumes the visitor's own run, is
+   not refused for the allowance its own start spent.
    - The tenant is the one the host resolves to. A form field, header or
      cookie naming another tenant borrows nothing.
    - If the lookup itself fails, the answer is also 403, and the error is
      logged: the gate fails closed.
+7. **Does the visitor hold the authority the slug's pages declare?** A shipped
+   page whose authority is not the tenant's own names a guard in
+   `Registry::Guard::%PAGE_AUTHORITY`, and declares it on its template's first
+   line (`% page_requires('operator')`). A visitor failing the guard of any
+   `<slug>/...` page gets **403** (reason `authority`), whoever authored the
+   tenant's row and whatever classes it names. `workflow-creation` refuses a
+   tenant the slug in the first place (section 2), and a tenant's
+   `tenant-signup` row that exists anyway is refused this way (#566); the
+   public mark does not bypass it.
+
+A landing page (`<slug>/index`) renders with no run, from its first step's
+`landing_data`, which is told who is asking. A page whose authority is not the
+tenant's answers **403** from its `landing_data` even when the gate admits the
+slug, and its template's declaration refuses it again as it renders, with none
+of the page.
 
 Two more cases:
 
@@ -213,7 +257,8 @@ For Alex, shipping a new `workflows/<slug>.yml`:
    Solo version": a new Solo version lists the workflow, and studios gain the
    workflow by accepting it. Until a new Solo version lists the slug, no
    studio is granted it, and `t/priceops/solo-lists-every-shipped-workflow.t`
-   fails the build. A YAML with `draft: true` is exempt from that test.
+   fails the build. The test passes over a YAML with `draft: true`, and a workflow
+   that `never_copied` names, which is left out of Solo on purpose.
 
 Changing who may run an *existing* workflow needs a sqitch migration that
 updates `registry` and every tenant schema. Editing a YAML's roles alone
@@ -240,20 +285,14 @@ Each line names the field and both values:
 |---|---|
 | `` `<slug>`: only in the tenant `` | The tenant has a slug `registry` lacks (a workflow it wrote, or a kept copy) |
 | `` `<slug>`: missing from the tenant `` | `registry` has it, the tenant does not |
-| `` `<slug>`: the tenant holds a copy; provisioning never copies it `` | The tenant has `tenant-signup` or `registry-storefront` |
+| `` `<slug>`: the tenant holds a copy; provisioning never copies it `` | The tenant has a workflow that `never_copied` names, such as `tenant-signup` |
 | `` `<slug>`: steps: registry `…`; tenant `…` `` | The step order differs |
 | `` `<slug>`: roles: … `` / `` public: … `` | Who may run it differs |
 | `` `<slug>` step `<step>`: class: … `` | That step's class differs |
-| `` `<slug>` step `<step>`: template: … `` | That step's template name differs |
-| `` `<slug>` step `<step>`: template content: … `` | The template's exact content differs, shown as a sha256 prefix and byte length |
 | `- error: …` | That tenant's schema is missing or unreadable; the other tenants are still compared |
 
-The report expects two things and does not list them:
-
-- the absence of `tenant-signup` and `registry-storefront` from a tenant;
-- a tenant's `tenant-storefront` `program-listing` step having no template.
-  Provisioning unlinks it on purpose (#173, #229). A tenant step linked to
-  some other template is still reported.
+The report expects a tenant to lack each workflow that `never_copied` names, and
+does not list that.
 
 "Missing from the tenant" is measured against all of `registry`'s workflows,
 not against what the tenant holds a run right to.

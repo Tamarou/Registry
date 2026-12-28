@@ -118,17 +118,17 @@ subtest 'she signs in by magic link and lands back on authorize' => sub {
     my $transport = Email::Sender::Simple->default_transport;
     $transport->clear_deliveries;
     $laptop->post_ok( '/auth/magic/request' => $h => form => { email => $jordan->email } )->status_is(200);
-    my $hash = $laptop->tx->res->dom->at('#poll-target')->attr('data-token-hash');
-    ok $hash, 'the page polls for her link';
     my @mail = $transport->deliveries;
     is scalar @mail, 1, 'one email';
     my $body = decode_qp( $mail[0]{email}->as_string );
     ($link) = $body =~ m{(https?://\S*?/auth/magic/[A-Za-z0-9_-]+)};
     ok $link, 'the email holds a magic link' or return;
 
-    # Her phone's browser opens the link; the laptop that asked completes the sign-in.
-    $phone->get_ok( at($link) )->status_is(200);
-    $laptop->post_ok( "/auth/magic/poll/$hash/complete" => $h )->status_is(302);
+    # Her phone opens the link, which changes nothing; she types the mail's code on the laptop.
+    my ( $opened, $phone_host ) = at($link);
+    $phone->get_ok( $opened => $phone_host )->status_is(200);
+    my ($mailed) = $body =~ /^\s*(\d{6})\s*$/m;
+    $laptop->post_ok( '/auth/magic/code' => $h => form => { code => $mailed } )->status_is(302);
     my $to = $laptop->tx->res->headers->location;
     is $to, Mojo::URL->new($login_url)->query->param('return_to'), 'back to the authorize request';
     $laptop->get_ok( $to => $h )->status_is(200);
@@ -163,7 +163,7 @@ subtest 'the code and the PKCE verifier buy a token pair' => sub {
 # The dashboard as Jordan reads it in her signed-in browser: each stat card's number, keyed by its heading.
 sub dashboard () {
     my $h = { Host => 'sacp.localhost' };    # a redirect would drop the Host header, so each hop is followed by hand
-    my $path = '/admin/dashboard';
+    my $path = '/admin-dashboard';
     for ( 1 .. 5 ) {
         $laptop->get_ok( $path => $h );
         last unless $laptop->tx->res->is_redirect;

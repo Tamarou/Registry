@@ -1,0 +1,267 @@
+#!/usr/bin/env perl
+# ABOUTME: No orphan pages: every page in the route table and every workflow is reached from a home (its menu, its panels,
+# ABOUTME: a continuation a menu page offers) for a role that may use it, or is not a page, or is an exception with a reason.
+BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
+
+use 5.42.0;
+use warnings;
+use experimental qw(signatures);
+use lib qw(lib t/lib);
+
+use Test::More;
+use Mojo::URL;
+use Test::Registry::Mojo;
+use Test::Registry::DB;
+use Test::Registry::Helpers qw( import_all_workflows );
+use Test::Registry::Audiences;
+use Test::Registry::RouteTable qw( get_routes );
+use Registry::DAO;
+use Registry::DAO::Workflow;
+
+my $test_db = Test::Registry::DB->new;
+my $dao     = $test_db->db;
+my $db      = $dao->db;
+$ENV{DB_URL} = $test_db->uri;
+import_all_workflows($dao);
+
+# ---- Who looks: every audience, each on the host it signs in on ----
+
+my $audiences     = Test::Registry::Audiences->new( db => $db );
+my $slug          = $audiences->slug;
+my $PLATFORM_HOST = $audiences->platform_host;
+my @AUDIENCES     = $audiences->audiences;
+
+# ---- Pages no home reaches, each with its reason ----
+# A path here must be in the inventory and must still be unreached: an entry that names nothing,
+# or a page a home has since come to link, fails, so the list can only stay true.
+my %EXCEPTION = (
+    # Endpoints, not pages: a client or a redirect arrives here, never a person following a link.
+    '/mcp'             => 'the MCP endpoint for connected apps; answers a bearer token, not a browser',
+    '/oauth/authorize' => "a connected app's OAuth client sends the person here to grant it access",
+
+    # Pages a step of a journey sends you to, not a home.
+    '/auth/magic-link-sent'  => 'where making an account in a booking sends you once it has mailed your link',
+    '/terms'                 => 'linked from every form that asks you to agree to it (signup review, checkout, in-studio offer)',
+);
+
+# Paths under these prefixes are exceptions as a group.
+my %EXCEPTION_PREFIX = (
+    '/platform/jobs/' => "Minion::Admin's own pages, linked from its dashboard at /platform/jobs",
+);
+
+# ---- The inventory: the route table and the workflows ----
+
+# Every GET route whose path names no placeholder. A placeholder route names a record
+# (/messages/:id, /teacher/attendance/:event_id) and is reached from the page listing it;
+# /:workflow is inventoried below as one path per workflow.
+my $app = Test::Registry::Mojo->new('Registry')->app;
+my %inventory = map { $_->{path} => 'route' } grep { $_->{path} !~ m{[:*<]} } get_routes($app);
+
+# Every workflow a person may start, in the platform's schema and the tenant's: a background
+# workflow (its job or endpoint starts it) is no page.
+for my $schema ( 'registry', $slug ) {
+    my $sdb = Registry::DAO->new( url => $test_db->uri, schema => $schema )->db;
+    for my $row ( Registry::DAO::Workflow->rows_in_schema( $sdb, $schema ) ) {
+        my $wf = Registry::DAO::Workflow->find( $sdb, { id => $row->{id} } );
+        $inventory{"/$row->{slug}"} //= 'workflow' unless $wf->background($sdb);
+    }
+}
+ok scalar( keys %inventory ) > 40, 'the inventory is the real route table and workflow list (' . scalar( keys %inventory ) . ' pages)';
+
+# ---- What each audience's home reaches ----
+
+sub app_as ($who) { $audiences->client($who) }
+
+# A same-host path from an href, action or hx-get, without its query; undef for anything else.
+sub local_path ($ref) {
+    return undef unless defined $ref && length $ref;
+    my $url = Mojo::URL->new($ref);
+    return undef if $url->host || ( $url->scheme && $url->scheme ne 'http' && $url->scheme ne 'https' );
+    my $path = $url->path->to_string;
+    return undef unless $path =~ m{\A/};
+    $path =~ s{(?<=.)/\z}{};
+    return $path;
+}
+
+# Every same-host place the page in $t links, embeds or posts to, with the forms' continuations
+# (/<slug>/<run>/callcc/<target>) as the target workflow's own path.
+sub references ($t) {
+    my $dom = $t->tx->res->dom;
+    my @refs = (
+        $dom->find('a[href]')->map( attr => 'href' )->each,
+        $dom->find('[hx-get]')->map( attr => 'hx-get' )->each,
+        $dom->find('form[action]')->map( attr => 'action' )->each,
+    );
+    my @paths = grep {defined} map { local_path($_) } @refs;
+    push @paths, map { m{/callcc/([^/?#]+)} ? "/$1" : () } @paths;
+    return @paths;
+}
+
+sub get_on ( $t, $host, $path, %headers ) { $audiences->get_on( $t, $host, $path, %headers ) }
+
+my %reached;    # path => [ audiences ]
+my %menu_of;    # audience => [ menu paths ]
+for my $audience (@AUDIENCES) {
+    my ( $who, $user, $host ) = @$audience;
+    my $t    = app_as($who);
+    my $home = '/';
+    if ($user) {
+        my $c = $t->app->build_controller;
+        $c->req->headers->host($host);
+        my $tenant_slug = $host eq $PLATFORM_HOST ? 'registry' : $slug;
+        my $role = $db->query( 'SELECT role FROM registry.tenant_users tu JOIN registry.tenants t ON t.id = tu.tenant_id
+                                 WHERE t.slug = ? AND tu.user_id = ?', $tenant_slug, $user->id )->array;
+        $home = $c->home_url( { user => { id => $user->id }, role => $role && $role->[0], tenant => $tenant_slug } );
+    }
+    get_on( $t, $host, $home )->status_is( 200, "$who: the home at $home renders" );
+    my @menu = map { local_path($_) } $t->tx->res->dom->find('#shell-nav a[data-menu-entry]')->map( attr => 'href' )->each;
+    my @panels = map { local_path($_) } $t->tx->res->dom->find('[data-home-panel][hx-get]')->map( attr => 'hx-get' )->each;
+    my @seen = ( $home, references($t) );
+
+    # A panel's own links count as the home's: the panel is fetched into it.
+    for my $panel (@panels) {
+        get_on( $t, $host, $panel, 'HX-Request' => 'true' );
+        push @seen, references($t) if $t->tx->res->code == 200;
+    }
+
+    # A menu page's continuations (callcc) start their workflow from the page the menu lists,
+    # and return to it: the menu reaches them.
+    for my $entry (@menu) {
+        get_on( $t, $host, $entry );
+        push @seen, map { m{/callcc/([^/?#]+)} ? "/$1" : () }
+            grep {defined} map { local_path($_) } $t->tx->res->dom->find('form[action]')->map( attr => 'action' )->each;
+    }
+    my %once = map { $_ => 1 } @seen;
+
+    # / is the host's storefront workflow, so reaching / reaches it under its own slug too.
+    if ( $once{'/'} ) {
+        my $storefront = $t->app->storefront_workflow( $db, $host eq $PLATFORM_HOST ? 'registry' : $slug );
+        $once{"/$storefront"} = 1 if $storefront;
+    }
+    push @{ $reached{$_} }, $who for keys %once;
+    $menu_of{$who} = \@menu;
+}
+
+# ---- What is left: pages, not redirects or fragments, that no audience who may use them reaches ----
+
+my @WHO = $audiences->names;
+
+sub answer ( $who, $path ) { $audiences->answer( $who, $path ) }
+
+# Why $path is an orphan, or undef when it is not. $reached_by lists the audiences whose home
+# reaches it; $answer_of->($who) is answer($who, $path). A page must be reached by an audience it
+# is a page for: a link on the home of someone who cannot use it reaches no one who can. The
+# audiences that reach it are asked first, and the first of them that gets a page settles it; the
+# rest are asked only when none does.
+sub orphan_reason ( $path, $kind, $reached_by, $answer_of ) {
+    my %reaches = map { $_ => 1 } @$reached_by;
+    my ( $usable, @users );
+    for my $who ( ( grep { $reaches{$_} } @WHO ), ( grep { !$reaches{$_} } @WHO ) ) {
+        my $answer = $answer_of->($who) or next;
+        $usable = 1;
+        # A redirect's target is inventoried itself; a fragment, JSON or a file is not a page.
+        next unless $answer->{code} < 300 && $answer->{page};
+        return undef if $reaches{$who};
+        push @users, $who;
+    }
+    return "$path ($kind): no audience may use it" unless $usable;
+    return undef unless @users;
+    return "$path ($kind): a page for " . join( ', ', @users ) . ' that none of their homes reach';
+}
+
+# The orphans among @$paths, with what each listed path and exception prefix still covers:
+# $reason_of->($path) is orphan_reason's answer for it. A prefix is used only by a path under it
+# that is still unreached, so a prefix whose pages a home has come to link fails its guard.
+sub sort_paths ( $paths, $reason_of ) {
+    my ( @orphans, %prefix_used, %listed_reason );
+    for my $path (@$paths) {
+        my $reason = $reason_of->($path);
+        if ( my ($prefix) = grep { index( $path, $_ ) == 0 } sort keys %EXCEPTION_PREFIX ) {
+            $prefix_used{$prefix} = 1 if defined $reason;
+            next;
+        }
+        if ( $EXCEPTION{$path} ) { $listed_reason{$path} = $reason; next }
+        push @orphans, $reason if defined $reason;
+    }
+    return ( \@orphans, \%prefix_used, \%listed_reason );
+}
+
+# An answer_of for orphan_reason from a table of answers, counting the audiences it asks.
+sub answers_from ( $table, $asked ) {
+    return sub ($who) { push @$asked, $who; $table->{$who} };
+}
+
+subtest 'a page linked only for an audience that cannot use it is an orphan' => sub {
+    my $staff_page = { 'tenant staff' => { code => 200, page => 1 } };
+    like orphan_reason( '/p', 'route', ['platform admin'], answers_from( $staff_page, [] ) ), qr{a page for tenant staff that none},
+        "linked only from the platform admin's home, used only by tenant staff: an orphan";
+    is orphan_reason( '/p', 'route', [ 'platform admin', 'tenant staff' ], answers_from( $staff_page, [] ) ), undef,
+        "linked from the staff home too: reached";
+    like orphan_reason( '/p', 'route', ['tenant staff'], answers_from( {}, [] ) ), qr{no audience may use it}, 'a page nobody may use';
+    is orphan_reason( '/p', 'route', [], answers_from( { 'tenant admin' => { code => 302, page => 0 } }, [] ) ), undef,
+        'a redirect is not a page';
+    is orphan_reason( '/p', 'route', [], answers_from( { 'tenant admin' => { code => 200, page => 0 } }, [] ) ), undef,
+        'a fragment is not a page';
+};
+
+subtest 'audiences are asked lazily' => sub {
+    my $page = { code => 200, page => 1 };
+    my @asked;
+    is orphan_reason( '/p', 'route', [ 'tenant parent', 'tenant staff' ],
+        answers_from( { 'tenant staff' => $page, 'tenant parent' => $page, 'tenant admin' => $page }, \@asked ) ), undef,
+        'reached by an audience that gets the page';
+    is_deeply \@asked, ['tenant staff'], 'asking only the first reaching audience, which settles it';
+
+    @asked = ();
+    is orphan_reason( '/p', 'route', [ 'tenant staff', 'tenant parent' ],
+        answers_from( { 'tenant parent' => $page }, \@asked ) ), undef, 'a reaching audience refused, the next one used';
+    is_deeply \@asked, [ 'tenant staff', 'tenant parent' ], 'asked in turn, stopping there';
+
+    @asked = ();
+    like orphan_reason( '/p', 'route', ['tenant parent'],
+        answers_from( { 'tenant admin' => $page, 'tenant staff' => $page }, \@asked ) ),
+        qr{a page for tenant admin, tenant staff that none}, 'unreached by those it is a page for: an orphan';
+    is_deeply \@asked, [ 'tenant parent', grep { $_ ne 'tenant parent' } @WHO ],
+        'every audience asked, the reaching one first, so the reason names them all';
+};
+
+subtest 'an exception prefix counts only an unreached page' => sub {
+    my ($prefix) = sort keys %EXCEPTION_PREFIX;
+    my ( undef, $used ) = sort_paths( ["${prefix}reached"], sub ($path) {undef} );
+    is_deeply $used, {}, 'a page under the prefix that a home reaches does not keep the prefix';
+    ( undef, $used ) = sort_paths( [ "${prefix}reached", "${prefix}unreached" ],
+        sub ($path) { $path =~ /unreached/ ? "$path: unreached" : undef } );
+    is_deeply $used, { $prefix => 1 }, 'an unreached page under it does';
+};
+
+my ( $orphans, $prefix_used, $listed_reason ) = sort_paths( [ sort keys %inventory ], sub ($path) {
+    orphan_reason( $path, $inventory{$path}, $reached{$path} // [], sub ($who) { answer( $who, $path ) } );
+} );
+
+is_deeply $orphans, [], 'every page is reached from a home of an audience that may use it, or is a listed exception'
+    or diag explain $orphans;
+
+for my $path ( sort keys %EXCEPTION ) {
+    ok $inventory{$path}, "listed $path names a page in the inventory";
+    ok defined $listed_reason->{$path}, "listed $path is still an orphan (a home that may use it reaches it now: drop it from the list)";
+}
+ok $prefix_used->{$_}, "the exception prefix $_ still covers an unreached page" for sort keys %EXCEPTION_PREFIX;
+
+# Program creation, which ADR 008's amendment brought back: reached from a home panel, not a menu.
+ok( ( grep { $_ eq 'tenant admin' } @{ $reached{'/program-creation'} || [] } ), 'the tenant admin reaches program creation' );
+ok( !( grep { $_ eq '/program-creation' } @{ $menu_of{'tenant admin'} } ), 'from a panel, not the menu' );
+
+# The pages no menu lists, each reached from a home panel by an audience its run gate admits.
+for my $case (
+    [ '/program-location-assignment',   'tenant admin' ],
+    [ '/program-location-assignment',   'tenant staff' ],
+    [ '/platform-fee-refund-exception', 'platform admin' ],
+    [ '/workflow-creation',             'platform admin' ],
+    [ '/workflow-creation',             'tenant admin' ],
+) {
+    my ( $path, $who ) = @$case;
+    ok( ( grep { $_ eq $who } @{ $reached{$path} || [] } ), "the $who reaches $path" );
+    ok( !( grep { $_ eq $path } @{ $menu_of{$who} } ), "$path: from a panel, not the $who's menu" );
+}
+
+done_testing;

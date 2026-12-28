@@ -1,7 +1,7 @@
 use 5.42.0;
 use lib          qw(lib t/lib);
 use experimental qw(defer);
-use Test::More import => [qw( done_testing is ok )];
+use Test::More import => [qw( done_testing is ok like unlike is_deeply subtest )];
 defer { done_testing };
 
 use Registry::DAO;
@@ -143,3 +143,69 @@ my $dao = $test_db->db;
     is $reloaded->data->{extra}, 'via_update_data',
       'save() preserves data from update_data';
 }
+
+# A YAML step may carry `metadata`: a mapping stored in the step's jsonb
+# column, as the menu and home resolution read it.
+subtest 'metadata stored as jsonb' => sub {
+    my $workflow = Registry::DAO::Workflow->from_yaml( $dao, <<~'YAML' );
+        name: Step Metadata
+        slug: step-metadata
+        description: a step carries metadata
+        steps:
+          - slug: landing
+            description: the landing step
+            metadata:
+              home_for: [admin]
+              home_rank: 10
+        YAML
+    my $step = $workflow->first_step( $dao->db );
+    is_deeply $step->metadata, { home_for => ['admin'], home_rank => 10 },
+      'the step reads its metadata back';
+
+    my $stored = $dao->db->query(
+        q{SELECT jsonb_typeof(metadata) AS type,
+                 jsonb_typeof(metadata->'home_for') AS home_for
+            FROM workflow_steps WHERE id = ?}, $step->id
+    )->hash;
+    is $stored->{type},     'object', 'the column holds a jsonb object';
+    is $stored->{home_for}, 'array',  'a list inside it stays a jsonb array';
+};
+
+subtest 'step without metadata imports' => sub {
+    my $workflow = eval { Registry::DAO::Workflow->from_yaml( $dao, <<~'YAML' ) };
+        name: No Step Metadata
+        slug: no-step-metadata
+        description: a step with no metadata
+        steps:
+          - slug: landing
+            description: the landing step
+        YAML
+    is $@, '', 'the import does not die';
+    my $step = $workflow->first_step( $dao->db );
+    is_deeply $step->metadata, {}, 'the step reads an empty mapping';
+    my $stored = $dao->db->query(
+        q{SELECT metadata FROM workflow_steps WHERE id = ?}, $step->id )->hash;
+    ok !defined $stored->{metadata} || $stored->{metadata} eq '{}',
+      'the column is NULL or empty';
+};
+
+subtest 'non-hash metadata is refused clearly' => sub {
+    for my $case ( [ scalar => 'metadata: home' ], [ list => 'metadata: [home]' ] ) {
+        my ( $kind, $line ) = @$case;
+        my $slug = "refused-$kind-metadata";
+        eval { Registry::DAO::Workflow->from_yaml( $dao, <<~"YAML" ) };
+            name: Refused $kind
+            slug: $slug
+            description: metadata that is not a mapping
+            steps:
+              - slug: landing
+                description: the landing step
+                $line
+            YAML
+        like $@, qr/\Q$slug\E/,       "a $kind is refused naming the workflow";
+        like $@, qr/\blanding\b/,     '... and the step';
+        unlike $@, qr/Cannot bind a reference/, '... not with a bind error';
+        ok !$dao->find( Workflow => { slug => $slug } ),
+          '... and nothing is stored';
+    }
+};

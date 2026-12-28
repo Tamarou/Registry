@@ -32,16 +32,23 @@ subtest 'Create user without password (passwordless)' => sub {
     is($user->email, 'nopass@example.com', 'Correct email');
 };
 
-subtest 'Create user WITH password still works' => sub {
+subtest 'there are no passwords' => sub {
     my $user = Registry::DAO::User->create($db, {
         username => 'password_user',
         email    => 'withpass@example.com',
         name     => 'Password User',
-        password => 'test_password123',
+        password => 'ignored',
     });
 
-    ok($user, 'User created with password');
-    ok($user->check_password('test_password123'), 'Password verification works');
+    ok(!Registry::DAO::User->can($_), "a user has no $_") for qw( check_password passhash );
+    is($db->db->query('SELECT passhash FROM users WHERE id = ?', $user->id)->array->[0], undef, 'and one offered is not stored');
+};
+
+subtest 'a username is made from the email address' => sub {
+    my $made = sub ($email) { Registry::DAO::User->username_for_email($db, $email) };
+    is($made->('Alex.Smith+work@example.com'), 'alex.smithwork', 'from the part before the @, in lower case');
+    is($made->('password_user@elsewhere.test'), 'password_user2', 'numbered when someone has it');
+    is($made->('+++@example.com'), 'user', 'and never empty');
 };
 
 subtest 'User passkeys accessor' => sub {
@@ -49,7 +56,6 @@ subtest 'User passkeys accessor' => sub {
         username => 'passkey_rel_user',
         email    => 'passkey_rel@example.com',
         name     => 'Passkey Rel User',
-        password => 'test_password',
     });
 
     my @passkeys = $user->passkeys($db);
@@ -72,7 +78,6 @@ subtest 'User magic_link_tokens accessor' => sub {
         username => 'magic_rel_user',
         email    => 'magic_rel@example.com',
         name     => 'Magic Rel User',
-        password => 'test_password',
     });
 
     Registry::DAO::MagicLinkToken->generate($db, {
@@ -90,7 +95,6 @@ subtest 'User api_keys accessor' => sub {
         username => 'apikey_rel_user',
         email    => 'apikey_rel@example.com',
         name     => 'ApiKey Rel User',
-        password => 'test_password',
     });
 
     Registry::DAO::ApiKey->generate($db, {

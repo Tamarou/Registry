@@ -1,5 +1,5 @@
 # ABOUTME: in-studio-booking step: the visitor chooses one occurrence a current offer covers that is on sale with free seats.
-# ABOUTME: Lists them in the location's local time; refuses any other id, including another tenant's or a past one.
+# ABOUTME: Lists them, each with its location, in the location's local time; refuses any other id, including another tenant's or a past one.
 use 5.42.0;
 use utf8;
 
@@ -47,9 +47,11 @@ class Registry::DAO::WorkflowSteps::ChooseOccurrence :isa(Registry::DAO::Workflo
         for my $resource (@on_sale) {
             my $free = $resource->free_units($db) or next;
             my $event = Registry::DAO::Event->find( $db, { id => $resource->event_id } );
+            my $location = $event->location($db);
             push @occurrences, {
                 id    => $resource->id,
                 class => $db->select( 'projects', 'name', { id => $event->project_id } )->array->[0],
+                location => $location && { name => $location->name, slug => $location->slug },
                 start => $event->local_start($db),
                 free  => $free,
                 at    => $event->time,

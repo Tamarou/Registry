@@ -37,6 +37,6 @@
 </section>
 
 <div class="form-actions">
-  <a class="btn btn-secondary" href="<%= url_for('admin_dashboard') %>">Go to Admin Dashboard</a>
+  <a class="btn btn-secondary" href="/admin-dashboard">Go to Admin Dashboard</a>
   <a class="btn btn-secondary" href="<%= url_for('workflow_index', workflow => 'program-location-assignment') %>">Assign Another Program</a>
 </div>

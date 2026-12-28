@@ -298,11 +298,11 @@ subtest 'other tenant cannot see sacp booking' => sub {
         my ( $role, $user ) = @$_;
         my $c = client($user);
         $c->get_ok( $url => \%SACP )->status_is( 403, "the other tenant's $role is refused sacp's day view" )
-            ->content_is( 'Forbidden', 'by the role check' )
+            ->element_exists( 'main [data-refusal] h1', 'on the 403 page, by the role check' )
             ->content_unlike( qr/Day One Booker/, 'and shown no booking' );
         $c->post_ok( $form->attr('action') => \%SACP => form => { entitlement_id => $booking->id,
             occurrence_id => $occurrence->id } )->status_is( 403, 'nor may they mark it' )
-            ->content_is( 'Forbidden', 'refused by the role check, not CSRF' );
+            ->element_exists( 'main [data-refusal] h1', 'the 403 page: refused by the role check, not CSRF' );
     }
     # On its own host each passes the role check (so each really is the other
     # tenant's admin or staff), and naming SACP's studio finds nothing.

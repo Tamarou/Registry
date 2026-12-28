@@ -298,22 +298,173 @@ line-height: 1.6;
 ```
 
 ### 4.4 Responsive Breakpoints
-```css
-/* Mobile */
-@media (max-width: 768px) {
-    /* Adjustments for mobile */
-}
 
-/* Tablet */
-@media (min-width: 769px) and (max-width: 1024px) {
-    /* Tablet-specific styles */
-}
+CSS is written base-first: the base rules are the phone, and `min-width`
+layers add to them. There are two layers, and no `max-width` queries in new
+CSS:
+
+```css
+/* Base: phones, under 768px. No query. */
+.shell-bar { block-size: var(--shell-bar-height); }
+
+/* Tablet and up */
+@media (min-width: 768px) { /* the menu moves into the bar */ }
 
 /* Desktop */
-@media (min-width: 1025px) {
-    /* Desktop-specific styles */
-}
+@media (min-width: 1280px) { /* more room, wider gutters */ }
 ```
+
+The older sections of `app.css` still carry `max-width` queries (768px and
+640px); they are retired with the layouts that use them. `t/css/shell.t`
+holds the page shell (section 18) to these two layers, plus one query that
+is not a width: `@media (scripting: none)`, which lays the phone's menu out
+inline when there is no script to open the sheet. Because it is CSS, a phone
+with script never shows the inline menu for a frame before the script runs.
+
+### 4.5 Page Shell
+
+Every page renders in one shell (`app.css` section 18, "PAGE SHELL"),
+whoever is viewing: the tenant's people, its staff and the platform operator.
+
+#### Anatomy
+
+```html
+<div class="shell">
+  <a class="shell-skip" href="#main">Skip to content</a>
+  <header class="shell-bar">
+    <a class="shell-brand" href="<viewer's home>" data-brand>
+      <img class="brand-logo" ... alt=""> <span class="brand-name">Display name</span>
+    </a>
+    <button type="button" class="shell-menu-button" aria-expanded="false" aria-controls="shell-sheet" hidden>Menu</button>
+    <div class="shell-nav" id="shell-nav">
+      <nav aria-label="Main">
+        <details class="shell-group">
+          <summary>Group label</summary>
+          <ul>
+            <li><a class="shell-link" href="/<slug>" aria-current="page">Entry</a></li>
+          </ul>
+        </details>
+        <details class="shell-group">  <!-- the shell's own, last, for everyone signed in -->
+          <summary>Account</summary>
+          <ul>
+            <li><a class="shell-link" href="/auth/register-passkey">Add a passkey</a></li>
+            <li><button form="sign-out" class="shell-link">Sign out</button></li>
+          </ul>
+        </details>
+      </nav>
+    </div>
+    <dialog class="shell-sheet" id="shell-sheet" aria-label="Menu">
+      <button type="button" class="shell-sheet-close">Close</button>
+    </dialog>
+  </header>
+  <main class="shell-main" id="main">...</main>
+  <footer class="shell-footer">Powered by Registry</footer>
+</div>
+```
+
+| Class | Role |
+|-------|------|
+| `.shell` | The page: a column at least the viewport's height |
+| `.shell-bar` | Sticky top bar; at most 56px (`--shell-bar-height`) under 768px |
+| `.shell-skip` | "Skip to content", the first stop for a keyboard: hidden until it has focus, it targets `#main` (the shell's main, or the workflow layout's) |
+| `.shell-brand` | Logo and display name, linking to the viewer's home (`/` signed out); a long name is cut with an ellipsis. The logo's `alt` is empty, since the name follows it as text |
+| `.shell-menu-button` | Opens the sheet; hidden from 768px, and without script |
+| `.shell-nav` | The menu, plain navigation in the bar: inline from 768px; on a phone without script (`@media (scripting: none)`), on its own line in the bar, which grows to hold it and scrolls away with the page. On a phone with script it is hidden until Menu moves it into the sheet |
+| `.shell-sheet` | A `<dialog>` that holds the menu only while it is open: `showModal()` fills the screen with it, and closing it (Close, Escape, an entry, or widening past 768px) puts the menu back in `.shell-nav`, so the inline menu is never announced as a dialog |
+| `.shell-sheet-close` | Close, at the top of the modal sheet: the full-screen sheet has no backdrop to tap |
+| `.shell-group` | A `<details>` per menu group, gathering every entry of that group where its name first appears: an accordion in the sheet, a dropdown from 768px |
+| `.shell-link` | One menu entry, a link, or a button (Sign out, whose form stands after the page); `aria-current="page"` marks the current one with an accent bar |
+| `.shell-offer` | One offer above the page, right after a sign-in by email: a labelled region with a sentence, a link and "Not now". Hidden until its script shows it |
+| `.shell-main` | The page's content, centred, at most 1200px wide |
+| `.shell-footer` | The footer line ("Powered by Registry" on tenant hosts) |
+
+Every control in the bar and the sheet is a touch target of at least 44px
+(`--shell-touch-target`). Code, `kbd` and `samp` text in `.shell-main` wraps
+anywhere, so a long URL (the connected-apps connector URL) never widens the
+page; so do the headings of `.shell-main`, the rows of a workflow's fieldset and
+the subdomain preview, where a long name (a slug, a room named with a number)
+would. Inside workflow fieldsets (`section[data-component="workflow-content"]`),
+radio buttons and checkboxes keep their native size and sit inline beside
+their labels.
+
+Signed out, the bar holds the brand and a `.shell-link` to `/auth/login`
+("Sign in") in place of the button and the sheet.
+
+#### Using the shell
+
+`templates/layouts/app.html.ep` renders the anatomy above; a page takes it
+with `% layout 'app';`, a layout with `% extends 'layouts/app';`. Its
+interface:
+
+| Name | Kind | Effect |
+|------|------|--------|
+| `title` | stash | The page's name; `<title>` reads "title - display name" |
+| `data_layout` | stash | `body[data-layout]`, `app` unless set; a layout extending the shell names itself |
+| `enable_background_effects` | stash | The grid background and floating shapes behind the page |
+| `no_container` | stash | The page in a bare `<main>`, full width, for pages that set their own width (storefronts) |
+| `own_main` | stash | The page brings its own `<main>` (the workflow layout); the shell adds none |
+| `no_offers` | stash | No offer above this page (the connector's consent) |
+| `head` | content block | More `<head>`, after the stylesheets, the brand and the CSRF meta |
+| `javascript` | content block | Scripts at the end of `<body>` |
+
+A home's page shows no menu of its own: the bar already carries the viewer's
+home menu. Nor does any other page carry a nav or brand bar of its own (a
+storefront's fixed nav, a list of platform pages): a link it would hold
+belongs in a home's menu or on a home panel.
+
+The error pages render in the shell too, so its lookups (the viewer's home,
+the menu, the host's tenant) fail soft: each failure is logged and the bar
+falls back to `/`, only the group Account and the platform's host, and the brand to the
+tenant's or the platform's name. A request whose database errors still gets
+its 500 page in the shell.
+
+The menu is `templates/layouts/_menu.html.ep`, which reads the `home_menu`
+helper. `public/js/components/nav-sheet.js` drives the sheet: it removes the
+server-rendered `open`, shows the Menu and Close buttons, opens the sheet with
+`showModal()` and keeps `aria-expanded` in step, closes it on Close, Escape, a
+backdrop click or an entry click, and returns focus to the button. From 768px
+it keeps one dropdown open at a time and closes it on Escape or a click
+elsewhere. Without script the sheet stays open and the menu renders inline.
+
+The trade-off of hiding the phone's menu in CSS: under 768px with scripting
+on, the menu is reachable only through nav-sheet.js. If the script fails to
+load, throws, or finds no `showModal()`, `.shell-nav` stays hidden and the
+Menu button stays `hidden`, so the phone shows no menu at all (the brand still
+links home). The choice buys a first frame with no inline menu on every phone
+whose script works.
+
+#### Breakpoints
+
+- **Base (under 768px):** a slim bar with the brand and the Menu button; the
+  menu is the full-screen sheet.
+- **768px:** the Menu button goes; the groups sit in the bar as dropdowns.
+- **1280px:** wider gutters in the bar and the main column.
+
+#### Brand tokens
+
+The shell uses tokens only (no colour literals), so it follows both schemes
+and the host tenant's brand without any per-tenant CSS. A tenant's brand
+(`templates/brand/_head.html.ep`) overrides:
+
+- `--color-primary`: the accent, used for fills and borders (the Menu button's
+  outline, the current entry's bar, focus rings). It carries white text at
+  4.5:1 in both schemes.
+- `--color-link` in the dark scheme only: the lighter accent variant, used for
+  the menu's link text there.
+
+Everything else (`--bg-primary`, `--card-bg`, `--text-primary`,
+`--color-border`, `--glow-color`) comes from the scheme.
+
+#### The menu comes from the viewer's home
+
+The menu is not written into the layout. It is the `menu` in the metadata of
+the viewer's home (the workflow whose `home_for` names the viewer), each entry a plain link to `/<slug>`, shown only if
+`may_start_workflow` admits the viewer. Configuration can hide and arrange
+entries but never grant one. A page never adds its own links to the bar; a page
+that needs one belongs in a home's menu. The one group that is not from a home is
+Account (Add a passkey, Sign out): the layout writes it last, for everyone who is
+signed in, whatever their home lists. `public/js/sign-out.js` makes a page that the
+browser kept for Back ask the server again once its person has signed out.
 
 ## 5. Animation & Effects
 
@@ -443,12 +594,12 @@ transition: background 0.3s ease, color 0.3s ease;
 4. **Screen Readers**: Use semantic HTML and ARIA labels where necessary
 
 ### Page Content Rules
-1. The layout prints the page `<h1>` from `title`. Do not repeat the title as a heading in the template.
+1. The workflow layout prints the page `<h1>` from `title`; do not repeat it in a step template. The shell (`layouts/app`) prints no heading, so a page in it prints its own `<h1>`, and leaves it out when it is asked for as an HTMX fragment to be embedded as a home panel.
 2. Body text and backgrounds come from tokens (`--text-primary`, `--bg-primary`, `--card-bg`). Never hard-code colors.
 3. Text colors on tinted surfaces use `--color-{success,danger,warning,info}-text`; links use `--color-link` / `--color-link-hover`; gradient text uses `--gradient-text`, gradient button fills use `--gradient-fill`. These meet AA in both themes.
 4. A bare `.card` (no `.card-header`/`.card-body`/`.card-footer`) gets padding automatically; siblings inside `.card` and `main` get flow spacing.
 5. `.form-group > label` and its direct input/select/textarea are styled; use `.form-actions` for button rows and `.form-help` for hints.
-6. Dashboard-layout pages use the section 17 classes in `app.css` (`stat-card`, `dashboard-card`, `admin-table`, `item-list`, `status-pill`, `empty-state`, ...). Tailwind-style utility classes do not exist here.
+6. Pages use the section 17 classes in `app.css` (`stat-card`, `dashboard-card`, `admin-table`, `item-list`, `status-pill`, `empty-state`, ...). Tailwind-style utility classes do not exist here.
 7. `t/playwright/ui-walkthrough.spec.js` checks contrast (AA), phone overflow, focus outlines and theme-before-paint for every page in both themes at 375x812 and 1280x800. Add new pages to its list.
 
 ### Responsive Design Patterns
@@ -504,11 +655,13 @@ transition: background 0.3s ease, color 0.3s ease;
 ```
 
 ### Theme Toggle Implementation
-`/public/js/theme.js` is loaded by every layout as a blocking script in `<head>`, before the stylesheets. It sets `data-theme` on `<html>` before first paint (no flash): the saved `localStorage` `theme` if there is one, otherwise `prefers-color-scheme`, with light as the fallback only when JS or `matchMedia` is unavailable. It follows system changes while no choice is saved, and defines `toggleTheme()`, which saves the choice. Never put `data-theme` on `<body>`.
+`/public/js/theme.js` is loaded by the shell (`layouts/app`, which every page renders in) as a blocking script in `<head>`, before the stylesheets. It sets `data-theme` on `<html>` before first paint (no flash): the saved `localStorage` `theme` if there is one, otherwise `prefers-color-scheme`, with light as the fallback only when JS or `matchMedia` is unavailable. It follows system changes while no choice is saved, and defines `toggleTheme()`, which saves the choice. Never put `data-theme` on `<body>`.
+
+The shell carries no toggle button, so a viewer's theme follows the system
+until a page calls `toggleTheme()`.
 
 ```html
 <script src="/js/theme.js"></script>
-<button class="theme-toggle" onclick="toggleTheme()">Toggle theme</button>
 ```
 
 ## 10. Design Tokens Summary
@@ -536,7 +689,7 @@ The Registry design system is consolidated into two CSS files:
 
 ### File Import Order
 ```html
-<!-- The default layout loads these automatically -->
+<!-- The shell (layouts/app) loads these on every page -->
 <link rel="stylesheet" href="/css/theme.css">
 <link rel="stylesheet" href="/css/app.css">
 ```
@@ -556,13 +709,18 @@ The Registry design system is consolidated into two CSS files:
 
 #### `/public/css/app.css`
 - Layout containers (`.container`, `.container-sm`, `.container-md`, `.container-lg`)
-- Landing page components (`.landing-page`, `.landing-hero`, `.landing-nav`, `.landing-features`, `.landing-feature-card`)
+- Landing page components (`.landing-page`, `.landing-hero`, `.landing-features`, `.landing-feature-card`)
+- What an admin writes in any other page (`.page-content`), and its heading (`.page-heading`)
+- Less space around a landing page's section (`.landing-features.is-compact`) and above its button (`.landing-cta-container.is-close`)
+- The lists that filter programs (`.program-filters`, `.program-filters-label`)
+- The elements of platform web components that hold sections (`family-home`, `program-list`), shown as blocks
 - Buttons (`.btn`, `.landing-cta-button`, `[data-variant]` buttons)
 - Cards (`.card`, `.landing-feature-card`)
 - Forms (inputs, selects, textareas, labels, help text)
 - Workflow components (`[data-component="workflow-*"]`)
-- Teacher layout (`.teacher-layout`)
-- Utility classes (display, flex, text, spacing, background, border)
+- State classes scripts toggle (`.hidden`, `.loading`, `.error`, `.success`)
+- Admin, teacher and parent page components (section 17)
+- The page shell (section 18)
 - Responsive breakpoints (mobile, tablet, desktop)
 
 ### Key Rule: Never Use Tailwind Classes
@@ -830,98 +988,18 @@ section[data-component="workflow-content"] select {
 
 ## 15. Utility Classes
 
-### Display Utilities
-```css
-.d-none { display: none; }
-.d-block { display: block; }
-.d-inline { display: inline; }
-.d-inline-block { display: inline-block; }
-.d-flex { display: flex; }
-.d-inline-flex { display: inline-flex; }
-.d-grid { display: grid; }
-```
-
-### Flexbox Utilities
-```css
-/* Flex Direction */
-.flex-row { flex-direction: row; }
-.flex-column { flex-direction: column; }
-.flex-wrap { flex-wrap: wrap; }
-.flex-nowrap { flex-wrap: nowrap; }
-
-/* Justify Content */
-.justify-start { justify-content: flex-start; }
-.justify-center { justify-content: center; }
-.justify-end { justify-content: flex-end; }
-.justify-between { justify-content: space-between; }
-.justify-around { justify-content: space-around; }
-.justify-evenly { justify-content: space-evenly; }
-
-/* Align Items */
-.items-start { align-items: flex-start; }
-.items-center { align-items: center; }
-.items-end { align-items: flex-end; }
-.items-baseline { align-items: baseline; }
-.items-stretch { align-items: stretch; }
-```
-
-### Spacing Utilities
-```css
-/* Padding */
-.p-0 { padding: var(--space-0); }
-.p-1 { padding: var(--space-1); }
-.p-2 { padding: var(--space-2); }
-.p-4 { padding: var(--space-4); }
-.p-6 { padding: var(--space-6); }
-.p-8 { padding: var(--space-8); }
-
-/* Margin */
-.m-0 { margin: var(--space-0); }
-.m-2 { margin: var(--space-2); }
-.m-4 { margin: var(--space-4); }
-.m-6 { margin: var(--space-6); }
-.m-8 { margin: var(--space-8); }
-
-/* Directional margin/padding available: .mt-*, .mb-*, .ml-*, .mr-* */
-```
-
-### Text Utilities
-```css
-/* Text Color */
-.text-primary { color: var(--text-primary); }
-.text-secondary { color: var(--text-secondary); }
-.text-success { color: var(--color-success); }
-.text-danger { color: var(--color-danger); }
-.text-warning { color: var(--color-warning); }
-.text-info { color: var(--color-info); }
-.text-muted { color: var(--text-secondary); opacity: 0.7; }
-
-/* Font Weight */
-.font-normal { font-weight: var(--font-weight-normal); }
-.font-medium { font-weight: var(--font-weight-medium); }
-.font-semibold { font-weight: var(--font-weight-semibold); }
-.font-bold { font-weight: var(--font-weight-bold); }
-```
-
-### Accessibility Utilities
-```css
-/* Screen reader only */
-.sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-}
-```
+There are none. `app.css` has no display, flex, spacing, text-colour or
+background helpers (`.d-flex`, `.mt-4`, `.text-center`, `.bg-light`, ...):
+pages style through the components above, the section 17 classes and the
+shell. A state class a script toggles (`.hidden`, `.loading`, `.error`,
+`.success`) lives in `app.css` section 14, and `.sr-only` in `theme.css`.
+`t/unit/no-utility-classes.t` fails a template that uses one of the removed
+helpers, or a script that toggles a class `app.css` does not define.
 
 ## 16. Web Components
 
 The Registry system includes custom web components built with Web Components API.
+They run in the browser. A *platform web component*, such as `program-list`, is something else: a part of a Markdown page whose HTML the server writes, described in [Pages in Markdown](architecture/pages.md#platform-web-components).
 
 ### Workflow Progress Component
 
@@ -987,34 +1065,6 @@ Custom element: `<workflow-progress>`
 </workflow-progress>
 ```
 
-### Form Builder Component
-
-Custom element: `<form-builder>`
-
-#### Features
-- Dynamic form generation from JSON Schema
-- Automatic validation
-- Support for multiple field types
-- Error messaging
-- HTMX-compatible form submission
-
-#### Field Types Supported
-- `text`, `email`, `tel`, `url`
-- `textarea`
-- `select` (with options)
-- `radio`, `checkbox`
-- `date`, `time`, `datetime-local`
-- `number`, `range`
-
-#### Usage Example
-```html
-<form-builder
-    data-schema='<%= $form_schema_json %>'
-    data-action="/api/submit"
-    data-method="POST">
-</form-builder>
-```
-
 ## 17. Data Attribute Conventions
 
 ### Layout Control
@@ -1056,6 +1106,31 @@ Custom element: `<form-builder>`
 <button data-size="xl">Extra Large</button>
 ```
 
+### Asking Before a Risky Action
+```html
+<!-- Sent only after a yes -->
+<form method="post" action="/admin/domains/42/remove" data-confirm="Remove domain example.com? This cannot be undone.">
+  <button type="submit" disabled>Remove</button>
+</form>
+```
+
+A form that needs a yes first carries its question in `data-confirm`. The shell's `confirm.js`
+asks it when the form is submitted; a no sends nothing, by HTMX either. Write the
+button `disabled`: `confirm.js` enables it, also in a form HTMX adds later, so if the script does
+not load the action cannot be sent unasked. No page uses `onsubmit` or `onclick` for this.
+
+### Sending a Form Once
+```html
+<form method="post" action="/auth/magic/code" data-send-once="Signing in…">
+  <button type="submit" class="btn btn-primary">Sign in</button>
+</form>
+```
+
+A browser drops the answer to a first press when a second follows. Where that answer matters, as the
+session of a sign-in does, the form says in `data-send-once` what its button shows until the answer
+is here, and the page loads `/js/send-once.js`. A second press then does nothing. The button works
+again when the page comes back with Back, or when no answer came for half a minute.
+
 ## 18. Integration with Registry Application
 
 ### Current Implementation Status
@@ -1072,35 +1147,37 @@ The design system is **fully integrated** into Registry's Mojolicious templates:
 ### Template Integration Examples
 
 #### Layout Integration
+Every page renders in the shell, `templates/layouts/app.html.ep` (see "Page
+Shell" in section 4.5): a page takes it with `% layout 'app';`. A workflow step
+or landing page takes `% extends 'layouts/workflow';`, and the workflow layout
+extends the shell. It names itself in `body[data-layout]`, brings its own
+`<main>`, and wraps the page in the heading, the progress and the navigation:
+
 ```perl
 # In templates/layouts/workflow.html.ep
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><%= title %></title>
-
-    <!-- Design system CSS -->
-    <link rel="stylesheet" href="/css/theme.css">
-    <link rel="stylesheet" href="/css/app.css">
-
-    <!-- HTMX -->
-    <script src="/js/vendor/htmx.min.js"></script>
-
-    <!-- Web Components -->
-    <script src="/js/components/workflow-progress.js"></script>
-</head>
-<body data-layout="workflow" data-theme="light">
-    <%= content %>
-
-    <!-- Theme toggle script -->
-    <script>
-        // Theme detection and toggle implementation
-    </script>
-</body>
-</html>
+% extends 'layouts/app', data_layout => 'workflow', own_main => 1;
+% content_for head => begin
+    <script src="<%= static_url %>/js/components/workflow-progress.js" defer></script>
+% end
+%# Only the page's own output reaches `content`, so the layout replaces it with what wraps it
+% content_with content => begin
+<main data-component="workflow-container">
+    <header data-component="workflow-header">
+        <h1><%= title || brand->{display_name} %></h1>
+    </header>
+    <workflow-progress data-current-step="..."></workflow-progress>
+    <section id="workflow-content" data-component="workflow-content">
+        <%= content %>
+    </section>
+    <footer data-component="workflow-navigation"><%= content 'navigation' %></footer>
+</main>
+% end
 ```
+
+The head, the bar, the brand, the theme script, HTMX and the CSRF wiring are
+the shell's, once. Under HTMX (`HX-Request: true`, not boosted and not a
+history restore) neither `layout` nor `extends` applies, so a step answers with
+its own fragment and no shell.
 
 #### Workflow Template Example
 ```perl

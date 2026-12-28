@@ -15,8 +15,10 @@ package Test::Registry::Helpers {
             days_from_now        => __PACKAGE__->can('days_from_now'),
             import_all_workflows             => __PACKAGE__->can('import_all_workflows'),
             join_tenant          => __PACKAGE__->can('join_tenant'),
+            link_stored_templates => __PACKAGE__->can('link_stored_templates'),
             as_platform_copy     => __PACKAGE__->can('as_platform_copy'),
             own_run_right        => __PACKAGE__->can('own_run_right'),
+            tenant_authored_row  => __PACKAGE__->can('tenant_authored_row'),
             process_workflow                 => __PACKAGE__->can('process_workflow'),
             platform_solo_offer_version_id =>
               __PACKAGE__->can('platform_solo_offer_version_id'),
@@ -60,18 +62,12 @@ package Test::Registry::Helpers {
         return [ $action, \@fields, \@workflows, \%hidden ];
     }
 
+    # Post a step's form; every answer is a redirect. One to a run's step is where
+    # the walk goes next. Any other is the run finished and its person sent home,
+    # which ends the walk: undef.
     my sub submit_form ( $t, $url, $headers, %data ) {
-        my $req = $t->post_ok( $url, $headers, form => \%data );
-        if ( $req->tx->res->code == 302 ) {
-            return $req->status_is(302)->tx->res->headers->location;
-        }
-        if ( $req->tx->res->code == 201 ) {
-            $req->status_is(201);
-            return;
-        }
-        else {
-            die "Unexpected response code: " . $req->tx->res->code;
-        }
+        my $location = $t->post_ok( $url, $headers, form => \%data )->status_is(302)->tx->res->headers->location;
+        return $location =~ m{/[0-9a-f]{8}-[0-9a-f-]{27}/[^/]+\z} ? $location : undef;
     }
 
     # platform_solo_offer_version_id($dao)
@@ -159,6 +155,17 @@ package Test::Registry::Helpers {
         }
     }
 
+    # Registry's schema as earlier releases left it, in production too: a row of `templates` for each
+    # template file, and each step linked to the row of its page. Nothing reads either.
+    sub link_stored_templates ($db) {
+        require Mojo::File;
+        $db->query( q{INSERT INTO registry.templates (name, slug, content) VALUES (?, ?, 'stored') ON CONFLICT DO NOTHING}, $_, s{\W+}{-}gr )
+          for Mojo::File->new('templates')->list_tree->grep(qr/\.html\.ep\z/)->map( sub { $_->to_rel('templates')->to_string =~ s/\.html\.ep\z//r } )->each;
+        $db->query( q{UPDATE registry.workflow_steps s SET template_id = t.id FROM registry.templates t, registry.workflows w
+                       WHERE w.id = s.workflow_id
+                         AND t.name IN ( w.slug || '/' || s.slug, CASE WHEN s.slug = 'landing' THEN w.slug || '/index' END )} );
+    }
+
     # A workflow row written into a studio's schema by a fixture that stands for registry's workflow copied
     # there: provisioning copies it with its author ('registry') and only to a tenant holding registry's run
     # right, so the row says registry wrote it and, unless rights => 0, the tenant holds that right (one
@@ -187,6 +194,23 @@ package Test::Registry::Helpers {
         my $tenant = Registry::DAO::Tenant->find( $db, { slug => $schema } )
           or die 'own_run_right: the schema is no tenant\'s';
         return Registry::DAO::Workflow->grant_own_run_right( $db, $tenant, $workflow );
+    }
+
+    # A workflow row $slug authored by the tenant whose schema $db is on, with the steps, roles and run right
+    # workflow-creation gives one, but not its refusal of a slug Registry ships. For tests of what such a row reaches.
+    sub tenant_authored_row ( $db, $slug, @steps ) {
+        require Registry::DAO::Workflow;
+        $db = $db->db if $db isa Registry::DAO;
+        my $workflow = Registry::DAO::Workflow->create( $db, {
+            name        => "Mine $slug",
+            slug        => $slug,
+            description => 'authored by the tenant',
+            roles       => Registry::DAO::Workflow->find( $db, { slug => 'workflow-creation' } )->roles,
+            authored_by => $db->query('SELECT current_schema()')->array->[0],
+        } );
+        $workflow->add_step( $db, $_ ) for @steps;
+        own_run_right( $db, $workflow );
+        return Registry::DAO::Workflow->find( $db, { id => $workflow->id } );
     }
 
     # Make $user a member of the tenant $slug -- the platform tenant, whose
@@ -239,7 +263,10 @@ package Test::Registry::Helpers {
     sub process_workflow ( $t, $start, $data, $headers = {}, ) {
         state %seen;    # only process each sub-workflow once
         my $url = $start;
+        my %visits;
         while ($url) {
+            # A step that refuses its answers sends the walk back to itself, with the same answers, for good.
+            die "process_workflow keeps returning to $url: the step refuses the data given\n" if ++$visits{$url} > 5;
             my $form_result = get_form( $t, $url, $headers );
             unless ($form_result) {
                 last; # No form found, exit gracefully

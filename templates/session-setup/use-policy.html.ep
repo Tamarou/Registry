@@ -29,7 +29,7 @@
     </div>
     <div>
       <input type="radio" id="use-makeup" name="use" value="makeup" required<%= $chosen eq 'makeup' ? ' checked' : '' %>>
-      <label for="use-makeup">Make-ups: a day the teacher marks missed earns a make-up class at the studio</label>
+      <label for="use-makeup">Make-ups: a day the teacher marks missed earns a make-up class with the tenant</label>
     </div>
   </fieldset>
 

@@ -279,20 +279,20 @@ subtest 'tenant storefront serves at <slug>.localhost' => sub {
       ->status_is(200, 'storefront GET / returns 200')
       ->tx->res;
 
-    # Pin to the elements ProgramListing populates (page_title -> stash).
-    # The <title> tag and the landing-logo nav div both render stash('page_title'),
-    # which ProgramListing sets to the tenant name.  Asserting here (rather than
-    # page-wide) confirms the fix to that step is what surfaces the org name.
+    # Pin to the elements the brand fills: with no brand row, the tenant's
+    # display name is its name, and both the <title> and the shell's brand
+    # link carry it. Asserting here (rather than page-wide) confirms the brand
+    # is what surfaces the org name.
     my $dom = $res->dom;
 
     my $title_text = $dom->at('title') ? $dom->at('title')->text : '';
     like $title_text, qr/\Q$org_name\E/i,
         'storefront <title> contains the organization name';
 
-    my $logo_el = $dom->at('.landing-logo');
-    ok $logo_el, 'storefront page has a .landing-logo element';
-    like( ($logo_el ? $logo_el->text : ''), qr/\Q$org_name\E/i,
-        'landing-logo element contains the organization name' )
+    my $logo_el = $dom->at('.shell-bar .shell-brand[data-brand]');
+    ok $logo_el, "storefront page carries the shell's brand";
+    like( ($logo_el ? $logo_el->all_text : ''), qr/\Q$org_name\E/i,
+        'the brand contains the organization name' )
         if $logo_el;
 };
 

@@ -19,6 +19,7 @@ use Test::Registry::Sessions qw(make_session session_offer);
 use Registry::DAO qw(Workflow);
 use Registry::DAO::Entitlement;
 use Registry::DAO::FamilyMember;
+use Registry::DAO::ProgramType;
 use Registry::DAO::WaitlistEntry;
 use Mojo::Home;
 use YAML::XS qw(Load);
@@ -30,12 +31,6 @@ my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
 $ENV{DB_URL} = $test_db->uri;
-
-# The seeded DB template for tenant-storefront/program-listing renders a
-# marketing landing page that doesn't list programs. This controller test
-# asserts on the default filesystem template's program listing view, so
-# drop the DB override here.
-$db->query(q{DELETE FROM templates WHERE name = 'tenant-storefront/program-listing'});
 
 # Import all workflows from YAML
 my @files = Mojo::Home->new->child('workflows')->list_tree->grep(qr/\.ya?ml$/)->each;
@@ -140,6 +135,13 @@ subtest 'GET / returns 200 with program listing' => sub {
     $t->content_like(qr/Super Awesome Cool Pottery Studio/, 'Location visible');
     $t->content_like(qr/Week 1 - Open/, 'The session is named');
     $t->content_unlike(qr/Internal Server Error/, 'No server error');
+};
+
+# Its description is not on this page, but the page reads the whole row.
+subtest 'a program type described with an accent and a curly quote' => sub {
+    Registry::DAO::ProgramType->find( $db, { slug => 'summer-camp' } )
+        ->update( $db, { config => { description => "The child\x{2019}s café day" } } );
+    $t->get_ok('/tenant-storefront')->status_is(200)->content_like(qr/Potter/);
 };
 
 subtest 'the from price is the cheapest unconditioned version' => sub {
@@ -327,6 +329,13 @@ subtest 'the registry landing links to tenant signup' => sub {
     ok $dom->at('a[href="/tenant-signup"]'), 'a Get Started link to /tenant-signup';
     is $dom->find('form[action*="callcc"]')->size, 0, 'and no callcc form';
     $t->content_unlike(qr/Wheel Art Camp|Week 1 - Open/, 'no session is listed');
+};
+
+# Without the workflow's name the address began with two slashes, which a browser takes for another site.
+subtest 'a form sent to / leads to the storefront, on this site' => sub {
+    $t->ua->max_redirects(0);
+    $t->post_ok( '/' => { Host => 'localhost' } => form => {} )->status_is(302)
+        ->header_like( Location => qr{\A/[^/]+/[0-9a-f-]{36}/[^/]+\z}, 'the run of a workflow that is named' );
 };
 
 done_testing;

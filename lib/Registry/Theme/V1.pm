@@ -1,0 +1,73 @@
+# ABOUTME: Version 1 of Registry's theme: the contract of each page, and the platform web components pages may use.
+# ABOUTME: Its files are in themes/1. Registry::Theme reads both, and says what a contract and a component may hold.
+use 5.42.0;
+
+package Registry::Theme::V1;
+
+# { $page_name => \%contract }, one for each file under themes/1/pages. The sentences of describe are shown to a
+# tenant's admin who writes no code.
+sub contracts ($class) {
+    return {
+        'location-management/location-details' => {
+            title  => 'Location details',
+            layout => 'workflow',
+            values => ['location.heading'],
+            lists  => ['time_zones'],
+            forms  => {
+                location => {
+                    required => 1,
+                    fields   => {
+                        ( map { $_ => { required => 1 } } qw(name time_zone) ),
+                        ( map { $_ => {} } qw(street_address city state postal_code country unit capacity) ),
+                    },
+                },
+            },
+
+            describe => {
+                page   => 'Adding or changing a location',
+                values => { 'location.heading' => 'The heading: "New Location" or "Edit Location".' },
+                lists  => { time_zones => 'The time zones to choose from.' },
+                fields => {
+                    location => {
+                        name           => 'What the location is called, such as Main Hall. No two locations can have the same name.',
+                        time_zone      => 'The time zone of the location. Its class times are shown in this time zone.',
+                        street_address => 'The street and the number of the building.',
+                        unit           => 'The part of the building, such as a floor, a suite or a room number.',
+                        city           => 'The town or city.',
+                        state          => 'The state, province or region.',
+                        postal_code    => 'The postal code, which is the ZIP code in the United States.',
+                        country        => 'The country. Ask for it if you have locations in more than one.',
+                        capacity       => 'How many people there is room for, as a whole number.',
+                    },
+                },
+            },
+
+            # What Registry::DAO::WorkflowSteps::LocationDetails prepares. A blank answer of a new location is
+            # none, so that the page's default is shown. The others are what someone typed who comes back.
+            data => sub ($step_data) {
+                my @answers = grep { $step_data->{editing} || length $step_data->{$_} }
+                    qw(name time_zone street_address city state postal_code country unit capacity);
+                return {
+                    values => { 'location.heading' => $step_data->{editing} ? 'Edit Location' : 'New Location' },
+                    lists  => { time_zones => [ map { { value => $_, label => $_ } } @{ $step_data->{time_zones} } ] },
+                    fields => { location => { %$step_data{@answers} } },
+                };
+            },
+        },
+        'tenant-storefront/program-listing' => {
+            title      => 'Programs',
+            layout     => 'app',
+            frame      => 'full',
+            describe   => { page => 'Front page: programs' },
+            components => { 'family-home' => {}, 'program-list' => { required => 1 } },
+        },
+    };
+}
+
+# The class of each platform web component.
+sub components ($class) { return qw( Registry::Theme::V1::FamilyHome Registry::Theme::V1::ProgramList ) }
+
+# The names of the components that every page may use.
+sub general ($class) { return }
+
+1;

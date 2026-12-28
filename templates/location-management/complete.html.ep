@@ -1,7 +1,5 @@
 % layout 'workflow';
 % title 'Location saved';
-% stash active_nav => 'locations';
-
 
 <p>The location has been saved.</p>
 

@@ -52,9 +52,9 @@ class Registry::DAO::WorkflowSteps::SelectChildren :isa(Registry::DAO::WorkflowS
                 grade => $form_data->{new_grade},
                 medical_info => {
                     allergies => $form_data->{new_allergies} ? 
-                        [split /\s*,\s*/, $form_data->{new_allergies}] : [],
+                        [ grep { length } map { trim($_) } split /,/, $form_data->{new_allergies} ] : [],
                     medications => $form_data->{new_medications} ? 
-                        [split /\s*,\s*/, $form_data->{new_medications}] : [],
+                        [ grep { length } map { trim($_) } split /,/, $form_data->{new_medications} ] : [],
                     notes => $form_data->{new_medical_notes} || '',
                 },
                 emergency_contact => {

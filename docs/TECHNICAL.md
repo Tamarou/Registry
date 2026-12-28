@@ -9,13 +9,14 @@ designed with flexibility and maintainability in mind.
 - **Core Language**: Perl 5.42 with Object::Pad feature classes
 - **Web Framework**: Mojolicious
 - **Database**: PostgreSQL with Mojo::Pg
-- **Authentication**: Multi-layer security (Crypt::Passphrase)
-  - Argon2 and Bcrypt password hashing
+- **Authentication**: Passkeys and emailed sign-in links; there are no passwords
 - **Frontend Interactions**: HTMX for lightweight, dynamic interfaces
 
 ## Deployment Options
 
 ### Local Development
+Install the [system packages](../CONTRIBUTING.md#1-install-system-dependencies) first.
+
 ```bash
 # Clone the repository
 git clone https://github.com/Tamarou/Registry.git
@@ -75,6 +76,7 @@ docker run -p 3000:3000 \
 ## System Requirements
 - Perl 5.42+
 - PostgreSQL 12+
+- libcmark 0.30+
 - Docker (optional)
 
 ## Performance Considerations

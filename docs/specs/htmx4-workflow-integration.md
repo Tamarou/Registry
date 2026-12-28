@@ -1,5 +1,8 @@
 # HTMX 2.0 Workflow Engine Integration Specification
 
+> **History, in part.** Since 2026-12-26 templates come from files only: there is no template
+> editor and no template import. See [Templates](../architecture/templates.md).
+
 ## Overview
 
 Upgrade the workflow engine to support HTMX-enhanced partial rendering

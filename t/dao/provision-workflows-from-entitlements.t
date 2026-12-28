@@ -10,7 +10,6 @@ use Test::More;
 use Mojo::Home;
 use Registry::DAO qw(Workflow);
 use Registry::DAO::Entitlement;
-use Registry::DAO::Template;
 use Registry::DAO::Tenant;
 use Registry::WorkflowDivergence;
 use Test::Registry::DB;
@@ -21,8 +20,6 @@ my $dao     = $test_db->db;
 my $db      = $dao->db;
 
 import_all_workflows($dao);
-Registry::DAO::Template->import_from_file( $dao, $_ )
-  for Mojo::Home->new->child('templates')->list_tree->grep(qr/\.html\.ep$/)->each;
 
 # Signup's checkout step makes no Stripe call on Solo's $0 base.
 local $ENV{STRIPE_PUBLISHABLE_KEY};
@@ -36,7 +33,7 @@ sub sign_up ($slug) {
     $run->process( $db, $run->next_step($db), {} );
     $run->process( $db, $run->next_step($db), { slug => $slug, name => "Studio $slug" } );
     $run->process( $db, $run->next_step($db),
-        { users => [ { username => "${slug}_owner", password => 'pw' . ++$made } ] } );
+        { users => [ { username => "${slug}_owner" . ++$made } ] } );
     my $offer = eval { platform_solo_offer_version_id($dao) } // '';
     my $review = $run->process( $db, $run->next_step($db), { terms_accepted => 1, offer_version => $offer } );
     return ( $run, $review, Registry::DAO::Tenant->find( $db, { slug => $slug } ) );

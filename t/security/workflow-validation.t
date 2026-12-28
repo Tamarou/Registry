@@ -77,9 +77,9 @@ subtest 'out-of-order step submission rejected' => sub {
 };
 
 # ============================================================
-# Test: Posting to a completed workflow returns 201 DONE
+# Test: Posting to a completed workflow sends its person home
 # ============================================================
-subtest 'POST to completed workflow returns 201' => sub {
+subtest 'POST to completed workflow goes home' => sub {
     # Create and complete a workflow
     my $wf = Registry::DAO::Workflow->create($dao->db, {
         name => 'Completion Test', slug => 'completion-test',
@@ -91,14 +91,15 @@ subtest 'POST to completed workflow returns 201' => sub {
         description => 'Only step', class => 'Registry::DAO::WorkflowStep',
     });
 
-    $t->post_ok('/completion-test' => form => {})->status_is(201);
+    $t->post_ok('/completion-test' => form => {})->status_is(302)
+      ->header_is( Location => '/platform-dashboard', 'a one-step run finishes on its start, sending the platform admin home' );
 
     my $run = $wf->latest_run($dao->db);
     ok $run->completed($dao->db), 'Workflow is completed';
 
     # POST again to the completed step
     $t->post_ok("/completion-test/${\$run->id}/only" => form => {})
-      ->status_is(201, 'POST to completed workflow returns 201 DONE');
+      ->status_is(302)->header_is( Location => '/platform-dashboard', 'POST to a completed workflow goes home, changing nothing' );
 };
 
 # ============================================================
