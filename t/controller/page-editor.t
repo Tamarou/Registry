@@ -404,7 +404,7 @@ subtest 'a tenant may press Save twenty times in a minute' => sub {
     my $before = reads();
     cmp_ok $before, '>=', 20, 'each is read';
 
-    my $told = 'Save was pressed too often on your site within a minute, so nothing is saved. Wait a minute, and press Save again. Your text is still in the box.';
+    my $told = 'Your pages were saved or put back too often within a minute, so nothing is saved. Wait a minute, and press Save again. Your text is still in the box.';
     for my $text ( $wrong, front('right') ) {
         send_form( $mine, $form, source => $text );
         is said($mine), $told, 'the next is told to wait';
@@ -430,6 +430,19 @@ subtest 'who sees a page that not everyone can open' => sub {
     start_again(1);
     send_form( $mine, open_page( $mine, $DETAILS ), source => details('ours') );
     like said( $mine, 'status' ), qr/\ASaved\. Staff and admins see this now\./, 'is said after a save';
+    my sub screen ($view) { $mine->get_ok( Mojo::URL->new('/page-editor')->query($view) => {%HOST} )->status_is(200); return words_of( at( $mine, '[data-page-editor]' ) ) }
+    my @history = ( page => $DETAILS, view => 'history' );
+    like screen( [@history] ), qr/Staff and admins see it at once, and your versions stay.*Staff and admins see this version now\./, 'in the history';
+    set_own(0);
+    like screen( [@history] ), qr/Staff and admins see the original page now\./, 'while the original pages are shown';
+    like screen( [ page => $DETAILS ] ), qr/You are looking at the original page, which staff and admins see\./, 'on the page';
+    like words_of( at( $mine, '[data-page-editor]' ) ), qr/Staff and admins see this at once/, '... beside Save';
+    like screen( [] ), qr/You have your own version\. Staff and admins see the original.*If you press this, staff and admins see your versions of: Adding/, 'in the list';
+    set_own(1);
+    $in{clayhouse}->insert( 'theme_pages', { page => $DETAILS, source => "# $MARK\n", base_version => 1, saved_by => $second->id } );
+    like screen( [ page => $DETAILS ] ), qr/This page has a problem\. Staff and admins see the original page\./, 'with a problem';
+    like screen( [] ), qr/Has a problem.*Staff and admins see the original page\./, '... in the list too';
+    unlike screen( [@history] ), qr/visitors/i, 'and no visitor is named';
 };
 
 subtest 'the question names the pages that come back' => sub {
@@ -438,7 +451,7 @@ subtest 'the question names the pages that come back' => sub {
     send_form( $mine, open_page( $mine, $DETAILS ), source => details('kept') );
     set_own(0);
     my $form = open_page( $mine, $FRONT );
-    my $also = qr/Visitors will also see your versions of: Adding or changing a location\./;
+    my $also = qr/Staff and admins will also see your versions of: Adding or changing a location\./;
     like words_of( at( $mine, 'form[data-page-form]' ) ), $also, 'when it is opened';
     send_form( $mine, $form, source => front('again') );
     like words_of( at( $mine, 'form[data-page-form]' ) ), $also, 'and when it asks';
@@ -447,7 +460,7 @@ subtest 'the question names the pages that come back' => sub {
     # One that was put back to the original text is none that comes back.
     $in{clayhouse}->insert( 'theme_pages', { page => $DETAILS, source => $SHIPPED{$DETAILS}, base_version => 1, saved_by => $second->id } );
     open_page( $mine, $FRONT );
-    unlike words_of( at( $mine, 'form[data-page-form]' ) ), qr/Visitors will also see/, 'nor one with the original text';
+    unlike words_of( at( $mine, 'form[data-page-form]' ) ), qr/will also see/, 'nor one with the original text';
 };
 
 subtest 'somebody else saved meanwhile' => sub {
@@ -597,7 +610,7 @@ subtest 'the shipped pages came back while you wrote' => sub {
     send_form( $mine, $form, source => front('unaware') );
     is said($mine), 'Tick the box to use your own pages. Nothing is saved yet.', 'the question is asked';
     text_kept_ok( $mine, front('unaware'), 'the question' );
-    like words_of( at( $mine, 'form[data-page-form]' ) ), qr/Visitors will also see your versions of: Adding or changing a location\./, 'with the other pages';
+    like words_of( at( $mine, 'form[data-page-form]' ) ), qr/Staff and admins will also see your versions of: Adding or changing a location\./, 'with the other pages';
     is_deeply [ sources(), is_own() ], [ [ details('other') ], 0 ], 'nothing is stored';
 
     # While the text is read.

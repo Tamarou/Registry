@@ -19,7 +19,7 @@
 % } elsif ( defined $screen->{no_page} ) {
 <div class="alert alert-error" role="alert" tabindex="-1" autofocus>There is no page called "<bdi><%= $screen->{no_page} %></bdi>" here now. Nothing is saved: copy your text before you leave.</div>
 % } elsif ( $screen->{must_wait} ) {
-<div class="alert alert-error" role="alert" tabindex="-1" autofocus>Save was pressed too often on your site within a minute, so nothing is saved. Wait a minute, and press Save again. Your text is still in the box.</div>
+<div class="alert alert-error" role="alert" tabindex="-1" autofocus>Your pages were saved or put back too often within a minute, so nothing is saved. Wait a minute, and press Save again. Your text is still in the box.</div>
 % } elsif ($newer) {
 <div class="alert alert-error" role="alert" tabindex="-1" autofocus>
     <% my $when = begin %><time datetime="<%= $newer->{at}{iso} %>"><%= $newer->{at}{words} %></time><% end %>
@@ -31,7 +31,7 @@
 </div>
 % } elsif (@$errors) {
 <div class="alert alert-error" role="alert" tabindex="-1" autofocus>
-    <p><%= $screen->{is_opened} ? 'This page has a problem. ' . ( $is_open ? "$told->{visitors_see}." : $closed->(0) ) : 'Nothing is saved.' %></p>
+    <p><%= $screen->{is_opened} ? 'This page has a problem. ' . ( $is_open ? said_of_page( $page, "$told->{visitors_see}." ) : $closed->(0) ) : 'Nothing is saved.' %></p>
     %= include 'page-editor/_errors', errors => $errors
 </div>
 % } elsif ( my $done = $screen->{done} ) {
@@ -39,11 +39,11 @@
     % if ( $done eq 'nothing' ) {
     <p>Nothing was changed.</p>
     % } elsif ( !$screen->{is_own} ) {
-    <p>Your text is saved, but <%= $is_open ? 'visitors see the original page' : 'your own pages are not in use' %>: somebody went back to the original pages meanwhile.<%= $is_open ? '' : ' ' . $closed->(0) %> To show yours, tick the box and save again.</p>
+    <p>Your text is saved, but <%= $is_open ? said_of_page( $page, 'visitors see the original page' ) : 'your own pages are not in use' %>: somebody went back to the original pages meanwhile.<%= $is_open ? '' : ' ' . $closed->(0) %> To show yours, tick the box and save again.</p>
     % } elsif ( $done eq 'shown' ) {
     <p>This page was not changed. Your own pages are shown from now on.</p>
     % } else {
-    <p>Saved.<%= $is_open ? " $page->{seen_now}" : ' ' . $closed->(1) %></p>
+    <p>Saved.<%= $is_open ? ' ' . said_of_page( $page, 'Everyone sees this now.' ) : ' ' . $closed->(1) %></p>
     % }
     <p class="item-meta-row">
         % if ($is_open) {
@@ -57,7 +57,7 @@
     % }
 % }
 % if ( my $kept = $screen->{kept} ) {
-<p class="panel-muted">You are looking at the original page<%= $is_open ? ', which visitors see' : '' %>. You have your own version, version <%= $kept->{number} %>, of <time datetime="<%= $kept->{at}{iso} %>"><%= $kept->{at}{words} %></time>: <a href="<%= url_for('/page-editor')->query( page => $name, view => 'history' ) %>">see its history</a>.</p>
+<p class="panel-muted">You are looking at the original page<%= $is_open ? said_of_page( $page, ', which visitors see' ) : '' %>. You have your own version, version <%= $kept->{number} %>, of <time datetime="<%= $kept->{at}{iso} %>"><%= $kept->{at}{words} %></time>: <a href="<%= url_for('/page-editor')->query( page => $name, view => 'history' ) %>">see its history</a>.</p>
 % }
 % my %called = ( visitor => 'Visitor', parent => 'Parent', student => 'Student', staff => 'Staff member', admin => 'Admin' );
 %# A browser drops the first line break of a textarea and of a pre. So one of ours comes before the text.
@@ -106,7 +106,7 @@
                 % if ($newer) {
                 <a href="<%= $here %>">Keep the saved one</a>
                 % }
-                <span class="form-help"><%= $is_open ? "$page->{seen_at_once} Preview it first." : $closed->($has_own) %></span>
+                <span class="form-help"><%= $is_open ? said_of_page( $page, 'Everyone sees this at once. Preview it first.' ) : $closed->($has_own) %></span>
             </div>
         </form>
         % if ($newer) {

@@ -1668,9 +1668,7 @@ it needs no run and stores nothing. The frame is hidden until the button is pres
 - **Who may ask:** an admin of the tenant who may start `page-editor`, with a good token.
   Only the roles that can open the page are offered, and any other is refused.
 - **The text is read as a save reads it:** by `Registry::PageReader` with `tree => 1`, in
-  the same line. A mistake is listed in the frame. With JavaScript, `page-editor.js` asks
-  for the preview, shows a mistake above the text box, and puts a page into the frame's
-  `srcdoc`, where the frame's `sandbox` still holds.
+  the same line. A mistake is listed in the frame.
 - **Nobody in it is real.** The page has `is_example`, so contracts and platform web
   components give their `example`. `current_user` is an invented person whose id is new
   each time, or nobody for a visitor. Programs, locations and prices are the tenant's own.
@@ -1687,8 +1685,8 @@ it needs no run and stores nothing. The frame is hidden until the button is pres
   tenant may ask for ten previews in a minute, all its admins together. After that the
   frame says to wait. `Registry::Middleware::RateLimit` counts them, and the controller
   asks it before it reads or writes anything. The text itself is read elsewhere, one of
-  each tenant at a time. Presses of Save have a limit of 20 in a minute, whatever comes
-  of them. A step says so with `most_in_a_minute`, and `Registry::Controller::Workflows`
+  each tenant at a time. Saves and pages put back have a limit of 20 in a minute,
+  whatever comes of them. A step says so with `most_in_a_minute`, and `Registry::Controller::Workflows`
   asks the limiter.
 
 **Two answers have headers of their own.** `registry.frame` in the stash says which:

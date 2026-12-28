@@ -29,11 +29,12 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
     # may hold sixteen million. What is longer is still in the browser, one step back.
     my $MOST_SHOWN = 500_000;
 
-    # How often all admins of a tenant may press Save in a minute, together. A text that is refused is read like any other.
+    # How often all admins of a tenant may save a page or put one back in a minute, together. A text that is refused is read
+    # like any other.
     my $MOST_PRESSED = 20;
 
     # What the controller limits for this form, or undef. It says _must_wait when there were more.
-    sub most_in_a_minute ( $self, $form ) { return ( $form->{do} // '' ) eq 'save' ? $MOST_PRESSED : undef }
+    sub most_in_a_minute ( $self, $form ) { return ( $form->{do} // '' ) =~ /\A(?:save|put-back|start-again)\z/ ? $MOST_PRESSED : undef }
 
     # How many versions of a page its history lists.
     my $MOST_LISTED = 50;
@@ -61,20 +62,26 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
     # Every kind of person who may open a page, in the order in which the preview offers them.
     my @ANYONE = qw(visitor parent student staff admin);
 
-    # Who sees a page, in two sentences: everyone, or these of @ANYONE.
+    # Who sees a page that not everyone can open, as these of @ANYONE, in words: Staff and admins.
     my %MANY = ( parent => 'parents', student => 'students', staff => 'staff', admin => 'admins' );
-    my sub told_who_sees ( $is_public, @roles ) {
-        return ( seen_now => 'Everyone sees this now.', seen_at_once => 'Everyone sees this at once.' ) if $is_public;
+    my sub in_words (@roles) {
         my @who  = map { $MANY{$_} } @roles;
-        my $last = pop @who // return ( seen_now => '', seen_at_once => '' );
-        my $who  = ucfirst( @who ? join( ', ', @who ) . " and $last" : $last );
-        return ( seen_now => "$who see this now.", seen_at_once => "$who see this at once." );
+        my $last = pop @who // return undef;
+        return ucfirst( @who ? join( ', ', @who ) . " and $last" : $last );
+    }
+
+    # said_of( $page, $words ) -> these words, which say what everyone or visitors see, with those who can open the page in
+    # their place. $page is as pages_of gives it.
+    sub said_of ( $class, $page, $words ) {
+        my $who = $page->{seen_only_by} // return $words;
+        return $words =~ s{\b(everyone|visitors)( (?:will |also |already )*)sees?\b}{ ( $1 eq lc $1 ? lcfirst $who : $who ) . "$2see" }egir;
     }
 
     # pages_of( $db, $theme ) -> the pages of this version whose workflow the tenant has, each { page, title, workflow,
-    # address, has_other_front, seen_by, seen_now, seen_at_once }: first the one at /, then by the workflow's slug and in the order of its steps. address
+    # address, has_other_front, seen_by, seen_only_by }: first the one at /, then by the workflow's slug and in the order of its steps. address
     # is where it is seen, or where the way to it starts. has_other_front says that / shows another page than this one,
-    # which is made to be the front page. seen_by has each kind of person who can open it, of @ANYONE, and the last two say it in a sentence.
+    # which is made to be the front page. seen_by has each kind of person who can open it, of @ANYONE, and seen_only_by says
+    # it in words, or is undef when visitors can.
     sub pages_of ( $class, $db, $theme ) {
         $db = $db->db if $db isa Registry::DAO;
         my $tenant = Registry::DAO::Tenant->find( $db, { slug => Registry::DAO::Tenant->schema_slug($db) } );
@@ -101,7 +108,7 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
                     address         => $slug eq $front ? '/' : "/$slug",
                     has_other_front => $has_other ? 1 : 0,
                     seen_by         => [ grep { $may_open{$_} } @ANYONE ],
-                    told_who_sees( $workflow->public, grep { $may_open{$_} } @ANYONE ),
+                    seen_only_by    => $workflow->public ? undef : in_words( grep { $may_open{$_} } @ANYONE ),
                 };
             }
         }
@@ -315,6 +322,8 @@ class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep)
         my ( $theme, $was_own ) = theme_of($db);
         my $told = sub (%more) { return answer( history_screen( $class, $db, $name, undef, %more ) // { list_screen( $class, $db )->%*, is_gone => 1 } ) };
         return $told->() if !any { $_->{page} eq $name } $class->pages_of( $db, $theme )->@*;
+
+        return $told->( must_wait => 1 ) if $form->{_must_wait};
 
         # An id that names no revision of this page says that none was seen.
         my $seen   = Registry::DAO::ThemePage->revision( $db, $name, $form->{opened} );

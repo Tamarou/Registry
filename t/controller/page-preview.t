@@ -572,8 +572,16 @@ subtest "a tenant's presses of Save hold up no other" => sub {
     }
     my $t = browser('admin');
     like save($t), qr/\ANothing is saved\./, "press $_ is read" for 1 .. 20;
-    like save($t), qr/\ASave was pressed too often on your site within a minute/, 'the next is not';
-    like save( browser('admin') ), qr/\ASave was pressed too often/, 'wherever it is pressed';
+    like save($t), qr/\AYour pages were saved or put back too often within a minute, so nothing is saved\./, 'the next is not';
+
+    # Going back is read like a save, so it counts too.
+    for my $do (qw( put-back start-again )) {
+        my $form = dom( $t->get_ok( Mojo::URL->new('/page-editor')->query( page => $FRONT ) )->status_is(200) )->at('form[data-page-form]');
+        my $token = $form->at('input[name=csrf_token]')->{value};
+        $t->post_ok( $form->{action} => headers() => form => { csrf_token => $token, page => $FRONT, do => $do, opened => '', make_own => 1 } )->status_is(200);
+        is said($t), 'Your pages were saved or put back too often within a minute, so nothing was changed. Wait a minute, and press the button again.', "nor is $do";
+    }
+    like save( browser('admin') ), qr/\AYour pages were saved or put back too often/, 'wherever it is pressed';
     like save( browser( 'kilnyard admin', 'kilnyard' ), 'kilnyard' ), qr/\ANothing is saved\./, 'another tenant is not held up';
 };
 

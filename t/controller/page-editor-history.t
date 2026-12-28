@@ -396,9 +396,9 @@ subtest 'the shipped pages are used again and our own return' => sub {
     plant( $SHIPPED{$FRONT} );
     plant( details('ours'), page => $DETAILS );
     list();
-    like form_for('use-own')->{words}, qr/\AIf you press this, everyone sees your versions of: Adding or changing a location\. Show/, 'only the other is promised';
+    like form_for('use-own')->{words}, qr/\AIf you press this, staff and admins see your versions of: Adding or changing a location\. Show/, 'only the other is promised';
     send_form( form_for('use-own') );
-    is said('status'), 'Everyone sees your versions of: Adding or changing a location. The newest version of "Front page: programs" is the original page.', 'and the answer names both';
+    is said('status'), 'Staff and admins see your versions of: Adding or changing a location. The newest version of "Front page: programs" is the original page.', 'and the answer names both';
     start_over();
     plant( front('ours') );
     plant( $SHIPPED{$FRONT} );
@@ -442,7 +442,7 @@ subtest 'putting back asks before pages are shown' => sub {
     nobody_is_told_ok('the question');
     is_deeply stored(), $stored, 'and nothing has changed';
     my $form = form_for( 'put-back', $old );
-    like $form->{words}, qr/Use my own pages\. Later improvements to the original pages will not change them\..* Visitors will also see your versions of: Adding or changing a location\./, 'the question names the other pages';
+    like $form->{words}, qr/Use my own pages\. Later improvements to the original pages will not change them\..* Staff and admins will also see your versions of: Adding or changing a location\./, 'the question names the other pages';
     ok !exists $form->{fields}{make_own}, 'the box is not ticked';
     for my $no ( '0', '', 'on', 'yes' ) {
         send_form( $form, make_own => $no );
@@ -812,8 +812,8 @@ subtest 'only what visitors will get is promised' => sub {
     plant($broken);
     plant( details('fine'), page => $DETAILS );
     my $words = $press->();
-    like $words, qr/\AIf you press this, everyone sees your versions of: Adding or changing a location\. Your version of "Front page: programs" has a problem, so visitors will see the original\./, 'the question names what they will get, and what not';
-    is said('status'), 'Everyone sees your versions of: Adding or changing a location. Your version of "Front page: programs" has a problem, so visitors see the original.', 'and so does the answer';
+    like $words, qr/\AIf you press this, staff and admins see your versions of: Adding or changing a location\. Your version of "Front page: programs" has a problem, so visitors will see the original\./, 'the question names what they will get, and what not';
+    is said('status'), 'Staff and admins see your versions of: Adding or changing a location. Your version of "Front page: programs" has a problem, so visitors see the original.', 'and so does the answer';
     unlike visit(), qr/$MARK/, 'which a visitor finds';
 
     # The question of the edit screen and of the history has the same words.

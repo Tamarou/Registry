@@ -445,9 +445,8 @@ mistake too, it is at the top of the page.
 You see **Nothing is saved.** and a list of what is wrong. For each mistake it
 gives the line, the words that the line starts with, and what to do.
 
-If you press **Preview** first, you see the same list under **There is no preview yet.** It
-is above the box, or in the frame if JavaScript is turned off. So you can mend every
-mistake before you save.
+If you press **Preview** first, the frame shows the same list under **There is no preview
+yet.** So you can mend every mistake before you save.
 
 For example, one letter is missing in the first line of this page:
 
@@ -464,8 +463,8 @@ For example, one letter is missing in the first line of this page:
 ```
 ````
 
-1. Press the line, such as **Line** 1, to go there in the box. If it is no button, look in
-   the box for the words between the first quotation marks. You do not have to count
+1. After **Save**, press the line, such as **Line** 1, to go there in the box. If it is no
+   button, as in the frame, look in the box for the words between the first quotation marks. You do not have to count
    lines.
 2. Mend what the message says. Here, type the missing `e`.
 3. Do the same for the other mistakes in the list.
@@ -550,8 +549,8 @@ The count is for all pages and all admins together.
 2. Wait as many minutes as the message says.
 3. Press **Save**.
 
-You can press **Save** 20 times in a minute, also when nothing is saved. If you read
-**Save was pressed too often on your site within a minute**, wait a minute.
+You can save a page or put one back 20 times in a minute, also when nothing comes of it.
+If you read **Your pages were saved or put back too often within a minute**, wait a minute.
 
 While you wait, you can still press **Preview**, and you can go back to an earlier version
 or to the original page.
@@ -574,7 +573,8 @@ and one that you rename keeps its short name. It can happen in two ways:
 Your home page then has the heading **Pages with a problem**, and the page is marked
 **Has a problem** in the list.
 
-Both tell you what visitors see until you mend it:
+Both tell you what visitors see until you mend it. For a page that only staff and admins
+can open, they say "Staff and admins" in place of "Visitors":
 
 | It says | What it means |
 |---|---|
@@ -605,7 +605,7 @@ page](#go-back-to-the-original-page).
 | Characters in one page | 102,400 |
 | Ready-made parts in one page | 20 |
 | Saves in one hour, all pages together | 60 |
-| Presses of Save in one minute, all admins together | 20 |
+| Saves and pages put back in one minute, all admins together | 20 |
 | Previews in one minute, all admins together | 10 |
 
 A ready-made part, such as the list of programs, is called a platform web component.
