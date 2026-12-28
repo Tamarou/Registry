@@ -1,6 +1,6 @@
 # The Claude connector reads and runs workflows: design
 
-Status: draft for perigrin's approval, revised 2026-12-27. Issue: #576 (which absorbed #562).
+Status: approved by perigrin, 2026-12-28. Issue: #576 (which absorbed #562).
 
 Checked against `main` at 4e94257f.
 
@@ -33,7 +33,8 @@ have to write a tool for each job.
 
 - An admin can run their tenant's day-to-day work by talking to Claude: set up
   programs, classes, sessions, locations and offers, and read their pages.
-  Where a mistake could not be undone, they press the last button themselves.
+  Where money moves, someone gets access or terms are agreed to, they press the
+  last button themselves.
 - The platform's admin can do the same for the platform: read the tenants,
   revenue, usage, runbook and settings pages, and create a tenant.
 - A workflow added later needs no new tool: its steps say what Claude may do.
@@ -229,7 +230,6 @@ Where two apply, the stricter one counts:
 |---|---|---|
 | `money` | yes, but not submit | every step that charges or refunds, and every one that decides or asks for it: refunds, changes, approvals, the platform fee refund exception |
 | `access` | yes, but not submit | every step that gives somebody an account with a role: adding a user, and a location's new contact person |
-| `publish` | yes, but not submit | publishing an offer, because it cannot be withdrawn (see Open question) |
 | `agreement` | yes, but not submit | every step that takes agreement to terms: signup's review, the cart, and the offer step of a booking |
 | `people` | no | every step about children, families or account holders: checkout, bookings, the day view, make-ups, refunds, changes and decisions; and later the answers people give to workflows a tenant built |
 | `not yet` | no | a step nobody has looked at |
@@ -265,9 +265,28 @@ calls. This design relies on Claude asking, on the client's own prompt, on the
 stops above, and on a record of what was done.
 
 Page text can contain words typed by other people. A hostile one could try to
-instruct Claude. The stops bound the damage: no money, no accounts, no published
-prices, no agreement, no lists of people, and a record of every step. What is left
-is a wrong program, class, session or location, which an admin can put right.
+instruct Claude. The stops bound the damage: no money, no accounts, no agreement,
+no lists of people, and a record of every step. What is left is a wrong program,
+class, session, location or offer, which an admin can put right. An offer is the
+one that others can act on meanwhile, so it can be taken back:
+
+## Taking back an offer
+
+perigrin, 2026-12-28, on publishing: "allow Claude to do it. We can remove an offer
+if there are 0 tenants on that offer and it's not published/live".
+
+Today a published offer can only be replaced by a newer version. Two tasks are
+added, on the screens and so for Claude too, for every tenant's offers and not
+only the platform's:
+
+- **Take off sale.** Nobody new can accept the offer. Whoever holds it keeps what
+  they have, on the terms they accepted.
+- **Remove.** Only an offer that is not on sale and that nobody holds or ever
+  held, whether tenant or customer. It goes from the lists. One that somebody held
+  stays, off sale, because their record points at its terms.
+
+The `submit_step` description tells Claude to say the price, what is sold and
+the refund rule in words before it asks whether to publish.
 
 ## The record
 
@@ -356,7 +375,8 @@ Each is a pull request that stands on its own. The first five can start now.
    conversation from here.
 4. **Running:** `registry:write`, consent, `start_run`, `run_status`,
    `submit_step`, and what each app did on `/admin/connections`. Programs,
-   classes, sessions and locations work from here, and offers up to Publish.
+   classes, sessions, locations and offers work from here. Taking an offer off
+   sale and removing it come first in this slice, before Claude may publish one.
 5. **Creating a tenant,** and the page on which its admin accepts.
 6. **Editing pages.** After the preview. The editor's pages open by link and it saves in
    the background, which the tools cannot do yet, so this slice gets its own short design.
@@ -390,14 +410,6 @@ Each is a pull request that stands on its own. The first five can start now.
 | Operator tools (the fleet, revenue, the runbook) need their own design | they are the platform tenant's pages, read like any tenant's |
 | Applied changes are logged with the tool, preview and result | every processed step is recorded, whoever ran it |
 | No refunds or money movement; admins only for writes; no rosters | unchanged |
-
-## Open question
-
-1. **Must the person press Publish on an offer themselves?** The design says yes.
-   A published offer cannot be withdrawn, only replaced by a newer version, so a
-   wrong price can be bought before anyone notices. The alternative is that Claude
-   publishes after a yes in the conversation, which is smoother and relies on
-   the person having read the price there.
 
 ## Left to the builder
 
