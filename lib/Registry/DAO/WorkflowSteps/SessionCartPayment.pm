@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::SessionCartPayment :isa(Registry::DAO::WorkflowSteps::OneTimePayment) {
+    use constant CONNECTOR => 'people';
     use Data::Dumper ();
     use Registry::DAO::OfferVersion;
     use Registry::PriceOps::Instalments qw( parts );

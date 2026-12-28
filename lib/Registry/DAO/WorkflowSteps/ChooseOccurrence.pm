@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::ChooseOccurrence :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'people';
     use Registry::DAO::Event;
     use Registry::DAO::OfferVersion;
     use Registry::DAO::Resource;

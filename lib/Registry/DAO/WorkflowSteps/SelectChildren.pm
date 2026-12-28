@@ -4,6 +4,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::SelectChildren :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'people';
     use Carp qw( croak );
     use Mojo::JSON qw( decode_json encode_json );
     

@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::MissedPaymentPolicy :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'open';
 
     # Why $policy is not one this step records, or nothing. Publish asks it
     # of the run's data too, which nothing but this step should have written.

@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::DecideChange :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'people';
     use List::Util ();
     use Registry::DAO::Entitlement;
     use Registry::DAO::EntitlementRequest;

@@ -10,6 +10,7 @@ use Registry::DAO::User;
 use Registry::DAO::Workflow;
 
 class Registry::DAO::WorkflowSteps::CreateUser :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'access';
     use experimental 'keyword_any';
 
     method process ( $db, $form_data, $run = undef ) {

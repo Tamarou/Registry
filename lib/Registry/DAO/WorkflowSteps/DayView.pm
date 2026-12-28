@@ -8,6 +8,7 @@ use Object::Pad;
 require Registry::DAO::WorkflowSteps::RecordEntitlementUse;
 
 class Registry::DAO::WorkflowSteps::DayView :isa(Registry::DAO::WorkflowSteps::RecordEntitlementUse) {
+    use constant CONNECTOR => 'people';
     use DateTime;
     use Mojo::URL;
     use Registry::DAO::Entitlement;

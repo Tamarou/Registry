@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'people';
     use List::Util qw( sum0 );
     use Mojo::JSON qw( encode_json );
     use Mojo::Promise;
