@@ -2922,6 +2922,62 @@ SQL
         return $record;
     }
 
+    # The refunds Stripe has of this payment, newest first.
+    method refunds_at_stripe ($db) {
+        return $self->stripe_client->list_refunds_async( { payment_intent => $stripe_payment_intent_id, limit => 100 } )
+            ->then( sub ($list) { $list->{data} // [] } );
+    }
+
+    # Looks at Stripe for the refund that was asked under $key and whose answer was lost, and records it if it is
+    # there. Stripe forgets a key after a day, and the same ask would then be a second refund.
+    method find_refund_made ( $db, $key ) {
+        return Mojo::Promise->resolve->then( sub { $self->refunds_at_stripe($db) } )->then( sub ($refunds) {
+            my ($made) = grep { ( ( $_->{metadata} // {} )->{asked_as} // '' ) eq $key && ( $_->{status} // '' ) !~ /\A(?:failed|canceled)\z/ } @$refunds;
+            $self->_apply_refund_result( $db, $made, $made->{amount}, 'requested_by_customer', 0, $key ) if $made;
+        }, sub ($error) { die REFUND_NOT_SENT . ": Stripe's refunds of payment $id could not be read: $error" } );
+    }
+
+    # The Stripe id of a refund of $cents of this payment that Registry did not ask for and that was made since $since
+    # (epoch), or undef: from Stripe's reports, or among $shown, what refunds_at_stripe gave.
+    method refund_by_hand ( $db, $cents, $since, $shown = undef ) {
+        my $own = $db->query( q{SELECT coalesce(metadata->'recorded_refunds', '{}') || coalesce(metadata->'pending_refunds', '{}') FROM payments WHERE id = ?}, $id )
+            ->expand->array->[0];
+        my ($reported) = grep { !$own->{$_} } $db->query( q{
+            SELECT stripe_refund_id FROM entitlement_refunds WHERE payment_id = ? AND recorded_at >= to_timestamp(?)
+             GROUP BY stripe_refund_id HAVING sum(amount_cents) = ? ORDER BY min(recorded_at) }, $id, $since, $cents )->arrays->flatten->each;
+        return $reported if defined $reported;
+        my ($found) = grep { !$own->{ $_->{id} } && $_->{amount} == $cents && ( $_->{status} // '' ) eq 'succeeded' && ( $_->{created} // 0 ) >= $since
+            && !( $_->{metadata} // {} )->{asked_as} } ( $shown // [] )->@*;
+        return $found ? $found->{id} : undef;
+    }
+
+    # Records the refund $ask of a change, { entitlement_id, amount_cents, idempotency_key }, as made with $refund_id,
+    # although an admin made it. In the caller's transaction. A report of it that came first was shared among all the
+    # bookings of the payment, and is this one's alone.
+    method record_by_hand ( $db, $ask, $refund_id ) {
+        require Registry::DAO::Entitlement;
+        $db->query( 'SELECT 1 FROM payments WHERE id = ? FOR UPDATE', $id );
+        $self->_apply_refund_result( $db, { id => $refund_id, status => 'succeeded' }, $ask->{amount_cents}, 'requested_by_customer', 0, $ask->{idempotency_key} );
+        $db->query( 'DELETE FROM entitlement_refunds WHERE payment_id = ? AND stripe_refund_id = ?', $id, $refund_id );
+        Registry::DAO::Entitlement->find( $db, { id => $ask->{entitlement_id} } )
+            ->record_refund( $db, { amount_cents => $ask->{amount_cents}, stripe_refund_id => $refund_id, payment_id => $id } );
+        return;
+    }
+
+    # Stripe reports refund $refund_id of $cents. When an admin said that they made one of that much, and Stripe could
+    # not be asked for it then, this is it: it takes the place of the admin's word. True when it did.
+    sub take_as_by_hand ( $class, $db, $payment_id, $refund_id, $cents ) {
+        my $word = $db->query( q{
+            SELECT r.stripe_refund_id FROM entitlement_refunds r
+             WHERE r.payment_id = ? AND r.amount_cents = ? AND starts_with(r.stripe_refund_id, 'by_hand:') LIMIT 1 }, $payment_id, $cents )->array or return 0;
+        $db->query( 'UPDATE entitlement_refunds SET stripe_refund_id = ? WHERE payment_id = ? AND stripe_refund_id = ?', $refund_id, $payment_id, $word->[0] );
+        $db->query( q{
+            UPDATE payments SET metadata = jsonb_set( metadata, '{recorded_refunds}', (metadata->'recorded_refunds') - ?::text
+                       || jsonb_build_object(?::text, metadata->'recorded_refunds'->?::text) )
+             WHERE id = ? }, $word->[0], $refund_id, $word->[0], $payment_id );
+        return 1;
+    }
+
     method refund_async ($db, $args = {}) {
         # Every sibling opens with this. refund_async did not, and round 3 added
         # a raw $db->query here -- Registry::DAO::query returns a plain hashref,

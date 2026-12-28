@@ -396,6 +396,11 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         $db->query( sprintf( $DRIVER_LOCK, 'pg_advisory_lock' ), $run_id );
     }
 
+    # The same lock until the transaction ends, or false while a driver holds it.
+    sub try_driver_lock ( $class, $db, $run_id ) {
+        return $db->query( sprintf( $DRIVER_LOCK, 'pg_try_advisory_xact_lock' ), $run_id )->array->[0];
+    }
+
     sub release_driver_lock ( $class, $db, $run_id ) {
         $db->query( sprintf( $DRIVER_LOCK, 'pg_advisory_unlock' ), $run_id );
     }

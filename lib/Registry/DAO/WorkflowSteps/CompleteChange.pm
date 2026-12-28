@@ -11,6 +11,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
     use Registry::DAO::OfferVersion;
     use Registry::DAO::Resource;
     use Registry::DAO::Payment;
+    use Registry::DAO::UnfinishedChange;
     use Registry::DAO::WorkflowSteps::ApplyRefundPolicy;
     use Registry::DAO::WorkflowSteps::ChooseChangeTarget;
     use Registry::DAO::WorkflowSteps::DecideChange;
@@ -22,41 +23,30 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
 
     method nothing_to_ask ( $db, $run ) { Registry::DAO::WorkflowSteps::ChooseChangeTarget->called_off( $run->data ) }
 
-    # Whether a change that made $entitlement what it is still has Stripe work to do: its refund, or the new
-    # amounts of the instalments. Until then what was paid and what is owed are the old figures, and a
-    # second change would give the same difference back again.
-    # shortcut: it reads the runs that stand just before this step; index workflow_runs.latest_step_id if that grows slow.
-    sub unfinished_for ( $class, $db, $entitlement ) {
-        $db = $db->db if $db isa Registry::DAO;
-        return $db->query( q{
-            SELECT 1 FROM workflow_steps s JOIN workflow_runs r ON r.latest_step_id = s.depends_on
-             WHERE s.class = ?
-               AND ( r.data->'change_resettle'->>'entitlement_id' = ANY(?)
-                  OR r.data->'change_refund'->>'made' = '1'
-                     AND EXISTS ( SELECT 1 FROM jsonb_array_elements(r.data->'change_refund'->'refunds') f
-                                   WHERE f->>'entitlement_id' = ANY(?) ) )
-             LIMIT 1 }, $class, ( [ map { $_->id } $entitlement->chain($db)->@* ] ) x 2 )->rows ? 1 : 0;
-    }
-
     # What the page says of a change: moved, or not and why, and what is still to be done at Stripe. All of
     # it is read from the run, so the page is right whenever it is loaded.
     method prepare_template_data ( $db, $run, $params = {} ) {
         my $data   = $run->data;
         my $latest = $run->latest_step($db);
         my $is_over = $run->completed($db) || $latest && $latest->id eq $self->id;
-        my ( $refund, $resettle ) = map { ref $data->{$_} eq 'HASH' ? $data->{$_} : undef } qw( change_refund change_resettle );
+        my $refund   = ref $data->{change_refund} eq 'HASH' ? $data->{change_refund} : undef;
+        my $needs    = $data->{change_needs_admin};
+        my $left     = Registry::DAO::UnfinishedChange->left($data);
         my $is_off   = Registry::DAO::WorkflowSteps::ChooseChangeTarget->called_off($data);
-        my $is_moved = !$is_off && ( $is_over || $resettle || $refund && $refund->{made} );
+        my $is_moved = !$is_off && ( $is_over || ref $data->{change_resettle} eq 'HASH' || $refund && $refund->{made} );
         return { %$data,
-            has_moved    => $is_moved,
-            not_moved    => !$is_off && $refund && !$refund->{made} ? _told($refund) : undef,
-            still_to_do  => $is_moved && !$is_over ? {
-                refund_cents => $refund ? List::Util::sum0( map { $_->{amount_cents} } $refund->{refunds}->@* ) : 0,
-                instalments  => $resettle && !$resettle->{done},
-                was_told     => ( $data->{__driver} // {} )->{state} ? 1 : 0,
+            has_moved   => $is_moved,
+            not_moved   => $is_off || $is_moved ? undef : $refund ? _told($refund) : ref $needs eq 'HASH' ? _with_the_admins( $needs->{reason} ) : undef,
+            still_to_do => $left && !( $is_moved && $is_over ) ? {
+                refund_cents => List::Util::sum0( map { $_->{amount_cents} } $left->{refunds}->@* ),
+                instalments  => $left->{instalments},
+                was_told     => Registry::DAO::UnfinishedChange->is_halted($data),
             } : undef,
         };
     }
+
+    # What the admins are told when the job gives up: { subject, message }, or undef when nothing of a change is left.
+    method stopped_alert ( $db, $run ) { return Registry::DAO::UnfinishedChange->alert( $db, $run ) }
 
     method process ( $db, $form_data, $run = undef ) {
         $db = $db->db if $db isa Registry::DAO;
@@ -79,8 +69,13 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         # again on every return, under its keys, until Stripe has it.
         if ( ref $data->{change_refund} eq 'HASH' || ref $data->{change_resettle} eq 'HASH' ) {
             $tx->commit if $tx;
-            return $self->_after_move( $db, $run, $data );
+            # The job has given up and the admins were told: one of them says what happens now (UnfinishedChange),
+            # and not a page that is loaded again.
+            return $self->_stopped($data) if Registry::DAO::UnfinishedChange->is_halted($data);
+            return $self->_after_move( $db, $run, $data, 1 );
         }
+        # The admins settle this one, and may have done so in another way by now.
+        return $self->_stay( _with_the_admins( $data->{change_needs_admin}{reason} ) ) if ref $data->{change_needs_admin} eq 'HASH';
         return {} if $hold->state eq 'converted';
         # What was priced is what is held: decide and hold agree on the place, and so must this.
         return $self->_stay('The place held is not the one that was priced')
@@ -188,8 +183,9 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         return Mojo::Promise->resolve( {} )
             unless $payment && $payment->status eq 'completed' && ( $payment->metadata->{workflow_run_id} // '' ) eq $run->id;
         my $refund = $data->{change_refund};
-        unless ( ref $refund eq 'HASH' ) {
-            $refund = { made => 0, why => 'the change was not made', refunds => [ {
+        my $again  = ref $refund eq 'HASH';
+        unless ($again) {
+            $refund = { made => 0, decided_at => time, why => 'the change was not made', refunds => [ {
                 payment_id      => $payment->id,
                 entitlement_id  => $data->{change_entitlement_id},
                 amount_cents    => $payment->amount_cents,
@@ -202,19 +198,26 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
                 { workflow_run_id => $run->id, payment_id => $payment->id } );
         }
         $tx->commit if $tx;
-        return $self->_refund( $db, $run, $refund );
+        return Mojo::Promise->resolve( $self->_stopped($data) ) if $again && Registry::DAO::UnfinishedChange->is_halted($data);
+        return $self->_refund( $db, $run, $refund, $again );
+    }
+
+    # What a change that waits for an admin answers: it stays, with nothing asked of Stripe or of the job.
+    method _stopped ($data) {
+        my $refund = $data->{change_refund};
+        return ref $refund eq 'HASH' && !$refund->{made} ? $self->_stay( _told($refund) ) : { stay => 1 };
     }
 
     # What is asked of Stripe once the move is committed, under keys so each return asks it once: the
     # schedule that bills the rest of a transfer's instalments is re-pointed and re-priced, then
-    # what the change refunds is refunded. A failure is handed to the driver to retry.
-    method _after_move ( $db, $run, $data ) {
+    # what the change refunds is refunded. A failure is handed to the driver to retry. $again says that it was asked before.
+    method _after_move ( $db, $run, $data, $again = 0 ) {
         my $resettle = $data->{change_resettle};
         my $settled  = ref $resettle eq 'HASH' && !$resettle->{done}
             ? $self->_resettle( $db, $run, $resettle ) : Mojo::Promise->resolve( {} );
         return $settled->then( sub ($result) {
             return $result if $result->{retry};
-            return ref $data->{change_refund} eq 'HASH' ? $self->_refund( $db, $run, $data->{change_refund} ) : $result;
+            return ref $data->{change_refund} eq 'HASH' ? $self->_refund( $db, $run, $data->{change_refund}, $again ) : $result;
         } );
     }
 
@@ -273,7 +276,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
             entitlement_id  => $_->{entitlement_id},
             amount_cents    => $_->{cents},
             idempotency_key => 'refund:change:' . $run->id . ':' . $_->{payment_id},
-        } } @$sources ], made => 1 };
+        } } @$sources ], made => 1, decided_at => time };
         $run->update_data( $db, { change_refund => $refund } );
         return $refund;
     }
@@ -288,7 +291,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
             $tx->commit if $tx;
             return $self->_stay($told);
         }
-        my $refund = { made => 0, why => $why, refunds => [ {
+        my $refund = { made => 0, decided_at => time, why => $why, refunds => [ {
             payment_id      => $payment->id,
             entitlement_id  => $entitlement->id,
             amount_cents    => $payment->amount_cents,
@@ -313,26 +316,32 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
     # Asks Stripe for each refund recorded on the run, one after another, under its key, so the
     # driver's retries and the person's return ask it once. A failure is recorded on its
     # payment and handed to the driver to retry; its last attempt puts the run before the admins.
-    method _refund ( $db, $run, $refund ) {
+    # Stripe forgets a key after a day, so one asked $again is first looked for among the refunds Stripe has.
+    method _refund ( $db, $run, $refund, $again = 0 ) {
         my $plan = $refund;
         my $done = $refund->{made} ? {} : $self->_stay( _told($refund) );
         my ( $current, $failed_key );
         my $chain = Mojo::Promise->resolve;
-        for my $ask ( $refund->{refunds}->@* ) {
+        for my $ask ( grep { !$_->{settled} } $refund->{refunds}->@* ) {
             $chain = $chain->then( sub {
                 $current = Registry::DAO::Payment->find( $db, { id => $ask->{payment_id} } );
                 $failed_key = $ask->{idempotency_key};
                 my $e = Registry::DAO::Entitlement->find( $db, { id => $ask->{entitlement_id} } );
+                my $made = $again && !$current->refund_sent( $db, $ask->{idempotency_key} )
+                    ? $current->find_refund_made( $db, $ask->{idempotency_key} ) : Mojo::Promise->resolve;
                 # Cut to what Stripe still holds of the charge, as a refund policy refund is.
-                return Registry::DAO::WorkflowSteps::ApplyRefundPolicy->stripe_headroom( $db, $e,
-                    { payment => $current, amount_cents => $ask->{amount_cents}, idempotency_key => $ask->{idempotency_key} } )
+                return $made->then( sub (@) { Registry::DAO::WorkflowSteps::ApplyRefundPolicy->stripe_headroom( $db, $e,
+                    { payment => $current, amount_cents => $ask->{amount_cents}, idempotency_key => $ask->{idempotency_key} } ) } )
                     ->then( sub ($cents) {
                         # Nothing left at Stripe: it was refunded some other way, so the charge is left unlinked, not counted as paid.
-                        return undef unless $cents;
+                        unless ($cents) {
+                            Registry::DAO::UnfinishedChange->settle( $db, $run, $ask->{idempotency_key}, 'nothing_left' );
+                            return undef;
+                        }
                         return $current->refund_async( $db, {
                             amount_cents    => $cents,
                             idempotency_key => $ask->{idempotency_key},
-                            metadata        => { entitlement_id => $ask->{entitlement_id}, payment_id => $current->id },
+                            metadata        => { entitlement_id => $ask->{entitlement_id}, payment_id => $current->id, asked_as => $ask->{idempotency_key} },
                         } )->then( sub ($refund) {
                             # Recorded as Stripe answers, not when its webhook arrives, so a change made before
                             # then counts what was paid so far net of it. One still pending counts too: if it
@@ -342,6 +351,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
                                 $e->record_refund( $db, { amount_cents => $cents, stripe_refund_id => $refund->{id},
                                     payment_id => $current->id } );
                                 $self->_link( $db, $plan, $current, $ask );
+                                Registry::DAO::UnfinishedChange->settle( $db, $run, $ask->{idempotency_key}, 'stripe' );
                                 $tx->commit if $tx;
                             }
                             return $refund;
@@ -350,7 +360,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
             } );
         }
         return $chain->then(
-            sub ($) { $done },
+            sub (@) { $done },
             sub ($error) {
                 $current->record_refund_failure( $db, $error, $failed_key ) if $current;
                 return { %$done, retry => sprintf( "change refund on run %s failed: %s\n", $run->id, "$error" =~ s/\s+\z//r ) };
@@ -410,13 +420,12 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
     # A paid change that cannot be made ($why): the entitlement stays where it
     # was and the fee is kept, but the price difference charged with it is
     # refunded (the platform's fee is kept, as on every refund). Recorded on
-    # the run and put before the admins. The person is told so; a change with
-    # nothing to refund has the driver asked to retry (a seat may free up), and
-    # its last attempt halts the run.
+    # the run and put before the admins, once. The person is told so. It is
+    # never made after that: an admin may have settled it in another way.
     method _needs_admin ( $db, $tx, $run, $data, $payment, $why ) {
         my $change  = $data->{change_hold};
         my $back    = ref $payment ? ( $change->{charge_cents} // 0 ) - ( $change->{fee_cents} // 0 ) : 0;
-        my $told    = "Your change fee is paid, but $why, so your booking has not moved. The tenant has been told and will sort it out with you.";
+        my $told    = _with_the_admins($why);
         my $refund;
         # The booking's own payment, as when the move is made: linked with the refund of the difference (see
         # _refund), or here when there is none.
@@ -440,7 +449,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         if ( $back > 0 ) {
             $told  = sprintf 'Your change could not be made: %s, so your booking has not moved. $%.2f of your payment is being refunded; '
                 . 'the change fee is kept. The tenant has been told and will sort it out with you.', $why, $back / 100;
-            $refund = { made => 0, told => $told, refunds => [ {
+            $refund = { made => 0, decided_at => time, told => $told, refunds => [ {
                 payment_id      => $payment->id,
                 entitlement_id  => $change->{entitlement_id},
                 amount_cents    => $back,
@@ -450,12 +459,10 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         }
         $tx->commit if $tx;
         return $self->_refund( $db, $run, $refund ) if $refund;
-        return {
-            stay   => 1,
-            errors => [$told],
-            retry  => sprintf( "change on run %s is paid but %s: it needs an admin\n", $run->id, $why ),
-        };
+        return $self->_stay($told);
     }
+
+    sub _with_the_admins ($why) { "Your change fee is paid, but $why, so your booking has not moved. The tenant has been told and will sort it out with you." }
 
     method _stay ($why) { return { stay => 1, errors => [$why] } }
 }

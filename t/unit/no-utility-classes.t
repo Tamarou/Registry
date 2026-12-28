@@ -132,6 +132,7 @@ my @MOVED = (
       templates/entitlement-change/done.html.ep
       templates/entitlement-change/hold-target.html.ep
       templates/entitlement-change/pay.html.ep
+      templates/entitlement-decision/_change.html.ep
       templates/entitlement-decision/_errors.html.ep
       templates/entitlement-decision/decide.html.ep
       templates/entitlement-decision/done.html.ep

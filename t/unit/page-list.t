@@ -18,7 +18,7 @@ my @OWN = (
     ) ],
     [ 'Shared pieces that are not pages' => qw(
         admin/domains/_row admin-dashboard/_bulk_allowance entitlement-change/_errors entitlement-change/_outcome
-        entitlement-decision/_errors entitlement-refund/_errors in-studio-booking/_errors
+        entitlement-decision/_change entitlement-decision/_errors entitlement-refund/_errors in-studio-booking/_errors
         tenant-signup/_landing
     ) ],
     [ "The platform's back office" => qw(

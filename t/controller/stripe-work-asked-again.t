@@ -47,9 +47,10 @@ my ( %ANSWERED, %SCHEDULE, @refunds, @reprices );
 
 my sub answer ( $method, $path, $p ) {
     if ( $path eq 'refunds' ) {
-        push @refunds, {%$p};
-        return { id => 're_again_' . @refunds, object => 'refund', amount => $p->{amount}, currency => 'usd',
-            payment_intent => $p->{payment_intent}, status => 'succeeded' };
+        return { object => 'list', data => [ reverse grep { $_->{payment_intent} eq $p->{payment_intent} } @refunds ] } if $method eq 'GET';
+        push @refunds, { id => 're_again_' . ( 1 + @refunds ), object => 'refund', amount => $p->{amount}, currency => 'usd', created => time,
+            payment_intent => $p->{payment_intent}, status => 'succeeded', metadata => { map { /\Ametadata\[(\w+)\]\z/ ? ( $1 => $p->{$_} ) : () } keys %$p } };
+        return $refunds[-1];
     }
     if ( my ($intent) = $path =~ m{\Apayment_intents/(\w[\w-]*)\z} ) {
         my ($amount) = $db->query( 'SELECT amount_cents FROM payments WHERE stripe_payment_intent_id = ?', $intent )->array->@*;
@@ -103,11 +104,11 @@ my $admin = member('admin');
 
 my sub client ($user) {
     my $t = Test::Registry::Mojo->new('Registry');
-    $t->app->log->level('fatal');
+    $t->app->log->level( $ENV{SAY} // 'fatal' );
     authenticate_as( $t, $user );
     return $t;
 }
-$minion->app->log->level('fatal');
+$minion->app->log->level( $ENV{SAY} // 'fatal' );
 
 my sub reload ($run) { return Registry::DAO::WorkflowRun->find( $db, { id => $run->id } ) }
 my sub waits_at ($run) { my $next = reload($run)->next_step($db); return $next ? $next->slug : 'nothing' }
@@ -115,7 +116,7 @@ my sub outcomes_of ( $run, $step ) {
     return [ map { $_->outcome } grep { $_->step eq $step } Registry::DAO::WorkflowRunStep->of_run( $db, $run->id )->@* ];
 }
 my sub alerts_for ($run) {
-    return $db->query( q{SELECT count(*) FROM notifications WHERE user_id = ? AND channel = 'email' AND subject LIKE 'A background task stopped%'
+    return $db->query( q{SELECT count(*) FROM notifications WHERE user_id = ? AND channel = 'email' AND subject LIKE '%it needs you'
         AND metadata->>'workflow_run_id' = ?}, $admin->id, $run->id )->array->[0];
 }
 
@@ -187,6 +188,8 @@ my sub up_to_the_move ( $c, $e = $c->{entitlement}, $to = $c->{to} ) {
     my ($id) = $t->tx->req->url->path =~ m{/entitlement-change/([0-9a-f-]{36})/(?:pay|complete-change)\z} or die 'the walk did not reach the move';
     return ( $t, Registry::DAO::WorkflowRun->find( $db, { id => $id } ) );
 }
+
+my sub lives ( $code, $name ) { my $ok = eval { $code->(); 1 }; return ok( $ok, $name ) || diag $@ }
 
 my $MOVED  = 'Your booking has moved You are booked into the new time you chose.';
 my $REFUND = 'We are still sending your refund of $30.00.';
@@ -263,7 +266,7 @@ subtest 'a refund that never succeeds is put before the admins' => sub {
     $t->post_ok( '/entitlement-change/' . $run->id . '/complete-change' )->status_is(200);
     my ($job) = jobs_of($run)->@*;
     ok $job, 'a job is queued' or return;
-    $job = attempt( $job->{id} ) for 1 .. 3;
+    $job = attempt( $job->{id} ) for 1 .. 10;
     $STRIPE = 'up';
     is $job->{state}, 'failed', 'the job gives up after its last attempt';
     is alerts_for($run), 1, 'and the admins are told, once';
@@ -445,6 +448,261 @@ subtest 'a class booking whose refund fails is asked again' => sub {
     is attempt( $jobs->[0]{id} )->{state}, 'finished', 'a later one finishes';
     is scalar @refunds, $asked + 1, 'with one refund';
     is waits_at($run), 'complete', 'and the run stays on the page that says why';
+};
+
+
+# The change's page is halted: its person sent it, and the job gave up.
+my sub halted_change ( $c = paid_booking() ) {
+    my ( $t, $run ) = up_to_the_move($c);
+    $STRIPE = 'down';
+    $t->post_ok( '/entitlement-change/' . $run->id . '/complete-change' )->status_is(200);
+    my ($job) = jobs_of($run)->@*;
+    attempt( $job->{id} ) for 1 .. 10;
+    $STRIPE = 'up';
+    return ( $t, $run );
+}
+my sub paid_now ($c) { return Registry::DAO::Entitlement->find( $db, { id => moved($c)->[0] // $c->{entitlement}->id } )->paid_cents($db) }
+my sub waiting ($run) { return grep { $_->{state} =~ /active/ } jobs_of($run)->@* }
+
+# The admin opens the change, and presses the button of this choice on the page that is open.
+my sub opened ($run) {
+    my $t = client($admin);
+    $t->get_ok( '/entitlement-decision?change=' . $run->id )->status_is(200);
+    return $t;
+}
+my sub press ( $t, $choice, %also ) {
+    my $input = $t->tx->res->dom->at(qq{input[name="choice"][value="$choice"]}) or return fail "the page offers $choice";
+    my $form  = $input->ancestors('form')->first;
+    return $t->post_ok( $form->attr('action') => form => { ( map { $_->{name} => $_->{value} } $form->find('input[type="hidden"]')->map('attr')->each ), %also } );
+}
+
+# A refund that an admin makes in Stripe, and Stripe's report of it, as its webhook stores it and its run applies it.
+my sub refunded_in_stripe ( $run, $cents = 3000 ) {
+    my $payment = Registry::DAO::Payment->find( $db, { id => reload($run)->data->{change_refund}{refunds}[0]{payment_id} } );
+    push @refunds, { id => 're_hand_' . ( 1 + @refunds ), object => 'refund', amount => $cents, currency => 'usd', created => time,
+        payment_intent => $payment->stripe_payment_intent_id, status => 'succeeded', metadata => {} };
+    return $refunds[-1];
+}
+my sub reported ($refund) {
+    Registry::DAO::Entitlement->take_back( $db, { id => $refund->{id}, amount => $refund->{amount}, payment_intent => $refund->{payment_intent},
+        ended_as => 'refunded', noun => 'refund', asked => $refund->{metadata}{entitlement_id} } );
+}
+
+subtest 'the alert of a halt leads an admin to the change, who has it tried again' => sub {
+    my $c = paid_booking();
+    my ( undef, $run ) = halted_change($c);
+    my $alerts = $db->query( q{SELECT subject, message FROM notifications WHERE user_id = ? AND metadata->>'workflow_run_id' = ?}, $admin->id, $run->id )->hashes;
+    is scalar @$alerts, 1, 'the admin has one alert' or return;
+    is $alerts->[0]{subject}, 'A refund of $30.00 was not made: it needs you', 'which says how much';
+    my $id = $run->id;
+    my $says = qr/Registry could not refund the \$30\.00 it owes\. Stripe could not be reached, or did not answer\. Open https:\S+\/entitlement-decision\?change=\Q$id\E to have Registry try again\..*Do not do both/;
+    like $alerts->[0]{message}, $says, 'why, where to go, and not to do it twice';
+
+    my $t = opened($run);
+    my $name = $c->{person}->name;
+    like text($t), qr/A change Registry could not finish \Q$name\E, /, 'the page says whose booking it is';
+    like text($t), qr/The booking has moved\. What is left: A refund of \$30\.00 on the payment of \$300\.00 \(\S+ in Stripe\)\. Why it stopped: Stripe could not be reached, or did not answer\./,
+        'what is left, and why it stopped';
+    $t->get_ok('/entitlement-decision')->status_is(200)->element_exists( qq{a[href="/entitlement-decision?change=$id"]}, 'and the queue has it' );
+
+    my $two = opened($run);
+    $t = opened($run);
+    my $asked = @refunds;
+    for my $each ( $t, $two ) {
+        press( $each, 'again' )->status_is(302);
+        $each->get_ok( $each->tx->res->headers->location )->content_like(qr/Registry is trying again/);
+    }
+    is scalar waiting($run), 1, 'however often it is pressed, one job waits';
+    is attempt( ( waiting($run) )[0]{id} )->{state}, 'finished', 'which finishes the change';
+    is scalar @refunds, $asked + 1, 'with one refund';
+    ok reload($run)->completed($db), 'and the run is finished';
+    $t = opened($run);
+    is text($t), 'This change is finished There is nothing left to do.', 'the page then says so';
+    $t->element_exists_not( '#workflow-content form', 'and offers nothing' );
+};
+
+subtest 'only an admin of the tenant opens it, asked on each request' => sub {
+    my $c = paid_booking();
+    my ( $theirs, $run ) = halted_change($c);
+    for my $who ( $c->{person}, member('staff') ) {
+        client($who)->get_ok( '/entitlement-decision?change=' . $run->id );
+        my $t = client($who);
+        isnt $t->get_ok( '/entitlement-decision?change=' . $run->id )->tx->res->code, 200, 'not ' . $who->name;
+    }
+    my $was = member('admin');
+    my $t   = client($was);
+    $t->get_ok( '/entitlement-decision?change=' . $run->id )->status_is(200);
+    my $form = $t->tx->res->dom->at('#workflow-content form')->attr('action');
+    $db->query( q{UPDATE registry.tenant_users SET role = 'staff' WHERE user_id = ?}, $was->id );
+    $t->post_ok( $form => form => { change => $run->id, choice => 'again' } );
+    isnt $t->tx->res->code, 302, 'an admin who is none any more is refused on the page that is open';
+    is scalar waiting($run), 0, 'and queues nothing';
+    my $now  = client( member('staff') );
+    $now->post_ok( $form => form => { change => $run->id, choice => 'again' } );
+    is scalar waiting($run), 0, 'nor may somebody else send the form that an admin opened';
+    client($admin)->get_ok('/entitlement-decision?change=00000000-0000-4000-8000-000000000000')->content_like(qr/There is no such change/);
+    client($admin)->get_ok('/entitlement-decision?change=nonsense')->status_is(200)->content_like(qr/There is no such change/);
+};
+
+subtest 'a refund that an admin made by hand is recorded once, whenever Stripe reports it' => sub {
+    for my $order ( 'before', 'after' ) {
+        my $c = paid_booking();
+        my ( undef, $run ) = halted_change($c);
+        my $refund = refunded_in_stripe($run);
+        my $asked  = @refunds;
+        reported($refund) if $order eq 'before';
+        my $t = opened($run);
+        like text($t), qr/Stripe has reported a refund of this amount/, 'the page points at it' if $order eq 'before';
+        press( $t, 'given_back' )->status_is(302);
+        $t->get_ok( $t->tx->res->headers->location )->content_like(qr/The refund is recorded/);
+        reported($refund) if $order eq 'after';
+        is attempt( ( waiting($run) )[0]{id} )->{state}, 'finished', "reported $order: the run goes on";
+        reported($refund);
+        ok reload($run)->completed($db), 'and is finished';
+        is scalar @refunds, $asked, 'Stripe is not asked for a refund';
+        is paid_now($c), 27000, 'and it is counted once';
+    }
+};
+
+subtest 'without a refund at Stripe the admin has to be sure' => sub {
+    for my $case ( [ 'up', qr/Stripe shows no refund of \$30\.00/ ], [ 'down', qr/Stripe could not be asked/ ] ) {
+        my ( $stripe, $says ) = @$case;
+        my $c = paid_booking();
+        my ( undef, $run ) = halted_change($c);
+        my $asked = @refunds;
+        my $t     = opened($run);
+        $STRIPE = $stripe;
+        press( $t, 'given_back' )->status_is(200)->content_like($says)->content_like(qr/I am sure that the family has this money back/);
+        is paid_now($c), 30000, "$stripe: nothing is recorded yet";
+        press( $t, 'given_back', sure => 1 )->status_is(302);
+        $STRIPE = 'up';
+        is paid_now($c), 27000, 'it is once they are sure';
+        if ( $stripe eq 'down' ) {
+            reported( refunded_in_stripe($run) );
+            $asked++;
+            is paid_now($c), 27000, 'and the report of the same refund, later, counts no second one';
+        }
+        attempt( ( waiting($run) )[0]{id} );
+        ok reload($run)->completed($db), 'the run is finished';
+        is scalar @refunds, $asked, 'and Registry refunded nothing';
+    }
+};
+
+subtest 'the two choices exclude each other, and a job at work' => sub {
+    my $c = paid_booking();
+    my ( undef, $run ) = halted_change($c);
+    my ( $first, $second, $third ) = map { opened($run) } 1 .. 3;
+    my $other = Registry::DAO->new( url => $test_db->uri )->db;
+    Registry::DAO::WorkflowRun->take_driver_lock( $other, $run->id );
+    press( $first, $_ )->status_is(200)->content_like(qr/Registry is asking Stripe at this moment/) for qw( again given_back );
+    is scalar waiting($run), 0, 'while a job is at work neither is taken';
+    Registry::DAO::WorkflowRun->release_driver_lock( $other, $run->id );
+
+    press( $second, 'again' )->status_is(302);
+    refunded_in_stripe($run);
+    press( $third, 'given_back' )->status_is(200)->content_like(qr/Registry is trying again by itself/);
+    is paid_now($c), 30000, 'after Try again nobody can say that it was made by hand';
+
+    $c = paid_booking();
+    ( undef, $run ) = halted_change($c);
+    ( $first, $second ) = map { opened($run) } 1 .. 2;
+    refunded_in_stripe($run);
+    press( $first,  'given_back' )->status_is(302);
+    press( $second, 'again' )->status_is(200)->content_like(qr/This change is finished/);
+};
+
+subtest 'instalments offer Try again alone' => sub {
+    my $c = instalment_booking();
+    my ( undef, $run ) = halted_change($c);
+    my $t = opened($run);
+    like text($t), qr/The payments still to come have to be updated in Stripe to the new price/, 'the page says what is left';
+    $t->element_exists_not('input[value="given_back"]');
+    press( $t, 'again' )->status_is(302);
+    attempt( ( waiting($run) )[0]{id} );
+    is_deeply owed($c), [ 10500, 10500 ], 'and they are updated';
+};
+
+subtest 'a refund whose answer was lost is found at Stripe after it has forgotten the key' => sub {
+    my $c = paid_booking();
+    my ( $t, $run ) = up_to_the_move($c);
+    my $asked = @refunds;
+    $STRIPE = 'mute';
+    $t->post_ok( '/entitlement-change/' . $run->id . '/complete-change' )->status_is(200);
+    $STRIPE = 'down';
+    my ($job) = jobs_of($run)->@*;
+    attempt( $job->{id} ) for 1 .. 10;
+    $STRIPE   = 'up';
+    %ANSWERED = ();    # a day later
+    press( opened($run), 'again' );
+    attempt( ( waiting($run) )[0]{id} );
+    is scalar @refunds, $asked + 1, 'there is one refund';
+    ok reload($run)->completed($db), 'and the run is finished';
+    is paid_now($c), 27000, 'with it counted once';
+};
+
+subtest 'loading the posted page again adds no job and no alert' => sub {
+    my $c = paid_booking();
+    my ( $t, $run ) = up_to_the_move($c);
+    my $url = '/entitlement-change/' . $run->id . '/complete-change';
+    $STRIPE = 'down';
+    $t->post_ok($url)->status_is(200) for 1 .. 3;
+    my @jobs = waiting($run);
+    is scalar @jobs, 1, 'one job waits';
+    is $jobs[0]{attempts}, 10, 'with ten attempts';
+    attempt( $jobs[0]{id} ) for 1 .. 10;
+    $STRIPE = 'up';
+    my $asked = @refunds;
+    $t->post_ok($url)->status_is(200) for 1 .. 2;
+    like text($t), qr/\Q$HALTED\E/, 'after the halt the page says who has it now';
+    is scalar waiting($run), 0, 'and nothing is queued by it';
+    is scalar @refunds, $asked, 'nor asked of Stripe, for an admin may be making the refund';
+    is alerts_for($run), 1, 'one halt is one alert';
+};
+
+subtest 'an unfinished change does not stand in the way of another booking' => sub {
+    my $c     = paid_booking();
+    my $other = paid_booking();
+    $db->query( 'UPDATE entitlements SET holder_user_id = ? WHERE id = ?', $c->{person}->id, $other->{entitlement}->id );
+    my ( $t, $run ) = halted_change($c);
+    $t->get_ok( '/entitlement-change?entitlement_id=' . $other->{entitlement}->id )->status_is(200);
+    ok $t->tx->res->dom->at( 'input[name="target_occurrence_id"][value="' . $other->{to}->id . '"]' ), 'its link begins its own change';
+    for my $e ( $c->{entitlement}->id, moved($c)->[0] ) {
+        $t->get_ok("/entitlement-change?entitlement_id=$e")->status_is(200);
+        like text($t), qr/\Q$MOVED $REFUND\E/, 'and the link of the first one shows the unfinished change';
+    }
+};
+
+subtest 'a paid change that the admins must settle keeps saying so, and is never made later' => sub {
+    my $c = paid_booking(1000);
+    my ( $t, $run ) = up_to_the_move($c);
+    my $pay = $run->next_step($db);
+    $run->update_data( $db, { payment_user_id => $c->{person}->id } );
+    my $payment = started_charge( $db, $run, $pay );
+    $payment->mark_completed( $db, $payment->stripe_payment_intent_id );
+    $db->query( 'UPDATE workflow_runs SET latest_step_id = ? WHERE id = ?', $pay->id, $run->id );
+    $db->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE workflow_run_id = ?}, $run->id );
+    my $full = Registry::DAO::Entitlement->grant( $db, { holder_user_id => member('parent')->id, offer_version_id => $run->data->{change_hold}{transfer}{offer_version_id}, payment_plan_id => 'pay',
+        starts_at => 'now', resource_id => $c->{to}->id, units => $c->{to}->free_units($db) } );
+    my $url = '/entitlement-change/' . $run->id . '/complete-change';
+    my $why = 'Your change fee is paid, but the target occurrence is now full, so your booking has not moved. The tenant has been told and will sort it out with you.';
+    $t->post_ok($url)->status_is(302);
+    for ( 1 .. 2 ) { $t->get_ok($url)->status_is(200); is text($t), $why, 'the page says why, with no button' }
+    is scalar jobs_of($run)->@*, 0, 'no job is queued, for there is nothing for it to do';
+    $full->end( $db, 'expired', 'there is room again' );
+    attempt( queued($run) );
+    is_deeply moved($c), [], 'and with room again it is not made behind the admins';
+};
+
+subtest 'the page says what is left of two refunds' => sub {
+    my $c = paid_booking();
+    my ( $t, $run ) = halted_change($c);
+    my $refund = reload($run)->data->{change_refund};
+    my $ask    = $refund->{refunds}[0];
+    $run->update_data( $db, { change_refund => { %$refund, refunds => [ { %$ask, amount_cents => 2000, settled => 'stripe' }, { %$ask, amount_cents => 1000 } ] } } );
+    $t->get_ok( '/entitlement-change/' . $run->id . '/complete-change' );
+    like text($t), qr/We are still sending your refund of \$10\.00\./, 'the ten dollars, not the thirty';
+    $run->update_data( $db, { change_refund => { %$refund, refunds => 'x' } } );
+    lives( sub { Registry::DAO::WorkflowSteps::ChooseChangeTarget->outstanding( $db, Registry::DAO::Entitlement->find( $db, { id => moved($c)->[0] } ) ) }, 'and a run whose refunds are no list breaks nothing' );
 };
 
 done_testing;

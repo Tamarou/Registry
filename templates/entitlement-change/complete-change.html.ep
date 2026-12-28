@@ -27,6 +27,9 @@
 % unless (@{ stash('errors') // [] }) {
 <section class="card">
   <p><%= $not_moved %></p>
+  % if ((stash('still_to_do') // {})->{was_told}) {
+  <p>This is taking longer than it should. The tenant has been told and will finish it for you.</p>
+  % }
 </section>
 % }
 % } else {

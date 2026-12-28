@@ -8,6 +8,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
     use Mojo::Promise ();
     use Registry::FormNote;
     use Registry::Refusal;
+    use Registry::Job::ContinueWorkflowRun;
     use Registry::Utility::BaseDomain ();
 
     method workflow ( $slug = $self->param('workflow') ) {
@@ -128,7 +129,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # as already provisioned and hand the run someone else's tenant.
         # change_hold, change_entitlement_id, change_destination_id and change_targets are what the
         # change steps decide; the charge reads change_hold.charge_cents as the amount owed. change_outcome
-        # is what decide worked out, and change_refund what complete-change asks Stripe to give back.
+        # is what decide worked out, and change_refund and change_resettle what complete-change asks of Stripe.
         # change_needs_admin marks a paid change an admin must settle.
         # refund_entitlement_id is the booking a refund is asked of; only the
         # refund chooser writes it, once the booking is the asker's. The refund's
@@ -157,7 +158,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # The base step returns what it was sent, so a posted one would speak for it. _page_note is the signed note in the form of a page (see _note_sent).
         for my $key ( keys %$data ) {
             delete $data->{$key}
-                if $key =~ /\A(?:user|user_id|payment_user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|change_approved|change_declined|change_refused|decision_state|decision_run_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome|waitlist_entry_id|offered_line|checkout_requeued|subscription|setup_intent_id|payment_method_id|payment_attempts|redirect|stay|next_step|errors|field_errors|_validation_errors|template_data|step_outcome|_page_note)(?:\[|\z)/;
+                if $key =~ /\A(?:user|user_id|payment_user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_resettle|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|change_approved|change_declined|change_refused|decision_state|decision_run_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome|waitlist_entry_id|offered_line|checkout_requeued|subscription|setup_intent_id|payment_method_id|payment_attempts|redirect|stay|next_step|errors|field_errors|_validation_errors|template_data|step_outcome|_page_note)(?:\[|\z)/;
         }
 
         # Mojolicious fills remote_address from X-Forwarded-For only in
@@ -335,12 +336,10 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
 
         # Check session for an existing run ID
         my $run_id = $self->session->{$session_key};
-        if ($run_id) {
-            my ($run) = $dao->find(WorkflowRun => { id => $run_id });
-            if ($run && $run->resumable($dao->db) && $self->_may_act_on($run)) {
-                return $run;
-            }
-        }
+        my ($had)  = $run_id ? $dao->find( WorkflowRun => { id => $run_id } ) : ();
+        my $first  = $workflow->first_step( $dao->db );
+        my $run_on = $first ? $first->run_to_resume( $dao->db, $had, $self->req->params->to_hash ) : $had;
+        return $run_on if $run_on && $run_on->resumable( $dao->db ) && $self->_may_act_on($run_on);
 
         # Create a new run and store in session
         my $run = $self->new_run($workflow);
@@ -695,14 +694,13 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
     }
 
     # Queues the run's driver (Job::ContinueWorkflowRun) to carry it on with
-    # nobody present, with the attempts the Connect webhook gives it. A queue
+    # nobody present; one job waits per run. A queue
     # that refuses is logged and put before the tenant's admins.
     method _drive_later ( $run, $what = 'checkout' ) {
         # The tenant being served: the run is one of its own, whatever its data says.
         my $slug = $self->tenant // 'registry';
         try {
-            $self->app->minion->enqueue( continue_workflow_run =>
-                [ { tenant => $slug, run_id => $run->id } ], { attempts => 3 } );
+            Registry::Job::ContinueWorkflowRun->enqueue( $self->app->minion, $slug, $run->id, now => $what eq 'decision' );
         }
         catch ($e) {
             $self->app->log->error( 'Workflow: could not queue continue_workflow_run for run '

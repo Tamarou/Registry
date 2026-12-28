@@ -69,6 +69,7 @@ my $REFUND_DIES  = 0;               # Stripe is unreachable
 my %STRIPE_REFUNDED;
 {
     no warnings 'redefine';
+    *Registry::Service::Stripe::list_refunds_async = sub ( $s, $p ) { Mojo::Promise->resolve( { data => [] } ) };
     *Registry::Service::Stripe::retrieve_payment_intent_async = sub ( $s, $id, $p = {} ) {
         my ($amount) = $studio->query( 'SELECT amount_cents FROM payments WHERE stripe_payment_intent_id = ?', $id )->array->@*;
         Mojo::Promise->resolve( { id => $id, object => 'payment_intent', latest_charge => {

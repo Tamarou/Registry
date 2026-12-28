@@ -503,7 +503,7 @@ run where the first left it.
 
 When a step dies, the job records on the run, under the server-owned key
 `__driver`, `{ step, attempt, error, at }`, and fails, and Minion retries it
-(enqueue it with `attempts => 3`). The last failed attempt also records
+(queue it with `Registry::Job::ContinueWorkflowRun->enqueue`: ten attempts, and one job waiting per run). The last failed attempt also records
 `state => 'halted'`. A drive that ends without dying clears `__driver`. Clients
 cannot write `__driver`: the workflow controller strips it from every form.
 
@@ -521,6 +521,10 @@ rather than moving the money again.
 To resume a halted run, an admin fixes what `__driver.error` names, then
 enqueues `continue_workflow_run` again with the same arguments. The driver
 starts at the halted step, not the first one.
+
+A step with `stopped_alert` words the alert of its halt itself. `CompleteChange` does: its alert leads an admin to
+`/entitlement-decision?change=<run id>`, where they have it tried again or say that they made the refund by hand
+(`Registry::DAO::UnfinishedChange`).
 
 The `attendance_check` sweep (`lib/Registry/Job/AttendanceCheck.pm`) uses the
 same driver in-process: each check starts an `attendance-check` run in the
