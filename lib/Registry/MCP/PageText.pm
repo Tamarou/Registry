@@ -425,7 +425,7 @@ sub _options ( $page, $node, $is_disabled = 0, $is_private = 0 ) {
 # The <label> elements of a control: those that name it, and the one around it.
 sub _labels ( $page, $control ) {
     my $id       = $control->{attr}{id} // '';
-    my $is_first = length $id && $page->{id}{$id} == $control->{node};    # of the elements with this id
+    my $is_first = length $id && ( $page->{id}{$id} // 0 ) == $control->{node};    # of the elements with this id
     my $around   = $control->{label};
     return (
         $is_first                             ? @{ $page->{label}{$id} // [] } : (),

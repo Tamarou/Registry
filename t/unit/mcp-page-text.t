@@ -10,6 +10,9 @@ use Test::More;
 use Test::Registry::CpuTime qw(least_cpu_time);
 use Registry::MCP::PageText;
 
+my @warnings;
+local $SIG{__WARN__} = sub { push @warnings, @_ };
+
 binmode Test::More->builder->$_, ':encoding(UTF-8)' for qw( output failure_output todo_output );
 
 my $ACTION  = '/session-setup/run-1/sessions';
@@ -171,6 +174,7 @@ subtest 'a value that is private is withheld' => sub {
 
     my %lost = (
         'an input'             => '<input name="a" value="ZOE" data-private>',
+        'one with an id'       => '<input id="q" name="a" value="ZOE" data-private>',
         'an input further in'  => '<p data-private>x<div><label>ZOE <input name="a" value="ZOE"></label></div></p>',
         'a hidden one'         => '<div data-private><input type="hidden" name="a" value="ZOE"></div>',
         'a select'             => '<div data-private><select name="a"><option>ZOE</select></div>',
@@ -495,6 +499,8 @@ subtest 'a hostile size costs no more than its length' => sub {
         ok length( $read->{text} ) <= 2 * length( $page{$what} ), 'and the text is at most twice as long';
     }
 };
+
+is_deeply \@warnings, [], 'and nothing is warned of';
 
 # Everything that was read, as one text to search.
 sub explain_all ($page) { return join '', explain $page }
