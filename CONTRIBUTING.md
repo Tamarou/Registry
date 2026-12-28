@@ -225,6 +225,7 @@ Architecture decisions are recorded in `docs/decisions/`. A decision is accepted
 - [Page rendering plan assessment](docs/assessments/page-rendering.md): step 3 of the Markdown pages design, accepted 2026-12-25.
 - [Page editor plan assessment](docs/assessments/page-editor.md): step 4 of the Markdown pages design, accepted 2026-12-27.
 - [Templates from files plan assessment](docs/assessments/templates-from-files.md): step 9 of the Markdown pages design, brought forward, accepted 2026-12-26.
+- [Connector plan assessment](docs/assessments/connector-runs-workflows.md): the Claude connector reads and runs workflows (#576), four milestones, accepted 2026-12-28.
 
 ## Development Workflow
 
