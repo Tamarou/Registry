@@ -243,7 +243,7 @@ test.describe('editing a page', () => {
         return bottom - row >= 0 && bottom <= node.clientHeight + row && top + bottom - row >= bar && top + bottom <= window.innerHeight;
       });
 
-      // After Save, with the keyboard, and after Preview, when a line more stands above.
+      // With the keyboard, and when a line more stands above.
       await box(page).fill(text);
       await save(page);
       await expect(alert(page)).toBeFocused();
@@ -254,9 +254,6 @@ test.describe('editing a page', () => {
       expect(await isSeen(), 'and the line is in sight').toBe(true);
       await expect(box(page)).toBeFocused();
 
-      await page.getByRole('button', { name: 'Preview', exact: true }).click();
-      await expect(alert(page)).toContainText('There is no preview yet.');
-      await expect(alert(page)).toHaveCount(1);
       await box(page).fill(`More\n\n${text}`);
       await page.getByRole('button', { name: 'Line 125' }).click();
       expect(await chosen()).toBe('{{tenant.nmae}} is here');

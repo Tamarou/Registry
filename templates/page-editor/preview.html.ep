@@ -20,9 +20,8 @@
 </head>
 <body data-layout="app">
     <main class="shell-main stack">
-        % my $errors = $told->{errors};
-        <div class="alert alert-error" role="alert"<% if ($errors) { %> data-mistakes<% } %>>
-            % if ($errors) {
+        <div class="alert alert-error" role="alert">
+            % if ( my $errors = $told->{errors} ) {
             <p>There is no preview yet.</p>
             %= include 'page-editor/_errors', errors => $errors
             % } else {

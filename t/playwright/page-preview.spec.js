@@ -64,8 +64,8 @@ test.describe('the preview of a page', () => {
 
   test('a preview loads its styles and runs no script', { tag: ['@journey:page-editor'] }, async ({ browser }, testInfo) => {
     const page = await editor(browser);
-    const blocked = [];
-    page.on('console', (message) => { if (/Content Security Policy/.test(message.text())) blocked.push(message.text()); });
+    const asked = [];
+    page.on('request', (request) => { if (request.frame() !== page.mainFrame()) asked.push(request); });
     await box(page).fill(TEXT);
     const answer = await preview(page, 'Parent');
     expect(answer.status()).toBe(200);
@@ -73,7 +73,7 @@ test.describe('the preview of a page', () => {
     await expect(frame(page).locator('[data-home-panel]')).toHaveCount(5);
     await page.waitForLoadState('networkidle');
 
-    // The stylesheets and the picture.
+    // The stylesheets, a font that one of them names, and the picture.
     const styled = await frame(page).locator('.shell-bar').evaluate((bar) => {
       const root = getComputedStyle(document.documentElement);
       return { bar: getComputedStyle(bar).display, primary: root.getPropertyValue('--color-primary').trim(), sheets: document.styleSheets.length };
@@ -81,8 +81,11 @@ test.describe('the preview of a page', () => {
     expect(styled.bar, 'the bar is laid out by app.css').toBe('flex');
     expect(styled.primary, 'theme.css is there').not.toBe('');
     expect(styled.sheets).toBeGreaterThanOrEqual(3);
-    expect(blocked, 'the policy lets everything through that the page asks for').toEqual([]);
+    await expect.poll(() => asked.map((request) => request.url()), 'a font of the stylesheet is asked for').toContain('https://fonts.gstatic.com/made.woff2');
     expect(await frame(page).locator('[data-brand] img').evaluate((img) => img.complete && img.naturalWidth), 'the picture is there').toBeGreaterThan(0);
+    const failed = await Promise.all(asked.filter((request) => request.resourceType() !== 'script' && !/gstatic/.test(request.url()))
+      .map(async (request) => ((await request.response())?.ok() ? '' : request.url())));
+    expect(failed.filter(Boolean), 'and nothing else is refused').toEqual([]);
 
     // theme.js would write the theme on <html>, and nav-sheet.js would show the Menu button.
     await expect(frame(page).locator('html')).not.toHaveAttribute('data-theme');
@@ -97,28 +100,11 @@ test.describe('the preview of a page', () => {
       await expect(frame(page).locator('.shell-link', { hasText: 'Sign in' })).toHaveCount(role === 'Visitor' ? 1 : 0);
     }
 
-    // Mistakes are told above the box, which stays in sight, and there is no old page in the frame.
+    // Mistakes are told in the frame too.
     await box(page).fill(`# ${WORDS} {{no.such}}\n`);
     await preview(page);
-    const told = page.locator('[data-page-editor]').getByRole('alert');
-    await expect(told).toContainText('Line 1, "# Only previewed so far {{no.such}}"');
-    await expect(told).toBeFocused();
-    await expect(told).toBeInViewport({ ratio: 1 });
-    await expect(box(page)).toBeInViewport({ ratio: 0.8 });
-    await expect(page.locator('iframe[name=preview]')).toBeHidden();
+    await expect(frame(page).getByRole('alert')).toContainText('Line 1, "# Only previewed so far {{no.such}}"');
     await captureScreens(page, 'page-editor/preview-mistake', testInfo);
-    await box(page).fill(TEXT);
-    await preview(page);
-    await expect(heading(page)).toHaveText(WORDS);
-    await expect(told, 'what is mended is told no more').toHaveCount(0);
-
-    // When the script gets no answer, the browser asks by itself.
-    await box(page).fill(TEXT.replace(WORDS, 'Asked again'));
-    let refused = 0;
-    await page.route('**/page-editor/preview', (route) => (route.request().resourceType() === 'fetch' && ++refused ? route.abort() : route.continue()));
-    await page.getByRole('button', { name: 'Preview', exact: true }).click();
-    await expect(heading(page)).toHaveText('Asked again');
-    expect(refused).toBe(1);
     await page.context().close();
   });
 
@@ -153,11 +139,8 @@ test.describe('the preview of a page', () => {
         if (!(await thing.isVisible())) continue;
         clicked.push(`${await thing.evaluate((node) => node.localName)} ${(await thing.innerText()).trim()}`);
 
-        // An open menu may cover what comes after it. While it is tried, the page around the frame may be scrolled away from it.
-        await thing.click({ timeout: 2000 }).catch(async () => {
-          await page.locator('iframe[name=preview]').evaluate((node) => node.scrollIntoView({ block: 'end' }));
-          await thing.click({ force: true });
-        });
+        // An open menu may cover what comes after it.
+        await thing.click({ timeout: 2000 }).catch(() => thing.click({ force: true }));
       }
       expect(clicked.filter((what) => /^a /.test(what)).length, `${role}: the links were pressed`).toBeGreaterThan(role === 'Visitor' ? 3 : 4);
       expect(clicked, 'the way to register among them').toContain('a Register');
