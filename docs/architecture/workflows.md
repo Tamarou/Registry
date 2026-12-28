@@ -433,9 +433,15 @@ The outcome is the first of these that is true:
 1. The step died, or its promise was rejected: `failed`.
 2. The step returned `step_outcome`: that, which is `refused` or `stayed`.
 3. It returned `errors` or `_validation_errors`, or `template_data` with a filled `errors`: `refused`.
-4. It answered `stay` (or `redirect`, or itself as `next_step`): `stayed`, also when the run stood on it already.
+4. It answered `stay`, or `retry` (or `redirect`, or itself as `next_step`): `stayed`, also when the run stood on it already.
 5. The run now stands on the step: `moved`.
 6. Otherwise `stayed`: the run was moved on by somebody else while the step worked.
+
+A step that did its part but could not finish its work at Stripe returns `retry => "why"`. What else it gave is saved, the
+run stays on it, and `process` returns `retry` to its caller: the controller queues `continue_workflow_run`, and an attempt
+of that job fails, so that Minion makes another. With `errors` it is a refusal, of which nothing is saved, and `retry` is
+returned all the same. The step is processed again from the start, so whatever it asks of Stripe has an idempotency key.
+`revise` has no retry: a step that needs one must not be named by `revises`.
 
 A step whose page shows a refusal in any other way than `errors` returns `step_outcome => 'refused'`, as `SignupPlace`
 and `PageEditor` do. No form can send that name, no run stores it, and a step that returns another word dies.

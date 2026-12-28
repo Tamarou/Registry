@@ -381,17 +381,21 @@ subtest 'an update Stripe refuses leaves the rows as Stripe has them, and is ask
         };
         my $held = $run->process( $studio, step('hold-target'), {} );
         die "hold refused: @{ $held->{errors} }" if $held->{errors};
-        # The step's own answer, which the driver reads: a run's process keeps only what is data.
-        $done = settle( step('complete-change')->process( $studio, {}, reload($run) ) );
+        # Through the run, as the driver does it.
+        $run  = reload($run);
+        $done = settle( $run->process( $studio, step('complete-change'), {} ) );
     }
     like $done->{retry}, qr/resettle on run \Q@{[ $run->id ]}\E failed/, 'the driver is asked to retry';
     is_deeply owed($c), [ 9000, 9000 ], 'and the rows still hold what Stripe will charge';
     is moved_to($c)->state, 'active', 'though the place has moved';
+    ok !reload($run)->completed($studio), 'and the run is not finished';
     @updates = ();
-    my $again = settle( step('complete-change')->process( $studio, {}, reload($run) ) );
+    $run = reload($run);
+    my $again = settle( $run->process( $studio, step('complete-change'), {} ) );
     ok !$again->{retry} && !$again->{errors}, 'the next return settles' or diag explain $again;
     is_deeply owed($c), [ 10500, 10500 ], 'the rows follow once Stripe has the update';
     is scalar @updates, 1, 'which is asked once';
+    ok reload($run)->completed($studio), 'and the run is finished';
     my $final = settle( reload($run)->process( $studio, step('complete-change'), {} ) );
     is_deeply owed($c), [ 10500, 10500 ], 'a further return settles nothing twice';
     is scalar @updates, 1, 'and asks nothing';

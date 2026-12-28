@@ -22,6 +22,42 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
 
     method nothing_to_ask ( $db, $run ) { Registry::DAO::WorkflowSteps::ChooseChangeTarget->called_off( $run->data ) }
 
+    # Whether a change that made $entitlement what it is still has Stripe work to do: its refund, or the new
+    # amounts of the instalments. Until then what was paid and what is owed are the old figures, and a
+    # second change would give the same difference back again.
+    # shortcut: it reads the runs that stand just before this step; index workflow_runs.latest_step_id if that grows slow.
+    sub unfinished_for ( $class, $db, $entitlement ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{
+            SELECT 1 FROM workflow_steps s JOIN workflow_runs r ON r.latest_step_id = s.depends_on
+             WHERE s.class = ?
+               AND ( r.data->'change_resettle'->>'entitlement_id' = ANY(?)
+                  OR r.data->'change_refund'->>'made' = '1'
+                     AND EXISTS ( SELECT 1 FROM jsonb_array_elements(r.data->'change_refund'->'refunds') f
+                                   WHERE f->>'entitlement_id' = ANY(?) ) )
+             LIMIT 1 }, $class, ( [ map { $_->id } $entitlement->chain($db)->@* ] ) x 2 )->rows ? 1 : 0;
+    }
+
+    # What the page says of a change: moved, or not and why, and what is still to be done at Stripe. All of
+    # it is read from the run, so the page is right whenever it is loaded.
+    method prepare_template_data ( $db, $run, $params = {} ) {
+        my $data   = $run->data;
+        my $latest = $run->latest_step($db);
+        my $is_over = $run->completed($db) || $latest && $latest->id eq $self->id;
+        my ( $refund, $resettle ) = map { ref $data->{$_} eq 'HASH' ? $data->{$_} : undef } qw( change_refund change_resettle );
+        my $is_off   = Registry::DAO::WorkflowSteps::ChooseChangeTarget->called_off($data);
+        my $is_moved = !$is_off && ( $is_over || $resettle || $refund && $refund->{made} );
+        return { %$data,
+            has_moved    => $is_moved,
+            not_moved    => !$is_off && $refund && !$refund->{made} ? _told($refund) : undef,
+            still_to_do  => $is_moved && !$is_over ? {
+                refund_cents => $refund ? List::Util::sum0( map { $_->{amount_cents} } $refund->{refunds}->@* ) : 0,
+                instalments  => $resettle && !$resettle->{done},
+                was_told     => ( $data->{__driver} // {} )->{state} ? 1 : 0,
+            } : undef,
+        };
+    }
+
     method process ( $db, $form_data, $run = undef ) {
         $db = $db->db if $db isa Registry::DAO;
         # A change that did not happen takes no payment; one that completed anyway is refunded (and the run
@@ -268,14 +304,18 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         return $self->_refund( $db, $run, $refund );
     }
 
+    # Why the change was not made and what of its payment comes back, in the person's words.
+    sub _told ($refund) {
+        return $refund->{told} // sprintf 'Your change could not be made: %s, so your booking has not moved. Your payment of $%.2f is being refunded in full.',
+            $refund->{why}, $refund->{refunds}[0]{amount_cents} / 100;
+    }
+
     # Asks Stripe for each refund recorded on the run, one after another, under its key, so the
     # driver's retries and the person's return ask it once. A failure is recorded on its
     # payment and handed to the driver to retry; its last attempt puts the run before the admins.
     method _refund ( $db, $run, $refund ) {
         my $plan = $refund;
-        my $done = $refund->{made} ? {} : $refund->{told} ? $self->_stay( $refund->{told} ) : $self->_stay(
-            sprintf 'Your change could not be made: %s, so your booking has not moved. Your payment of $%.2f is being refunded in full.',
-            $refund->{why}, $refund->{refunds}[0]{amount_cents} / 100 );
+        my $done = $refund->{made} ? {} : $self->_stay( _told($refund) );
         my ( $current, $failed_key );
         my $chain = Mojo::Promise->resolve;
         for my $ask ( $refund->{refunds}->@* ) {

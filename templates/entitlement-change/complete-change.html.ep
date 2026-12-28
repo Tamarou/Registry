@@ -1,10 +1,35 @@
 %# ABOUTME: entitlement-change step: the person confirms the move onto the held occurrence.
-%# ABOUTME: CompleteChange moves it once any fee is paid; a paid change it cannot make is explained, never an error page.
+%# ABOUTME: Once it is made, says so and what Stripe still has to do; a paid change that cannot be made is explained, never an error page.
 % extends 'layouts/workflow';
-% title 'Confirm your change';
 % my $change = stash('change_hold') // {};
+% my $not_moved = stash('not_moved');
+% my $is_off = stash('change_refused') || defined stash('change_declined');
+% title stash('has_moved') ? 'Booking changed' : $not_moved || $is_off ? 'Booking not changed' : 'Confirm your change';
 %= include 'entitlement-change/_errors'
 
+% if (stash('has_moved') || $is_off) {
+<section class="card">
+  %= include 'entitlement-change/_outcome'
+  % if (my $left = stash('still_to_do')) {
+  % if ($left->{refund_cents}) {
+  <p>We are still sending your refund of $<%= sprintf '%.2f', $left->{refund_cents} / 100 %>.</p>
+  % }
+  % if ($left->{instalments}) {
+  <p>We are still updating the payments you have left to match your new booking.</p>
+  % }
+  % if ($left->{was_told}) {
+  <p>This is taking longer than it should. The tenant has been told and will finish it for you.</p>
+  % }
+  <p>You do not need to do anything, or pay again.</p>
+  % }
+</section>
+% } elsif ($not_moved) {
+% unless (@{ stash('errors') // [] }) {
+<section class="card">
+  <p><%= $not_moved %></p>
+</section>
+% }
+% } else {
 <section class="card">
   % if ($change->{charge_cents}) {
   <p>You have paid $<%= sprintf '%.2f', $change->{charge_cents} / 100 %> for this change.</p>
@@ -21,3 +46,4 @@
     <button type="submit" class="btn btn-primary">Move my booking</button>
   </div>
 </form>
+% }

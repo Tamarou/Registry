@@ -299,8 +299,10 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         # Detect both explicit `stay => 1`, a redirect signal (step requests an
         # external redirect without advancing the workflow pointer), and the older
         # convention of returning `next_step => $self->id` (step wants to
-        # re-render itself).
+        # re-render itself). A step that asks to be tried again (retry) stays
+        # too, or the run would go on without what is left of its work.
         my $wants_stay = $step_result->{stay}
+            || $step_result->{retry}
             || $step_result->{redirect}
             || (defined $step_result->{next_step} && $step_result->{next_step} eq $step->id);
 
@@ -336,6 +338,9 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
                 if ($step_result->{template_data} || $step_result->{data});
             $stay_result{errors} = $step_result->{errors}
                 if $step_result->{errors};
+            # Whoever called sees to it: the driver's attempt fails, the controller queues a driver.
+            $stay_result{retry} = $step_result->{retry}
+                if $step_result->{retry};
             return \%stay_result;
         }
 
