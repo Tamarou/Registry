@@ -289,15 +289,17 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         return $self->_render_asked_step( $run, $step, $errors, $self->req->params->to_hash );
     }
 
-    # The step that the address names, with these errors. %also is what its template is given besides.
+    # The step that the address names, with these errors. %also is what its template is given besides, and
+    # typed => what was typed there, which the page then shows again.
     method _render_asked_step ( $run, $step, $errors, $params = {}, %also ) {
+        my $typed = delete $also{typed};
         my $dao = $self->dao;
         my $data_json = Mojo::JSON::encode_json($run->data || {});
         my $errors_json = Mojo::JSON::encode_json($errors);
 
         # Get workflow progress data
         my $workflow_progress = $self->_get_workflow_progress($run, $step);
-        my $template_data = $self->runner->page_data( $step, $run, $params );
+        my $template_data = $typed ? $self->runner->page_data_typed( $step, $run, $typed ) : $self->runner->page_data( $step, $run, $params );
         # A step answers _not_found for a request it has nothing for (an unknown section).
         return $self->reply->not_found if delete $template_data->{_not_found};
         $self->runner->drive_waiting($template_data);
@@ -404,6 +406,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                         # Read again, because what the step wrote before it refused was undone.
                         return $self->_render_refusal( $self->run, $asked, $page, $refused );
                     }
+                    return $self->_render_asked_step( $self->run, $asked, $refused->{errors}, {}, typed => $refused->{typed} ) if $refused->{typed};
                     $self->flash( validation_errors => $refused->{_validation_errors} || $refused->{errors} );
                     $show = $posted;
                 }
@@ -486,6 +489,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             if ( my $page = $self->_page_posted_from ) {
                 return $self->_render_refusal( $run, $step, $page, $result );
             }
+            return $self->_render_asked_step( $run, $step, $validation_errors, {}, typed => $result->{typed} ) if $result->{typed};
 
             if ($self->is_htmx_request) {
                 # HTMX: re-render current step (a fragment) with errors
@@ -691,33 +695,11 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
 
         require Registry::DAO::Tenant;
 
-        my ( $slug, $status, $text );
-
-        if ( defined $typed && length $typed ) {
-            # Their own choosing, normalised rather than rejected: somebody
-            # typing "Clay Studio" into a subdomain box means clay_studio, and
-            # refusing it would be pedantry.
-            $slug = Registry::DAO::Tenant->slug_for_name($typed);
-
-            if ( Registry::DAO::Tenant->slug_is_reserved($slug) ) {
-                ( $status, $text ) = ( 'unavailable', 'Reserved -- please choose another' );
-            }
-            elsif ( Registry::DAO::Tenant->slug_exists( $db, $slug ) ) {
-                # Named, not suffixed. An applicant who asked for `clay` is told
-                # `clay` is gone, so they can pick `clay_pots` themselves rather
-                # than discovering `clay_1` on the confirmation page.
-                ( $status, $text ) = ( 'unavailable', 'Already taken -- please choose another' );
-            }
-            else {
-                ( $status, $text ) = ( 'available', 'Available' );
-            }
-        }
-        else {
-            # Derived from the name, suffixed to something free, as before. The
-            # applicant did not choose it, so there is nothing to refuse.
-            $slug = $self->_generate_subdomain_slug( $db, $name );
-            ( $status, $text ) = ( 'available', 'Available' );
-        }
+        # The same slug, and the same words, as when the tenant is made. An applicant who asked for `clay` is
+        # told that `clay` is gone, so they can pick `clay_pots` themselves; one derived from the name is
+        # suffixed to something free, because they did not choose it.
+        my $slug = Registry::DAO::Tenant->slug_for_signup( $db, trim( $typed // '' ), $name // '' );
+        my $why  = Registry::DAO::Tenant->slug_refused( $db, $slug );
 
         return $self->render(
             inline => '<span class="subdomain-slug <%= $status_class %>"><%= $slug %></span>.<%= $base_domain %>'
@@ -728,9 +710,9 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             format       => 'html',
             base_domain  => $base,
             slug         => $slug,
-            status_class => $status,
-            status_text  => $text,
-            icon         => $status eq 'available' ? 'OK' : 'X',
+            status_class => $why ? 'unavailable' : 'available',
+            status_text  => $why ? "$why You can type another one below." : 'Available',
+            icon         => $why ? 'X' : 'OK',
         );
     }
 
@@ -817,15 +799,6 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         $name =~ s/-/ /g;
         $name =~ s/\b(\w)/\u$1/g;  # Title case
         return $name;
-    }
-    
-    # The preview an applicant is shown must be the slug they will actually get,
-    # so the derivation is Tenant's and this only adds the availability suffix.
-    # It used to have its own copy that joined with hyphens and stripped
-    # punctuation, while provisioning replaced whitespace and nothing else.
-    method _generate_subdomain_slug($db, $name) {
-        require Registry::DAO::Tenant;
-        return Registry::DAO::Tenant->available_slug_for_name($db, $name);
     }
     
     method start_continuation {

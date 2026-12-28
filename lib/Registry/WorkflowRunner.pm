@@ -175,6 +175,13 @@ class Registry::WorkflowRunner :strict(params) {
         return \%data;
     }
 
+    # The same for a page that was refused and shows what was typed: $typed takes the place of what the run has.
+    method page_data_typed ( $step, $run, $typed ) {
+        my %data = ( $self->page_data( $step, $run )->%*, %$typed );
+        delete @data{@DIRECTIONS};
+        return \%data;
+    }
+
     # The note in the form that was sent, whose fields are $sent, or undef unless it was made for a form of this page in this run.
     method note_sent ( $run, $page, $sent ) {
         my $note = Registry::FormNote->open( $app->secrets->[0], $sent->{_page_note} ) // return undef;

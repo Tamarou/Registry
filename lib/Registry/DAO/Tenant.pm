@@ -97,7 +97,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     # Derive a slug from an organisation name. The single place that does this.
     #
     # There used to be three, and they disagreed: the profile page's live
-    # preview and Workflows::_generate_subdomain_slug both stripped punctuation
+    # preview and the check behind it both stripped punctuation
     # and joined with hyphens, while provision only replaced whitespace. So
     # "Clay & Kiln Studio" was previewed as clay-kiln-studio, told the applicant
     # it was Available, and then provisioned as clay_&_kiln_studio -- a schema
@@ -137,6 +137,22 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             last if ++$n > 999;
         }
         return $slug;
+    }
+
+    # The slug of a signup: from the web address that was typed, or else derived from the name.
+    sub slug_for_signup ( $class, $db, $typed, $name ) {
+        return length $typed ? $class->slug_for_name($typed) : $class->available_slug_for_name( $db, $name );
+    }
+
+    # Why nobody can have this slug as a web address, or undef. No request reaches a tenant whose slug begins with a digit.
+    sub slug_misshapen ( $class, $slug ) {
+        return $slug =~ /\A[a-z]/ ? undef : "A web address must begin with a letter, and '$slug' does not.";
+    }
+
+    # Why a signup cannot have it, or undef.
+    sub slug_refused ( $class, $db, $slug ) {
+        return "'$slug' is reserved for the platform." if $class->slug_is_reserved($slug);
+        return $class->slug_misshapen($slug) // ( $class->slug_exists( $db, $slug ) ? "'$slug' is already taken." : undef );
     }
 
     # create does NOT normalise a supplied slug, deliberately. Rewriting a value

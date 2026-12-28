@@ -6,6 +6,13 @@
 % stash description => "Tell us about your organization. This creates your subdomain and public program page.";
 
 <section data-component="container">
+    % if (my @errors = @{ stash('errors') // [] }) {
+        <div class="alert alert-error" role="alert">
+            % for my $error (@errors) {
+                <p><%= $error %></p>
+            % }
+        </div>
+    % }
 
   <form method="POST" action="<%= $action %>" data-multistep="true">
 

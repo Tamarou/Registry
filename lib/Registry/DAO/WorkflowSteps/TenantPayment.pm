@@ -197,27 +197,14 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
     # Its web address. One the applicant typed is their choosing, and wins over one derived from the name. It is
     # normalised rather than taken verbatim, because the box accepts "Clay Studio" and a slug is a schema name (#443).
     # The review page shows these two, and they are what is made.
-    method _address ( $db, $data ) {
-        my $typed = _text( $data->{subdomain} ) || _text( $data->{slug} );
-        return length $typed ? Registry::DAO::Tenant->slug_for_name($typed) : Registry::DAO::Tenant->available_slug_for_name( $db, $self->_name($data) );
-    }
+    method _address ( $db, $data ) { return Registry::DAO::Tenant->slug_for_signup( $db, $self->_address_typed($data), $self->_name($data) ) }
+    method _address_typed ($data) { return ( grep { length } map { _text( $data->{$_} ) } qw( subdomain slug ) )[0] // '' }
 
     # Why the applicant cannot have the address that would be used, or undef. A derived one is
     # suffixed to something free, so only its shape can be wrong.
     method _subdomain_unavailable ( $db, $run ) {
-        my $slug = $self->_address( $db, $run->data || {} );
-
-        return "'$slug' is reserved for the platform. Please choose another web address."
-            if Registry::DAO::Tenant->slug_is_reserved($slug);
-
-        # No request reaches a tenant whose address begins with a digit.
-        return "'$slug' cannot be a web address, which begins with a letter. Please choose another."
-            unless $slug =~ /\A[a-z]/;
-
-        return "'$slug' is already taken. Please choose another web address."
-            if Registry::DAO::Tenant->slug_exists( $db, $slug );
-
-        return undef;
+        my $why = Registry::DAO::Tenant->slug_refused( $db, $self->_address( $db, $run->data || {} ) ) // return undef;
+        return "$why Please choose another web address.";
     }
 
     use constant SIGNUPS_PER_IP_PER_DAY_DEFAULT => 1;
@@ -334,8 +321,15 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         return ( \@people, \@wrong );
     }
 
-    # The step before this one asks who the people are.
-    method refuse_answers ( $slug, $data ) { return $slug eq 'users' ? ( $self->_people($data) )[1]->@* : () }
+    # The two steps before this one ask who the people are, and for the name and the address. Whether an
+    # address is free is asked when the tenant is made: until then somebody else may take it or give it up.
+    method refuse_answers ( $slug, $data ) {
+        return ( $self->_people($data) )[1]->@* if $slug eq 'users';
+        return if $slug ne 'profile';
+        my $typed = $self->_address_typed($data);
+        my $why   = Registry::DAO::Tenant->slug_misshapen( Registry::DAO::Tenant->slug_for_name( length $typed ? $typed : $self->_name($data) ) );
+        return $why ? "$why You can type another one below." : ();
+    }
 
     # _provision_tenant: builds the user list from run data, calls Tenant->provision,
     # which accepts the run's chosen platform offer for the new tenant, marks

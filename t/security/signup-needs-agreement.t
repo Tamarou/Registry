@@ -218,7 +218,6 @@ subtest 'an agreement sent with an earlier page counts for nothing' => sub {
 subtest 'what is made is what the review page showed' => sub {
     my $taken = 'is already taken. Please choose another web address.';
     my $kept  = 'is reserved for the platform. Please choose another web address.';
-    my $odd   = 'cannot be a web address, which begins with a letter. Please choose another.';
     for my $case (    # what is sent with the profile, the address and name that are shown, and why it is refused
         [ { subdomain => 'shown1', 'profile[name]' => 'Shadow' }, 'shown1' ],
         [ { subdomain => 'shown2', 'profile[slug]' => 'hidden2' }, 'shown2' ],
@@ -243,8 +242,6 @@ subtest 'what is made is what the review page showed' => sub {
         [ { slug => 'pg_clay' }, 'pg_clay', $kept ],
         [ { subdomain => 'Shown1' }, 'shown1', $taken ],
         [ { slug => 'shown1' }, 'shown1', $taken ],
-        [ { subdomain => '3d-clay' }, '3d_clay', $odd ],
-        [ { name => '3D Clay' }, '3d_clay', $odd ],
     ) {
         my ( $sent, $address, $why ) = @$case;
         my $name = $sent->{name} // 'Shown Name';
@@ -291,6 +288,16 @@ my sub waits_ok ($what) {
     }
     ok $waits, $what;
 }
+
+# The profile page refuses these (t/controller/applicant-chooses-subdomain.t). A run may have one all the same.
+subtest 'an address that begins with a digit is refused by the step too' => sub {
+    my $before = made();
+    for my $profile ( { name => 'Clay', subdomain => '3d-clay' }, { name => '3D Clay' }, { name => 'Clay', slug => '3d_clay' }, { name => 'Clay', subdomain => ' ', slug => '3d_clay' } ) {
+        is_deeply $review->process( $db, {%AGREED}, signup_run( %$profile, %ADMIN ) )->{errors},
+            ["A web address must begin with a letter, and '3d_clay' does not. Please choose another web address."], join ' ', 'with', %$profile;
+    }
+    is_deeply made(), $before, 'and nothing is made';
+};
 
 subtest 'an address that another signup takes at the same moment' => sub {
     my $other = Registry::DAO->new( url => $test_db->uri )->db;
