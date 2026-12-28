@@ -6,6 +6,7 @@ use warnings;
 use utf8;
 use lib qw(lib t/lib);
 use Object::Pad;
+use Test::Mojo;
 use Test::More;
 use DateTime;
 use Mojo::DOM;
@@ -100,7 +101,8 @@ my $does;
 Registry::MCP->server->tool( name => 'probe', description => 'for this test', scopes => ['registry:read'],
     code => sub ( $tool, $args ) { $does->( $tool->context->controller ); return $tool->text_result('done') } );
 
-my $m = Test::Registry::Mojo->new('Registry');
+# As claude.ai asks: without a cookie or a token of a form, which Test::Registry::Mojo would open the front page for.
+my $m = Test::Mojo->new( Test::Registry::Mojo->new('Registry')->app );
 $m->ua->max_redirects(0);
 my @logged;
 $m->app->log->unsubscribe('message');
@@ -160,10 +162,6 @@ sub row_counts () {
         WHERE schemaname IN ('registry', 'sacp', 'public') AND tablename <> 'metering_events'} )->arrays;
     return { map { $_->[0] => $db->query("SELECT count(*) FROM $_->[0]")->array->[0] } @$tables };
 }
-
-# Before its first POST the test's client opens the front page, for a token, and that begins a run. So one call is made
-# before anything is counted.
-is_admitted( admin => 'admin-dashboard' );
 
 # Every open page as each person, read once: its HTML, or undef, and what cookie its answer sets.
 my $rows_before = row_counts();
@@ -445,6 +443,12 @@ subtest 'no request can ask for it or against it' => sub {
     # What the person asked for in the address of the call is no filter, and a filter is one.
     $m->ua->once( start => sub ( $ua, $tx ) { $tx->req->url->query('section=waitlist_management') } );
     ok( Mojo::DOM->new( read_page( admin => 'admin-dashboard' ) )->at('#home-programs'), 'the address of the call asks for no part of a page' );
+    my %narrow = ( program_type => 'no-such-type' );
+    $m->ua->once( start => sub ( $ua, $tx ) { $tx->req->url->query( {%narrow} ) } );
+    my $all = read_page( admin => 'tenant-storefront' );
+    unlike $all, qr/No programs match your filters/, 'nor for a filter';
+    is( Mojo::DOM->new($all)->at('form.program-filters')->attr('action'), '/tenant-storefront', 'its form of filters has the address of the page' );
+    like read_page( admin => 'tenant-storefront', \%narrow ), qr/No programs match your filters/, 'which a page of the theme is given like any other';
     is read_page( admin => 'admin-dashboard', { section => 'no-such-part' } ), undef, 'a part that is not there is refused';
     for my $bad ( { section => { '!=' => 'x' } }, { status => [1] }, { status => undef } ) {
         is eval { read_page( admin => 'admin-dashboard', $bad ); 1 }, undef, 'a filter that is no text';
