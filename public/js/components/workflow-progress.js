@@ -59,6 +59,7 @@ class WorkflowProgress extends HTMLElement {
 
                 .progress-container {
                     display: flex;
+                    flex-wrap: wrap;
                     align-items: center;
                     gap: 0.75rem;
                     padding: 1.5rem;
@@ -67,7 +68,6 @@ class WorkflowProgress extends HTMLElement {
                     backdrop-filter: blur(10px);
                     border-radius: 1rem;
                     border: 2px solid var(--glow-color, rgba(255, 0, 255, 0.3));
-                    overflow-x: auto;
                     box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
                 }
 
@@ -76,6 +76,8 @@ class WorkflowProgress extends HTMLElement {
                     align-items: center;
                     gap: 0.5rem;
                     flex-shrink: 0;
+                    box-sizing: border-box;
+                    max-width: 100%;
                     padding: 0.75rem 1rem;
                     border-radius: 50px;
                     transition: all 0.3s ease;
@@ -130,6 +132,7 @@ class WorkflowProgress extends HTMLElement {
                     display: flex;
                     align-items: center;
                     justify-content: center;
+                    flex-shrink: 0;
                     width: 1.75rem;
                     height: 1.75rem;
                     border-radius: 50%;
@@ -152,7 +155,6 @@ class WorkflowProgress extends HTMLElement {
 
                 .step-name {
                     font-size: 0.875rem;
-                    white-space: nowrap;
                     letter-spacing: 0.5px;
                 }
 
