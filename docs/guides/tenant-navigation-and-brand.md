@@ -291,7 +291,8 @@ these hold. Check them in order:
 
 1. **Is it this person's home?** The menu comes from the home resolved in
    section 2. A person with another role, or one for whom a lower-ranked home
-   was admitted, sees that home's menu. A person with no home sees no menu.
+   was admitted, sees that home's menu. A person with no home sees only the
+   group Account.
 2. **Is the entry in that home's menu?** Run
    `registry home show <tenant> <home>`. A copy the operator changed, or a
    copy a default-home migration skipped, may differ from the default.
@@ -325,6 +326,10 @@ What a reader sees:
 - **The bar** holds the brand (logo and display name), which links to the
   viewer's home. Signed in, it also holds the menu. Signed out, it holds
   "Sign in" instead.
+- **Account** is the last group of the menu, for everyone who is signed in, also
+  when their home has no menu: **Add a passkey**, and **Sign out**, which leads to
+  the public front page. It belongs to the shell, so no home's `menu` lists it or
+  can take it away. Do not name a group of your own "Account".
 - **From 768px** each menu group is a dropdown in the bar.
 - **Under 768px**, with script, a Menu button opens the menu as a full-screen
   sheet (a modal `<dialog>`). Close, Escape, choosing an entry, or widening

@@ -1,24 +1,39 @@
-%# ABOUTME: Confirmation page shown after a magic link login request.
-%# ABOUTME: Says the same, with a code for another device, whether or not the email matched a user.
+%# ABOUTME: The page after asking for a sign-in mail, with a box for the code in it; and after an account was made, without one.
+%# ABOUTME: Says the same whether or not the address has an account, and works without JavaScript.
 % layout 'app';
 % title 'Check Your Email';
 
 <h1><%= title %></h1>
 
 <div class="card">
-    <div id="poll-target" data-token-hash="<%= stash('token_hash') // '' %>" data-wait-minutes="<%= stash('wait_minutes') // '' %>">
-        <p>If an account exists for that email address, we have sent a magic link.
-           Please check your email and click the link to sign in.</p>
-% if (my $code = stash('code')) {
-        <p>If you open the link on another device, type this code there to sign in here:</p>
-        <p class="sign-in-code" id="sign-in-code"><%= $code %></p>
-% }
-        <p>The link will expire shortly.</p>
-        <p><a href="/auth/login">Back to sign in</a></p>
-    </div>
+% if (stash('takes_code')) {
+    <p>If an account exists for that email address, we have sent it a mail with a Sign In button and a 6-digit code.</p>
 
-    <%# Hidden form so the after_render hook injects a CSRF token we can read from JS %>
-    <form id="poll-form" style="display:none"></form>
+    <h2>Sign in here</h2>
+%   my $error = stash('code_error');
+%   if ($error) {
+    <p class="alert alert-error" role="alert" id="code-error"><%= $error %></p>
+%   }
+    <form method="post" action="/auth/magic/code" data-send-once="Signing in…">
+        <div class="form-group">
+            <label for="code">Code from the mail</label>
+            <input type="text" id="code" name="code" required inputmode="numeric" autocomplete="one-time-code"<% if ($error) { %> aria-describedby="code-error" aria-invalid="true"<% } %>>
+        </div>
+        <button type="submit" class="btn btn-primary">Sign in</button>
+    </form>
+
+    <h2>Sign in on another device</h2>
+    <p>The Sign In button in the mail works too, also when the code does not. It signs in the device you read the mail on.</p>
+    <p><a href="/auth/login">Ask for a new mail</a></p>
+% } else {
+    <p>If an account exists for that email address, we have sent it a mail.
+       Press the Sign In button in it to sign in.</p>
+    <p>The button works for a short time only.</p>
+    <p><a href="/auth/login">Back to sign in</a></p>
+% }
 </div>
 
-<script src="<%= static_url %>/js/pages/magic-link-poll.js"></script>
+% content_for javascript => begin
+<script src="<%= static_url %>/js/send-once.js"></script>
+<script src="<%= static_url %>/js/passkey-offer.js"></script>
+% end

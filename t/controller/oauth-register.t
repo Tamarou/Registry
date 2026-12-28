@@ -49,7 +49,7 @@ subtest 'registration needs no CSRF token' => sub {
 
 subtest 'other POSTs still need a CSRF token' => sub {
     my $plain = Test::Mojo->new('Registry');
-    $plain->post_ok( '/auth/logout' => $h )->status_is(403);
+    $plain->post_ok( '/auth/magic/request' => $h )->status_is(403);
     $plain->post_ok( $_ => $h => json => { client_name => 'Claude', redirect_uris => [$cb] } )->status_is( 403, "refused: $_" )
         for '/OAuth/register', '/oauth/%72egister', '/oauth/register/';
 };

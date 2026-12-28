@@ -122,6 +122,7 @@ my @CHANGES = qw(
     copy-workflow-without-templates
     theme-pages
     platform-pages-menu
+    magic-link-code-tries
     solo-grants-page-editor
 );
 

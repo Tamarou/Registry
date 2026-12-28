@@ -40,8 +40,7 @@ my %EXCEPTION = (
     '/oauth/authorize' => "a connected app's OAuth client sends the person here to grant it access",
 
     # Pages a step of a journey sends you to, not a home.
-    '/auth/register-passkey' => 'where an invite or sign-in lands a person with no passkey yet, and signup\'s last step links it',
-    '/auth/magic-link-sent'  => 'where the sign-in form sends you once it has mailed your link',
+    '/auth/magic-link-sent'  => 'where making an account in a booking sends you once it has mailed your link',
     '/terms'                 => 'linked from every form that asks you to agree to it (signup review, checkout, in-studio offer)',
 );
 

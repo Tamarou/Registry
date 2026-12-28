@@ -62,6 +62,26 @@ subtest 'a passkey registers and then signs in' => sub {
     is $fresh->tx->res->json(q{/redirect_to}), q{/platform-dashboard}, q{and lands on their home};
 };
 
+# A password manager shows these, and people tell their passkeys apart by them.
+subtest 'a passkey is named by the email address' => sub {
+    my $b = signed_in_browser();
+    my $save = sub ($profile) {
+        $db->db->update( 'user_profiles', $profile, { user_id => $user->id } );
+        $b->post_ok( '/auth/webauthn/register/begin' => \%json )->status_is(200);
+        my $said = $b->tx->res->json('/user');
+        is $said->{id}, $user->id, 'the id stays the account\'s';
+        return [ $said->@{qw( name displayName )} ];
+    };
+    my ( $email, $name ) = ( 'ceremony@example.com', 'Ceremony User' );
+    is_deeply $save->( { email => $email, name => $name } ), [ $email, $name ], 'the address, and the name to show';
+    is_deeply $save->( { email => $email, name => $_ } ), [ $email, $email ], 'the address twice, with no name' for '', '  ';
+    is_deeply $save->( { email => '', name => $name } ), [ 'ceremony_user', $name ], 'the username, with no address';
+    is_deeply $save->( { email => '', name => '' } ), [ 'ceremony_user', 'ceremony_user' ], 'the username twice, with neither';
+    $db->db->delete( 'user_profiles', { user_id => $user->id } );
+    is_deeply $save->( { name => '' } ), [ 'ceremony_user', 'ceremony_user' ], 'and with no profile at all';
+    $db->db->insert( 'user_profiles', { user_id => $user->id, email => $email, name => $name } );
+};
+
 subtest 'the sign count is stored' => sub {
     sign_in_with( browser(), $key )->status_is(200);
     my ($passkey) = Registry::DAO::Passkey->for_user( $db->db, $user->id );

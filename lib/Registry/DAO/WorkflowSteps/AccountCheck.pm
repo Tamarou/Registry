@@ -61,7 +61,7 @@ class Registry::DAO::WorkflowSteps::AccountCheck :isa(Registry::DAO::WorkflowSte
                 metadata => {
                     tenant_name      => 'Registry',
                     magic_link_url   => "$base_url/auth/magic/$plaintext",
-                    expires_in_hours => 24,
+                    expires_in_hours => 1,    # as long as generate makes it
                 },
             });
             $notification->send($db);

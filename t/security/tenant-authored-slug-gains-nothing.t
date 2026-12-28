@@ -117,6 +117,7 @@ for my $name ( sort keys %Registry::Guard::PAGE_AUTHORITY ) {
 sub refused_ok ( $tx, $what ) {
     is $tx->res->code, 403, "$what: 403";
     my $body = $tx->res->body;
+    $body =~ s{<form id="sign-out"[^>]*>}{};    # the shell's own, on every page
     unlike $body, qr/<form|Welcome to|\bplan\b/i, "$what: none of the page" or diag $body;
 }
 

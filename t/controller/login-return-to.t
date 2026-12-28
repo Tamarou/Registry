@@ -23,6 +23,8 @@ use Digest::SHA  qw(sha256);
 use Mojo::JSON   qw(encode_json);
 use Mojo::Util   qw(url_escape encode);
 use MIME::Base64 qw(encode_base64url);
+use MIME::QuotedPrint qw(decode_qp);
+use Email::Sender::Simple;
 
 my $tdb = Test::Registry::DB->new;
 my $db  = $tdb->db;
@@ -67,13 +69,19 @@ sub token ( $purpose = 'login' ) {
 my $return_to = '/oauth/authorize?client_id=abc&state=xyz';
 my $enc       = url_escape($return_to);
 
-subtest 'a magic link completed in the requesting browser lands on return_to' => sub {
-    my ( $t, $t2 ) = ( browser(), browser() );
-    my ( $tok, $plaintext ) = token();
+# Asks for the mail in this browser, and gives the code in it.
+sub mailed_code ($t) {
+    $db->db->query(q{UPDATE magic_link_tokens SET created_at = created_at - interval '1 hour'});    # an account gets five mails an hour
+    $t->post_ok( '/auth/magic/request' => form => { email => $user->email } )->status_is(200);
+    my ($code) = decode_qp( ( Email::Sender::Simple->default_transport->deliveries )[-1]{email}->as_string ) =~ /^\s*(\d{6})\s*$/m;
+    return $code;
+}
+
+subtest 'the code of a mail, typed in the requesting browser, lands on return_to' => sub {
+    my $t = browser();
     $t->get_ok("/auth/login?return_to=$enc")->status_is(200);
-    $t2->get_ok("/auth/magic/$plaintext")->status_is(200);    # the link opened elsewhere
-    $tok->verify( $db->db );                                  # and the code typed there
-    $t->post_ok( '/auth/magic/poll/' . $tok->token_hash . '/complete' )
+    my $code = mailed_code($t);
+    $t->post_ok( '/auth/magic/code' => form => { code => $code } )
       ->status_is(302)->header_is( Location => $return_to );
 };
 
@@ -156,12 +164,11 @@ subtest 'a session return_to altered after login is checked again when used' => 
         $t->post_ok( "/auth/magic/$plaintext/complete", { 'X-Set-Return-To' => $bad } )
           ->status_is(302)->header_is( Location => $home, "tampered $bad" );
     }
-    # and through the by-hash completion
+    # and through the code
     my $t = browser();
-    my ( $tok, $plaintext ) = token();
     $t->get_ok("/auth/login?return_to=$enc");
-    $tok->verify( $db->db );
-    $t->post_ok( '/auth/magic/poll/' . $tok->token_hash . '/complete', { 'X-Set-Return-To' => '//evil.com' } )
+    my $code = mailed_code($t);
+    $t->post_ok( '/auth/magic/code', { 'X-Set-Return-To' => '//evil.com' }, form => { code => $code } )
       ->status_is(302)->header_is( Location => $home );
 };
 
@@ -182,14 +189,6 @@ subtest 'an invite still goes to passkey registration' => sub {
     $t->post_ok("/auth/magic/$plaintext/complete")
       ->status_is(302)->header_is( Location => '/auth/register-passkey' );
     $t->get_ok('/auth/magic-link-sent')->header_is( 'X-Session-Return-To' => '(none)', 'the unused return_to is cleared' );
-
-    $t = browser();
-    ( $tok, $plaintext ) = token('invite');
-    $t->get_ok("/auth/login?return_to=$enc");
-    $tok->verify( $db->db );
-    $t->post_ok( '/auth/magic/poll/' . $tok->token_hash . '/complete' )
-      ->status_is(302)->header_is( Location => '/auth/register-passkey' );
-    $t->get_ok('/auth/magic-link-sent')->header_is( 'X-Session-Return-To' => '(none)', 'cleared on the by-hash path too' );
 };
 
 subtest 'return_to is used once' => sub {

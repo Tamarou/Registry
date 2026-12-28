@@ -54,6 +54,18 @@ if ($cmd eq 'login-token') {
     );
     print $plaintext;
 }
+elsif ($cmd eq 'mailed-code') {
+    # mailed-code <schema> <email>
+    # The code in the last sign-in mail for the address. No row holds it and the server's mail is
+    # out of reach, so it is made again as the application makes it, with the same secret.
+    my ($schema, $email) = @args;
+    require Mojo::Server;
+    require Registry::Controller::Auth;
+    my $hash = pg_for($schema)->db->query( q{SELECT t.token_hash FROM magic_link_tokens t JOIN user_profiles p USING (user_id)
+        WHERE p.email = ? AND t.purpose = 'login' ORDER BY t.created_at DESC LIMIT 1}, $email )->array->[0];
+    my $app  = Mojo::Server->new->build_app('Registry');
+    print Registry::Controller::Auth->new( app => $app )->_sign_in_code($hash);
+}
 elsif ($cmd eq 'exec-sql') {
     # exec-sql <schema> <sql-with-?-placeholders> <bind...>
     # Runs SQL at top level (supports data-modifying statements); prints 'ok'.

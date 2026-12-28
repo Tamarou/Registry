@@ -14,13 +14,14 @@ package Registry::Middleware::RateLimit;
 # limit instead.
 #
 # "magic/request" matches /auth/magic/request (the magic-link token-issuance
-# endpoint) precisely.  The _limit_for_path regex anchors on path segments so
-# it does NOT match /auth/magic/poll/ (which is already in @EXCLUDED_PREFIXES)
-# or other /auth/magic/... routes.
+# endpoint) and "magic/code" /auth/magic/code (where the code in the mail is
+# tried) precisely.  The _limit_for_path regex anchors on path segments so it
+# does NOT match other /auth/magic/... routes.
 our @AUTH_PATHS = qw(
     login
     password
     magic/request
+    magic/code
     oauth/token
     oauth/register
     webauthn/auth
@@ -35,7 +36,6 @@ our @EXCLUDED_PREFIXES = qw(
     /js/
     /images/
     /favicon.svg
-    /auth/magic/poll/
 );
 
 our $AUTH_LIMIT      = 10;   # requests per window
