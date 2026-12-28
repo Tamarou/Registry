@@ -210,6 +210,12 @@ my @WORDS = (
     [ 'parent',                 qr/parent/i,                q[$db->select( 'x', 'parent_id' )] ],
     [ 'student',                qr/student/i,               q[$db->select( 'x', 'student_id' )] ],
     [ 'attendance',             qr/attendance/i,            q[Registry::DAO::Attendance->mark( $db, {} )] ],
+    [ 'roster',                 qr/\broster/,               q[$event->roster($db)] ],
+    [ 'add_user',               qr/\badd_user\b/,           q[$tenant->add_user( $db, $new, 0, 'admin' )] ],
+    [ 'primary_user',           qr/primary_user/,           q[$tenant->primary_user($db)] ],
+    [ '->runs',                 qr/->runs\b/,               q[$workflow->runs($db)] ],
+    [ 'continuation',           qr/continuation/,           q[$run->continuation($db)] ],
+    [ 'workflow_runs',          qr/workflow_runs/,          q[$db->select('workflow_runs')] ],
     [ "SQL on people's tables", qr/(?:\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:[\w\$"{}]+\.)?"?|['"])(?:$TABLES)\b/i,
         qq[\$db->query("SELECT * FROM\n  \$schema.passkeys")] ],
     [ 'a class name put together', qr/::(?:['"]\s*\.|[\$\{])|\brequire_module\b/, q["Registry::DAO::$kind"->find( $db, {} )] ],
@@ -220,7 +226,11 @@ my %ALLOWED = (
     $BASE => {
         'a class name put together' => [ 2, 'It loads the class that a row names, once the allowlist has admitted it; that class answers for itself.' ],
     },
+    'Registry::DAO::WorkflowSteps::ClassBasics' => {
+        'workflow_runs' => [ 1, 'It reads one id from its own run, so that a class is made once.' ],
+    },
     'Registry::DAO::WorkflowSteps::CreateResource' => {
+        'workflow_runs' => [ 1, 'It reads one id from its own run, so that a resource is made once.' ],
         'Stripe' => [ 4, 'Comments say that the account status is read from the tenant row and that nobody is asked for it.' ],
     },
     'Registry::DAO::WorkflowSteps::ExpiryPolicy' => {
@@ -252,8 +262,15 @@ my %ALLOWED = (
         'parent' => [ 1, 'The checklist says for whom programs are made.' ],
         "SQL on people's tables" => [ 2, 'It is the key of an entry in the checklist, and no table is read.' ],
     },
+    'Registry::DAO::WorkflowSteps::PublishOfferVersion' => {
+        'workflow_runs' => [ 1, 'It reads one id from its own run, so that a version is made once.' ],
+    },
     'Registry::DAO::WorkflowSteps::SessionDays' => {
+        'workflow_runs' => [ 1, 'It reads the sessions made from its own run, so that a session is made once.' ],
         'child' => [ 1, 'An error message says for whom a freed seat is held.' ],
+    },
+    'Registry::DAO::WorkflowSteps::SessionProgram' => {
+        'workflow_runs' => [ 1, 'It reads one id from its own run, so that a program is made once.' ],
     },
     'Registry::DAO::WorkflowSteps::UsePolicy' => {
         'entitlement' => [ 1, 'A comment says what the policy is about; the step stores a choice.' ],
