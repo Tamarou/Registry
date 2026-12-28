@@ -133,7 +133,7 @@ Markdown, such as the storefront, an admin with the page editor can change
 
 ## 3. Showing and setting a home and menu (operator)
 
-Tenants have no editor for their homes. The operator changes them with the
+Tenants have no editor for their homes and menus. The operator changes them with the
 `registry home` command, run on the deployment (ADR 008, decision 1). Shell
 access to the deployment is the authority; the command asks no other.
 
@@ -309,8 +309,8 @@ these hold. Check them in order:
    [the 403 checklist](workflow-entitlements.md#3-why-a-workflow-url-answers-403-or-404).
    Opening `/<slug>` as that person shows which.
 
-For example, staff do not see Payments, Class setup, Class schedule or
-Requests on the admin home: those workflows admit `admin` only.
+For example, staff do not see Payments, Class setup, Class schedule,
+Requests or Pages on the admin home: those workflows admit `admin` only.
 Students do not see Change a booking or Drop a booking: those admit
 `parent`, `admin` and `staff`.
 
@@ -453,7 +453,9 @@ Who can change a home's page depends on its kind:
 To change the file itself, change it and deploy. The page in Markdown is then
 changed only for tenants that show the original.
 
-An admin follows [Editing your pages](editing-pages.md).
+So a tenant changes its storefront itself: its admin chooses Pages in the menu, looks at a
+preview and saves. [Editing your pages](editing-pages.md) takes them through it. Every
+tenant on Solo has the page editor.
 
 What a deploy runs is in
 [the platform tenant bootstrap runbook](../operations/platform-tenant-bootstrap.md),
