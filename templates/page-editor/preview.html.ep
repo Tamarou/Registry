@@ -1,0 +1,33 @@
+%# ABOUTME: What the preview's frame says when there is no page to show: who is asking, or the mistakes in the text.
+%# ABOUTME: A document of its own, without a form or a token, because it may be shown to someone who is signed out.
+% my %says = (
+%     signed_out => 'You were signed out. Your text is still in the box. Press Save: nothing is saved, and you get your text to copy and a link to sign in.',
+%     no_admin   => 'You are not signed in as an admin of this site. Your text is still in the box. Press Save: nothing is saved, and you get your text to copy and a link to sign in.',
+%     cut        => 'What you sent is too long to show here. Make it shorter.',
+%     no_page    => 'This page is not here now, so there is no preview. Copy your text before you leave.',
+%     no_role    => 'Nobody like that can open this page. Choose somebody else, and press Preview again.',
+%     wait       => 'Your site has asked for ten previews within a minute. Wait a minute, and press Preview again. Your text is still in the box.',
+%     failed     => 'Something went wrong, so there is no preview. Try again.',
+% );
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="<%= static_url %>/css/theme.css">
+    <link rel="stylesheet" href="<%= static_url %>/css/app.css">
+    <%= include 'brand/_head', brand_page => 'No preview' %>
+</head>
+<body data-layout="app">
+    <main class="shell-main stack">
+        <div class="alert alert-error" role="alert">
+            % if ( my $errors = $told->{errors} ) {
+            <p>There is no preview yet.</p>
+            %= include 'page-editor/_errors', errors => $errors
+            % } else {
+            <%= $says{ $told->{why} } %>
+            % }
+        </div>
+    </main>
+</body>
+</html>

@@ -777,7 +777,8 @@ program-list {
 
 /* ----------------------------------------------------------------------------
    What an admin writes in a page of full width stands right in .landing-page:
-   a column that can be read, in the middle, with room at the sides on a phone
+   a column that can be read, which begins where the cards of a program-list do
+   (.landing-features-container), with room at the sides on a phone
    ---------------------------------------------------------------------------- */
 .landing-page > :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote, pre, hr, img, form) {
   --page-column: 45rem;
@@ -785,7 +786,8 @@ program-list {
   display: block;
   inline-size: calc(100% - 2 * var(--space-4));
   max-inline-size: var(--page-column);
-  margin: var(--space-4) auto;
+  margin-block: var(--space-4);
+  margin-inline: max(var(--space-4), (100% - 1200px) / 2) auto;
   overflow-wrap: anywhere;
 }
 
@@ -1190,40 +1192,6 @@ ul.alert {
   margin-bottom: var(--space-4);
 }
 
-.support-options {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-  gap: var(--space-4);
-}
-
-.support-option {
-  background: var(--color-bg-primary);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  padding: var(--space-4);
-}
-
-.support-option h4 {
-  margin: 0 0 var(--space-2) 0;
-  color: var(--color-text-primary);
-}
-
-.support-option p {
-  margin: 0 0 var(--space-2) 0;
-  color: var(--color-text-muted);
-  font-size: var(--font-size-sm);
-}
-
-.support-option a {
-  color: var(--color-link);
-  text-decoration: none;
-  font-weight: var(--font-weight-medium);
-}
-
-.support-option a:hover {
-  text-decoration: underline;
-}
-
 .success-actions {
   text-align: center;
   padding: var(--space-8) 0;
@@ -1480,10 +1448,6 @@ footer {
   }
 
   .cost-details {
-    grid-template-columns: 1fr;
-  }
-
-  .support-options {
     grid-template-columns: 1fr;
   }
 
@@ -1963,6 +1927,21 @@ pre {
   resize: vertical;
 }
 
+/* No frame before Preview was pressed, also without a script. A browser calls the fields of a form :user-valid once
+   the form was sent, and nobody can reach this one. One that does not know the word shows the frame from the start. */
+.preview-was-asked:not(:user-valid) ~ .page-preview {
+  display: none;
+}
+
+/* The preview is always in light colours, also while it is on its way */
+.page-preview {
+  inline-size: 100%;
+  block-size: 80vh;
+  background-color: var(--color-white);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
 /* The words of a long button go on in a second line, or it would reach past a phone's edge */
 [data-page-editor] .btn {
   line-height: var(--line-height-tight);
@@ -2007,6 +1986,14 @@ pre {
 
 .page-errors {
   overflow-wrap: anywhere;
+}
+
+/* The line of a mistake, which goes there in the box: it stands in a sentence */
+.page-errors .btn-link {
+  padding-block: 0;
+  font: inherit;
+  color: inherit;
+  text-decoration-color: currentColor;
 }
 
 /* ----------------------------------------------------------------------------
@@ -2369,6 +2356,11 @@ select, input, textarea { max-width: 100%; }
   background: var(--card-bg);
   backdrop-filter: blur(10px);
   border-bottom: 2px solid var(--glow-color);
+}
+
+/* Sign in, which is there when there is no menu: a long name gives way to it */
+.shell-bar > .shell-link {
+  flex: none;
 }
 
 /* The brand links home; a long display name is cut short, never wrapped */

@@ -12,6 +12,7 @@ covers:
   - lib/Registry/DAO/ThemePage.pm
   - lib/Registry/DAO/ThemeSettings.pm
   - lib/Registry/DAO/WorkflowSteps/PageEditor.pm
+  - lib/Registry/Controller/PagePreview.pm
   - templates/page-editor
 ---
 # Pages in Markdown
@@ -19,17 +20,14 @@ covers:
 This is the format in which a tenant's admin writes a page. It cannot run
 code, so a page cannot use a script to harm Registry or the people who read it.
 
-**Two pages are shown from this format so far:** the storefront, where families
-find a program, and the form where an admin or a staff member adds or changes a
-location.
+**Not every page is shown from this format yet.** Those that are have a file under
+`themes/1/pages`, such as the storefront, where families find a program. The list in the
+page editor has them by name. `t/unit/page-list.t` lists those still to be converted.
 
-**An admin changes a page in the page editor,** which is Pages in the menu. If that
-is you, start with [Editing your pages](../guides/editing-pages.md). It takes you
-through each task. Come here for all that a page can hold.
-
-So far only the platform's admin has the editor, because a save is public at once.
-Tenants get it together with a preview. The plan for that is in the
-[design](../superpowers/specs/2026-12-23-markdown-pages-design.md).
+**An admin changes a page in the page editor,** which is Pages in the menu. The admin of
+every tenant on Solo has it, and so has the platform's admin. If that is you, start with
+[Editing your pages](../guides/editing-pages.md). It takes you through each task. Come
+here for all that a page can hold.
 
 - To write a page, read [Writing a page](#writing-a-page).
 - To work on the code, read [For developers](#for-developers) as well.
@@ -50,8 +48,6 @@ Wear clothes that can get **messy**! Every class includes:
 - clay and glaze
 - an apron to borrow
 - a snack
-
-![Children at the pottery wheel](pottery-wheel)
 
 New here? [Read about our teachers](/teachers).
 
@@ -340,8 +336,9 @@ own options. A platform web component cannot go inside a form.
 | `family-home` | The family's own panels: bookings, events, attendance, waitlist and messages. A student has only bookings and messages | Parents and students who are signed in | None |
 | `program-list` | The programs on sale, with lists to filter them and a button to register | Everyone | `location` and `program-type`, each a short name |
 
-Only the storefront can hold them, and it must have a `program-list`: without one
-nobody could register.
+Each page takes only some of them. **How to write, and what this page may use**, beside the text box of the
+editor, says which, and which of them the page must have. The storefront must have a
+`program-list`: without one nobody could register.
 
 A page can hold several program lists, one for each of your locations for example.
 Each keeps its own filters, so a choice in one does not change the others. When you
@@ -380,20 +377,8 @@ browser. Some emoji and some languages have such characters.
 
 ### Photos
 
-```markdown
-![Children at the pottery wheel](pottery-wheel)
-```
-
-A photo is written like a link with `!` before it. The square brackets hold a
-description, for people who cannot see the photo. The round brackets hold the
-photo's name.
-
-The description can hold only words. They may be bold or in italics, and may be a
-`{{value}}`, but it cannot hold a link or another photo. To make the photo itself
-a link, put the whole photo between a link's square brackets.
-
-You can use only your own photos, not one from another site. A photo's name
-has small letters, digits and single hyphens.
+Photos cannot be used yet. Whatever you write for one, you see "Photos cannot be used
+yet: leave them out." and the page is not saved.
 
 ### No HTML
 
@@ -587,42 +572,22 @@ to a page on the web. Code: `link`.
 
 **A photo**
 
-> Write a photo as !\[What it shows\]\(photo-name): it needs a description, and the name of one of your photos in small letters, digits and single hyphens.
+> Photos cannot be used yet: leave them out.
 
 <!-- error: image -->
 ```markdown
-![](pottery-wheel)
+![Our kiln](kiln.jpg)
 ```
 
-This photo has no description. Say in the square brackets what it shows. You see
-the same message for an address in place of a name, or for a name such as
-`pottery-wheel.jpg`. On a page that cannot hold photos the message is "This page cannot
-hold photos: take this one out." Code: `image`.
-
-**A link or a photo in the description of a photo**
-
-> The description of a photo holds only words: take this link out of it, and put it before or after the photo.
-
-<!-- error: image -->
-```markdown
-![Children at [our kiln](/kiln)](pottery-wheel)
-```
-
-People who cannot see the photo hear the description as plain words, so a link in
-it would be lost. Write `![Children at our kiln](pottery-wheel)`, and put
-`[our kiln](/kiln)` in the text beside it. Code: `image`.
-
-**A photo you do not have**
-
-> There is no photo called `potery-wheel`. Did you mean `pottery-wheel`?
+> Photos cannot be used yet: leave them out.
 
 <!-- error: unknown_photo -->
 ```markdown
-![Children at the pottery wheel](potery-wheel)
+![Our kiln](kiln)
 ```
 
-Correct the spelling, or choose another photo. On a page that cannot hold photos,
-take it out. Code: `unknown_photo`.
+Take out all that was written for it, also when it was
+written as HTML. Code: `image`, `unknown_photo`, `link` or `html`, by how it was written.
 
 #### In any block
 
@@ -639,6 +604,22 @@ We answer within a day.
 ````
 
 Put three backticks on a line of their own after the last field.
+Code: `unclosed`.
+
+**A block whose last line lost a mark**
+
+> The block `family-home` that starts on line 1 has no end, because this line has too few marks: write as many as the block starts with, such as ```.
+
+<!-- error: unclosed -->
+````markdown
+``` family-home
+``
+
+``` program-list
+```
+````
+
+The mistake is listed on the line with too few marks. Here, type the third backtick.
 Code: `unclosed`.
 
 **A block that is not closed before the next one**
@@ -970,10 +951,10 @@ and links in one paragraph.
 | `message` | One or two sentences for the admin. It quotes at most 60 characters of any one thing that was typed. For HTML named like a component in the contract, `check` adds how to write the block |
 | `to` | Only when the exact line is not known: the last line it may be on. `line` is then the first |
 | `tag` | Only for `html`: the element's name in small letters, if it has one |
-| `no_photos` | Only in what `parse` gives, for some mistakes with a photo: the message for a page whose contract has no photos. `check` puts it in the place of `message` |
+| `no_photos` | Only in what `parse` gives, for a mistake with a photo: the message for a page whose contract has no photos, as none has yet. `check` puts it in the place of `message` |
 | `lost` | Only when something is missing from the tree, or may be: `form`, `component` or `field` |
 | `form` | Only with a `lost` field: the id of its form, if that is known |
-| `opened` | Only for a block that is not closed before the next one: the line where it starts. `line` is then where the next one starts |
+| `opened` | Only for a block that is not closed before the next one, or whose end has too few marks: the line where it starts. `line` is then where the next one starts, or the line of that end |
 
 `Registry::PageFormat::Mistakes->with_quotes( \@errors, $text )` gives copies of
 the errors, each with a `quote`: up to 60 characters of its line, for a reader who
@@ -992,7 +973,8 @@ it.
 
 `parse` and `check` each tell the first 100 errors at most. When there are more,
 one last error with the code `too_many` says how many are left out. `check` counts
-those that `parse` left out, so its list never has two of these.
+those that `parse` left out, so its list never has two of these. When none is left out,
+`check` tells the same message only once for a line.
 
 CommonMark leaves link definitions, such as `[map]: /find-us "Our map"`, out of
 its tree. An author who writes `[Adults]: $40` would lose the words, so a
@@ -1007,6 +989,15 @@ name. If not, the definition has the error, and what uses it has none for
 the address; a link in a photo's description still has its own. The rest
 of a right one's address, and its title, are checked where the link stands. `Registry::PageFormat::Definitions` finds them by asking
 CommonMark about marked copies of the page.
+
+### Hints
+
+`Registry::PageFormat::Hints->of( $document, $source )` gives what a page without a
+mistake may show otherwise than its writer meant: lines that begin with a pasted
+bullet, rows of a table that run together, and indented lines, which show in a grey
+box. Each hint is a hash like an error, with the code `bullet`, `row` or `indent`, and
+there are ten at most. A hint refuses nothing. The page editor shows them after a save
+and at the top of a preview.
 
 ### The tree
 
@@ -1187,7 +1178,7 @@ page. [A tenant's own page](#a-tenants-own-page) needs no restart.
 ### A contract in a theme
 
 `Registry::Theme::V1->contracts` returns the contract of each page, by the page's
-name. It holds [what `check` takes](#the-contract), and six keys that `check`
+name. It holds [what `check` takes](#the-contract), and seven keys that `check`
 does not know:
 
 | Key | Holds |
@@ -1197,6 +1188,7 @@ does not know:
 | `description` | A line that the `workflow` layout shows under the heading. Leave it out for none |
 | `frame` | `contained`, which is the default, or `full` for a page as wide as the window, with the background of a landing page. Only the `app` layout can be that wide: `workflow` keeps the page at its own width |
 | `data` | Code that turns what the step prepared into what the page shows |
+| `example` | Code that gives what the step would prepare, for nobody real. A contract with `data` needs it |
 | `describe` | What the editor tells an admin about the page. Every contract needs it |
 
 This is the contract of the location form:
@@ -1247,6 +1239,23 @@ This is the contract of the location form:
             fields => { location => { %$step_data{@answers} } },
         };
     },
+
+    # The same for nobody real: a new location, with an address that is invented and the time zones there are.
+    example => sub ($db) {
+        return {
+            editing        => 0,
+            time_zones     => Registry::DAO::Location->time_zones($db),
+            name           => 'Sample Hall',
+            time_zone      => 'America/New_York',
+            street_address => '1 Example Street',
+            unit           => 'Room 2',
+            city           => 'Sampleville',
+            state          => 'NY',
+            postal_code    => '00000',
+            country        => 'USA',
+            capacity       => 20,
+        };
+    },
 },
 ```
 
@@ -1285,6 +1294,12 @@ hash with any of these keys, and any other key is an error:
   that saving the form does not change it.
 - A default that is not in its list counts as none, so a `select` starts on
   "Choose one".
+
+`example` gets the tenant's `$db` and returns the same hash as the step's
+`prepare_template_data`, with everything about a person invented. `data` turns it
+into the page as usual. It is asked only when the page that `page_for` gives has
+`is_example`. [The preview](#how-a-preview-is-made) sets that, and no request can. The
+application does not start when a contract has `data` and no `example`.
 
 The theme adds two things to each contract:
 
@@ -1606,6 +1621,10 @@ Registry::PageReader->read_p(
   for every text of a call that finds the line full.
 - **The promise is rejected** when the call is wrong, when no process can start, and
   when one dies of anything but a limit. The reason never holds any of the text.
+- **With `tree => 1`** beside `tenant`, the answer to a page without a mistake has its
+  `tree` too. `page_of( $name, $tree )` of the theme makes the page of it, so the
+  server does not read the text again.
+- **With `hints`** if there are any: see [Hints](#hints).
 
 A browser sends `\r\n` at the end of a line, and pages are stored with `\n`.
 `Registry::PageReader->with_lf($text)` changes that. `read_p` and `save_p` do it
@@ -1633,8 +1652,53 @@ to add to the block as the `example`.
 takes its example from there. Its example is undef when the tenant has no record to
 name. One that names a location has a `note` when the page can name others too.
 
+`Registry::Theme::Help->writing` returns how to write a paragraph, a heading and so on,
+the same for every page: `{ name, describe, example }` each.
+
 `Registry::Theme::Help->typed($slug)` returns a short name as it must be typed in a
 page, or undef if no page can name it.
+
+### How a preview is made
+
+The editor's form has a second button. It sends the same fields, and the role to see the
+page as, with `POST /page-editor/preview` into the frame below the text box.
+`Registry::Controller::PagePreview` answers with the page. It is no step of the workflow:
+it needs no run and stores nothing. The frame is hidden until the button is pressed.
+
+- **Who may ask:** an admin of the tenant who may start `page-editor`, with a good token.
+  Only the roles that can open the page are offered, and any other is refused.
+- **The text is read as a save reads it:** by `Registry::PageReader` with `tree => 1`, in
+  the same line. A mistake is listed in the frame.
+- **Nobody in it is real.** The page has `is_example`, so contracts and platform web
+  components give their `example`. `current_user` is an invented person whose id is new
+  each time, or nobody for a visitor. Programs, locations and prices are the tenant's own.
+- **The session of the admin stays as it is.** An offer to set up a passkey waits for
+  their next page.
+- **Their role is `registry.made_up_role`** in the stash, only while the page is written.
+  The helper `tenant_role`, which otherwise asks the database, believes it. So only this
+  controller may set it: whoever else could would have any role they like. No request can,
+  and `t/controller/page-preview.t` fails when another module names it.
+- **Links have no address.** A sandbox does not stop them, so `href` is taken out of
+  every `a` and `area`.
+- **Everybody waits while a page is written,** because one process serves all tenants. A
+  page with twenty program lists and two hundred sessions takes over a second. So a
+  tenant may ask for ten previews in a minute, all its admins together. After that the
+  frame says to wait. `Registry::Middleware::RateLimit` counts them, and the controller
+  asks it before it reads or writes anything. The text itself is read elsewhere, one of
+  each tenant at a time. Saves and pages put back have a limit of 20 in a minute,
+  whatever comes of them. A step says so with `most_in_a_minute`, and `Registry::Controller::Workflows`
+  asks the limiter.
+
+**Two answers have headers of their own.** `registry.frame` in the stash says which:
+
+| Answer | `registry.frame` | Headers |
+|---|---|---|
+| The editor with a page in it | `around` | The usual policy, and it may hold a frame of this site |
+| Whatever the preview answers, a refusal too | `inside` | `sandbox` before the usual policy, `X-Frame-Options: SAMEORIGIN` and `Cache-Control: no-store` |
+
+With `sandbox`, the preview runs no script and sends no form, also outside the frame.
+Every other page keeps `X-Frame-Options: DENY`. What the frame says when there is no page
+to show is in `templates/page-editor/preview.html.ep`.
 
 ### A refused form
 
@@ -1746,7 +1810,8 @@ class Registry::Theme::V1::StaffNote :isa(Registry::Theme::Component) {
     method roles    { return [ 'staff', 'admin' ] }
     method options  { return { says => { required => 1, describe => 'What the note says.' } } }
 
-    method data ( $db, $options, $request ) { return { reader => $request->{person}{name} } }
+    method data    ( $db, $options, $request ) { return { reader => $request->{person}{name} } }
+    method example ( $db, $options, $request ) { return { reader => 'Sample Person' } }
 }
 
 1;
@@ -1771,13 +1836,31 @@ with the code.
 |---|---|
 | `name` | Its name in a page. The HTML is in an element of that name |
 | `describe` | A sentence that the editor shows beside the text box. An admin reads it, so say what people see, not how it works |
-| `roles` | `'everyone'`, or an arrayref of `parent`, `student`, `staff` and `admin`. There is no default: a class without it is refused |
+| `roles` | `'everyone'`, or an arrayref of `parent`, `student`, `staff` and `admin`. These are roles in this tenant: someone who is signed in and has no role here has none of them. There is no default: a class without it is refused |
 | `options` | Its options, [as a contract holds them](#the-contract). Each needs `describe`, a sentence for an admin on what it does. One of type `record` also needs `of`, which is `location` or `program-type`. The default is none |
 | `data( $db, \%options, \%request )` | A hash of what its template reads |
+| `example( $db, \%options, \%request )` | The same, invented: it is asked in place of `data` when a page is shown as an example. A class whose `roles` are not `'everyone'` is refused without it, and one for everyone is refused with it, because its `data` is always shown |
 | `script` | The path of a script, such as `/js/components/staff-note.js`, or undef for none. The page loads it once. The file must be under `public/` |
 
 The handler asks for `roles` every time. Someone with none of them sees nothing in
-its place, and `data` is not called.
+its place, and `data` is not called. So if a person without a role in the tenant must see
+the component, such as whoever pays for a child, use `'everyone'` and let the controller
+or the step decide who gets the page.
+
+An example shows nothing of a real person, and its words say that it is a sample. A
+part that a script would load never arrives in an example, so the template shows
+invented content in its place, as that of `family-home` does.
+
+A component for everyone is asked for its `data` in an example too. Its `step_data` is
+then what the contract's `example` gives, or `{}` when the contract has none. On such a
+page no component gets a run, errors or answers, whatever the request holds.
+
+**So a component for everyone must show some text with an empty `step_data`,** such as
+"There is nothing to show here." `t/unit/theme-examples.t` shows each component alone, on a
+page without an example, and fails when `data` returns undef or the template writes nothing.
+
+A component for some roles gets the same `step_data` in `example`. If the contract's
+`example` has what it needs, read it there and invent it only once.
 
 `\%options` holds the text of each option that the page gives, with the values put
 in. An option that the page leaves out is not there.
@@ -1790,7 +1873,7 @@ in. An option that the page leaves out is not there.
 | `person` | The hash of the person who is signed in, or undef |
 | `roles` | An arrayref of that person's roles |
 | `run` | The workflow run, or undef |
-| `step_data` | What the step prepared |
+| `step_data` | What the step prepared. In an example, what the contract's `example` gives, or `{}` |
 | `action` | The address that takes the answers of one visitor's run: a form that posts goes here |
 | `path` | The path of the page's own address, without its query: a form that filters the page asks for this one |
 | `query` | The query of the page's address, as a hash of text. Of a name that was sent twice it has the last |
@@ -1804,7 +1887,7 @@ in. An option that the page leaves out is not there.
 **When there is nothing to show,** `data` returns undef. The page then has no
 element and no script for this block, and the log has a warning, not an error. Do
 this when the record that an option names is gone: the rest of the page is still
-shown.
+shown. Do not do it only because `step_data` is empty, if the component is for everyone.
 
 The template gets what `data` returned, and `heading`, `heading_level`, `number`
 and `options`. Those four always come from the page. The template prints the
@@ -1813,6 +1896,10 @@ heading itself. A title or a layout that it sets does not reach the page.
 **A platform web component with a form of its own** follows these rules:
 
 - Its form posts to `action`, and the step of the page reads the answers.
+- `action` is one address. If the page has two buttons that post to two addresses, such as
+  accept and decline, the template writes a form for each and gives it its address itself,
+  made from what `data` returned. A `form` block cannot do this: it has one button, and it
+  posts to `action`.
 - When the step refuses them, `data` gets the errors in `errors` and the answers
   in `typed`. Show each error beside its field, and fill in what was typed. The
   page itself lists all errors.
@@ -1850,8 +1937,8 @@ not have that step.
 
 **Styles.** The page has an element with the component's name, and a browser shows an
 element it does not know inline, as it does a word. If yours holds sections or
-blocks, add its name to the rule `family-home, program-list { display: block; }` in
-`public/css/app.css`.
+blocks, add its name to the rule in `public/css/app.css` below the comment that starts
+with "Platform web components that hold sections".
 
 **A new script must be served before the page that needs it,** because the static site
 is deployed on its own. Ship the script in an earlier release. New styles can be
@@ -1863,6 +1950,12 @@ A new page is written in Markdown. `t/unit/page-list.t` refuses a new `.ep` file
 To convert an old one:
 
 1. **Decide whether it can be converted now.**
+   - Convert only pages of a workflow for now, whose names are `<workflow>/<step>`. The
+     editor finds a page by its workflow (`pages_of` in
+     `Registry::DAO::WorkflowSteps::PageEditor`), so one that a controller shows outside a
+     workflow, such as `waitlist/offer`, is not in its list. Nobody could edit or preview
+     it, and `t/security/preview-shows-nobody.t` fails. Before such a page is converted,
+     `pages_of` needs another way to learn its address and who may open it.
    - Back or a reload can send [a refused form](#a-refused-form) again. A step
      that charges or books needs its own decision first.
    - A page called `index` cannot be converted yet.
@@ -1899,7 +1992,7 @@ To convert an old one:
    that written.
 6. **Write the page** in `themes/1/pages/<workflow>/<step>.md`, and
    [the platform web components](#writing-a-platform-web-component) that it needs.
-   In their HTML:
+   Add each to the table under [The ones there are](#the-ones-there-are). In their HTML:
    - An inline style becomes a class in `public/css/app.css`.
    - A link or a form that led to the page by a fixed address uses `path`. The same
      page can have several addresses: the storefront is at `/` too.
@@ -1910,6 +2003,10 @@ To convert an old one:
    contract, or a contract without a page, stops the application from starting. If
    the old page had an element with the class `landing-page` around it, leave that
    out and set `frame => 'full'`, which writes it. `title` is the old page's `% title`.
+   It is plain text and cannot hold a value. If the old title does, as in "A place is open
+   for Ann", put it into the page as a `#` heading, `# A place is open for {{waitlist.child}}`.
+   The browser's title is then taken from the heading, with the value in it. Give the
+   contract that value, and a `title` without one: "A place is open".
    A page with no form, no list and no values needs only `title`, `layout` and
    `describe => { page => '…' }`.
 
@@ -1929,6 +2026,14 @@ To convert an old one:
    This is shortened: a sentence that is missing stops the application from starting.
    `t/unit/theme-help.t` finds an example that the editor would show and that cannot be
    used. It also lists the names that people have for the pages: add yours there.
+
+   If the contract has `data`, write `example` too, after `describe`: what the step
+   would prepare, for nobody real. Two tests cover the page from then on:
+   - `t/unit/theme-examples.t` shows every page and every platform web component with its
+     example.
+   - `t/security/preview-shows-nobody.t` previews every page as each role and looks for
+     the people it has planted. When your page shows something new of a person, plant
+     that there for a real family.
 8. **Delete the `.ep` file.**
 9. **Change the lists and the themes of tests.**
    - In `t/unit/page-list.t`, take the name out of `@NOT_YET` and lower `$MOST_LEFT`
@@ -1942,11 +2047,14 @@ To convert an old one:
      contract to that theme. `t/unit/theme.t` lists the pages of `t/fixtures/themes`.
 10. **Test it.** Through the application, try: a new record and an old one, a
     refused form, a field that the page leaves out, a field that is cleared, a
-    form with no note, and people who may not see the page. Then run `t/unit`,
+    form with no note, and people who may not see the page. Look at its
+    [preview](#how-a-preview-is-made) as each role that can open it. Then run `t/unit`,
     `t/security` and the tests from step 3.
 11. **Compare it with the pictures,** and list every change that a person can see
-    in the pull request. From now on the page is in the editor's list. Open it there
-    and read what it says the page may use, as an admin would.
+    in the pull request. Compare the preview of each role with them too: only the
+    people may differ, and what a script would do. From now on the page is in the
+    editor's list. Open it there and read what it says the page may use, as an admin
+    would.
 
 ### How blocks are read
 
@@ -2066,6 +2174,7 @@ every example in this document and checks it.
 | `t/controller/pages.t` | Pages, refused forms and platform web components in the real application, with the theme in `t/fixtures/themes` |
 | `t/unit/page-list.t` | Which pages are converted, and which are not |
 | `t/controller/platform-components.t` | `family-home` and `program-list` in the real application |
+| `t/unit/theme-examples.t` | That no page or platform web component lacks its example, that each can be shown, and that no request can ask for one |
 | `t/unit/theme-help.t` | What the editor says a page may use, and that every example can be used |
 | `t/unit/page-reader.t` | Reading a text in a process of its own: the limits and the line |
 | `t/unit/editing-guide.t` | [The guide for admins](../guides/editing-pages.md): its examples, its words and its limits |
@@ -2079,7 +2188,11 @@ every example in this document and checks it.
 | `t/controller/page-editor.t` | Editing and saving |
 | `t/controller/page-editor-history.t` | The history, and every way back |
 | `t/controller/page-editor-ended.t` | The text comes back when the sign-in has ended, and any other button says that nothing was changed |
+| `t/controller/page-preview.t`, `t/playwright/page-preview.spec.js` | The preview: what each kind of person would see, who may ask, and what the frame may do |
+| `t/security/preview-shows-nobody.t` | That no preview shows a real person or anything of another tenant |
+| `t/controller/page-editor-of-tenants.t` | How a tenant comes to the editor and loses it, and that only its own admin uses it |
 | `t/playwright/page-editor-journey.spec.js` | The guide's tasks in a browser, with its own examples |
+| `t/playwright/page-preview-journey.spec.js` | A preview, a mistake, a save and the way back in a browser |
 | `t/playwright/page-editor.spec.js`, `t/playwright/page-editor-save.spec.js`, `t/playwright/page-editor-history.spec.js` | The menu's entry, saving and going back in a browser |
 | `t/playwright/storefront.spec.js` | The storefront in a browser, for a visitor and a parent, with and without JavaScript |
 | `t/playwright/page-styles.spec.js` | How a page's words look on a phone and in a wide window |

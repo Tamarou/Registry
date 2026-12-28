@@ -183,7 +183,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         my $run_id = $self->session->{$session_key};
         if ($run_id) {
             my ($run) = $dao->find(WorkflowRun => { id => $run_id });
-            if ($run && !$run->completed($dao->db) && $self->runner->may_act_on( $run, $self->_session_runs )) {
+            if ($run && $run->resumable($dao->db) && $self->runner->may_act_on( $run, $self->_session_runs )) {
                 return $run;
             }
         }
@@ -194,7 +194,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         return $run;
     }
 
-    method start_workflow() {
+    # %config goes into the new run, as the run it was called from.
+    method start_workflow (%config) {
         my $dao = $self->dao;
         my $workflow_slug = $self->param('workflow')
           // $self->app->storefront_workflow( $self->dao('registry')->db, $self->tenant, $self->_runner )
@@ -212,7 +213,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         }
 
         # A first step that fails (a refused class, a dying process) surfaces as the error it is.
-        my $run = $self->new_run($workflow);
+        my $run = $self->new_run( $workflow, \%config );
 
         # Get the next step
         my $next_step = $run->next_step($dao->db);
@@ -288,15 +289,17 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         return $self->_render_asked_step( $run, $step, $errors, $self->req->params->to_hash );
     }
 
-    # The step that the address names, with these errors. %also is what its template is given besides.
+    # The step that the address names, with these errors. %also is what its template is given besides, and
+    # typed => what was typed there, which the page then shows again.
     method _render_asked_step ( $run, $step, $errors, $params = {}, %also ) {
+        my $typed = delete $also{typed};
         my $dao = $self->dao;
         my $data_json = Mojo::JSON::encode_json($run->data || {});
         my $errors_json = Mojo::JSON::encode_json($errors);
 
         # Get workflow progress data
         my $workflow_progress = $self->_get_workflow_progress($run, $step);
-        my $template_data = $self->runner->page_data( $step, $run, $params );
+        my $template_data = $typed ? $self->runner->page_data_typed( $step, $run, $typed ) : $self->runner->page_data( $step, $run, $params );
         # A step answers _not_found for a request it has nothing for (an unknown section).
         return $self->reply->not_found if delete $template_data->{_not_found};
         $self->runner->drive_waiting($template_data);
@@ -368,22 +371,34 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         # An admin's save in the page editor ends here when another admin signed in meanwhile.
         my $run = $self->run() or return $self->typed_text_back( run_is_not_theirs => 1 ) || $self->reply->not_found;
 
-        # if we're done, stop now
-        return $self->_go_home if $run->completed( $dao->db );
+        # if we're done, stop now. An earlier form of a run whose last page says what was done, such as a
+        # booking that was made while its person waited, still leads there.
+        my $posted = $self->param('step');
+        my $last   = $run->completed( $dao->db ) && $run->latest_step( $dao->db );
+        return $self->_go_home if $last && ( $posted eq $last->slug || !$last->only_tells( $dao->db ) );
 
         # we're not done so process the next step
-        my ($step) = $run->next_step( $dao->db );
+        my ($step) = $last || $run->next_step( $dao->db );
         die "No step found" unless $step;
 
         # A step behind the run: an edit when the run's step offers one there, else a
         # replay (back button, double submit), which changes nothing. Both go to where the run is.
-        if ( ( my $posted = $self->param('step') ) ne $step->slug ) {
-            my $show = $step->slug;
+        if ( $posted ne $step->slug ) {
+            my $show  = $step->slug;
+            my $asked = Registry::DAO::WorkflowStep->find( $dao->db, { workflow_id => $run->workflow_id, slug => $posted } );
+
+            # Another choice from the list that this run began with.
+            return $self->start_workflow( continuation_id => $run->continuation_id ) if $asked && $asked->is_list;
+
+            # A record from a list that is saved, and its form sent again, as from a page the Back button
+            # showed. The last page would say that this was saved.
+            return $self->render( template => 'saved-before', last_step => $step->slug )
+                if ( $last || $run->rests( $dao->db ) ) && $self->workflow->first_step( $dao->db )->is_list;
+
             if ( $step->can('revises') ) {
-                my $data  = $self->req->params->to_hash;
-                my $page  = $self->_page_posted_from;
-                my $asked = $page && Registry::DAO::WorkflowStep->find( $dao->db, { workflow_id => $run->workflow_id, slug => $posted } );
-                $self->runner->add_unshown( $run, $asked, $page, $data ) if $asked && grep { $_ eq $posted } $step->revises($run);
+                my $data = $self->req->params->to_hash;
+                my $page = $asked && $self->_page_posted_from;
+                $self->runner->add_unshown( $run, $asked, $page, $data ) if $page && grep { $_ eq $posted } $step->revises($run);
                 $self->runner->server_owned( $data, $run );
                 if ( my $refused = $run->revise( $dao->db, $step, $posted, $data, $self->_by ) ) {
                     if ($page) {
@@ -391,6 +406,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                         # Read again, because what the step wrote before it refused was undone.
                         return $self->_render_refusal( $self->run, $asked, $page, $refused );
                     }
+                    return $self->_render_asked_step( $self->run, $asked, $refused->{errors}, {}, typed => $refused->{typed} ) if $refused->{typed};
                     $self->flash( validation_errors => $refused->{_validation_errors} || $refused->{errors} );
                     $show = $posted;
                 }
@@ -400,32 +416,6 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         }
 
         my $data = $self->req->params->to_hash;
-        
-        # Special validation for review step
-        if ($step->slug eq 'review') {
-            unless ($data->{terms_accepted}) {
-                $self->flash(validation_errors => ['Terms of Service must be accepted to continue']);
-                return $self->redirect_to($self->url_for);
-            }
-            
-            # Validate that required data exists
-            my $run_data = $run->data || {};
-            my @missing_fields;
-            
-            # Check organization info
-            push @missing_fields, 'Organization name' unless $run_data->{name} || $run_data->{organization_name};
-            push @missing_fields, 'Contact email' unless $run_data->{billing_email} || $run_data->{admin_email};
-            push @missing_fields, 'Admin name' unless $run_data->{admin_name};
-            push @missing_fields, 'Admin email' unless $run_data->{admin_email};
-            
-            if (@missing_fields) {
-                $self->flash(validation_errors => [
-                    'Missing required information: ' . join(', ', @missing_fields)
-                ]);
-                return $self->redirect_to($self->url_for);
-            }
-        }
-
         my $page = $self->_page_posted_from;
         $self->runner->add_unshown( $run, $step, $page, $data ) if $page;
         return $self->_process_step( $run, $step, $data );
@@ -435,6 +425,11 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
     # by the Stripe return leg, which arrives as a GET.
     method _process_step ( $run, $step, $data ) {
         $self->runner->server_owned( $data, $run );
+
+        # A step may limit how often all people of a tenant press what this form asks for. Whether they must wait, only the server says.
+        if ( my $most = $step->can('most_in_a_minute') && $step->most_in_a_minute($data) ) {
+            $data->{_must_wait} = 1 if $self->rate_limiter->seconds_to_wait( join( ':', 'step', $self->tenant, $step->slug ), $most );
+        }
 
         my $result = $run->process( $self->dao->db, $step, $data, $self->_by );
 
@@ -494,6 +489,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             if ( my $page = $self->_page_posted_from ) {
                 return $self->_render_refusal( $run, $step, $page, $result );
             }
+            return $self->_render_asked_step( $run, $step, $validation_errors, {}, typed => $result->{typed} ) if $result->{typed};
 
             if ($self->is_htmx_request) {
                 # HTMX: re-render current step (a fragment) with errors
@@ -699,33 +695,11 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
 
         require Registry::DAO::Tenant;
 
-        my ( $slug, $status, $text );
-
-        if ( defined $typed && length $typed ) {
-            # Their own choosing, normalised rather than rejected: somebody
-            # typing "Clay Studio" into a subdomain box means clay_studio, and
-            # refusing it would be pedantry.
-            $slug = Registry::DAO::Tenant->slug_for_name($typed);
-
-            if ( Registry::DAO::Tenant->slug_is_reserved($slug) ) {
-                ( $status, $text ) = ( 'unavailable', 'Reserved -- please choose another' );
-            }
-            elsif ( Registry::DAO::Tenant->slug_exists( $db, $slug ) ) {
-                # Named, not suffixed. An applicant who asked for `clay` is told
-                # `clay` is gone, so they can pick `clay_pots` themselves rather
-                # than discovering `clay_1` on the confirmation page.
-                ( $status, $text ) = ( 'unavailable', 'Already taken -- please choose another' );
-            }
-            else {
-                ( $status, $text ) = ( 'available', 'Available' );
-            }
-        }
-        else {
-            # Derived from the name, suffixed to something free, as before. The
-            # applicant did not choose it, so there is nothing to refuse.
-            $slug = $self->_generate_subdomain_slug( $db, $name );
-            ( $status, $text ) = ( 'available', 'Available' );
-        }
+        # The same slug, and the same words, as when the tenant is made. An applicant who asked for `clay` is
+        # told that `clay` is gone, so they can pick `clay_pots` themselves; one derived from the name is
+        # suffixed to something free, because they did not choose it.
+        my $slug = Registry::DAO::Tenant->slug_for_signup( $db, trim( $typed // '' ), $name // '' );
+        my $why  = Registry::DAO::Tenant->slug_refused( $db, $slug );
 
         return $self->render(
             inline => '<span class="subdomain-slug <%= $status_class %>"><%= $slug %></span>.<%= $base_domain %>'
@@ -736,9 +710,9 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
             format       => 'html',
             base_domain  => $base,
             slug         => $slug,
-            status_class => $status,
-            status_text  => $text,
-            icon         => $status eq 'available' ? 'OK' : 'X',
+            status_class => $why ? 'unavailable' : 'available',
+            status_text  => $why ? "$why You can type another one below." : 'Available',
+            icon         => $why ? 'X' : 'OK',
         );
     }
 
@@ -825,15 +799,6 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         $name =~ s/-/ /g;
         $name =~ s/\b(\w)/\u$1/g;  # Title case
         return $name;
-    }
-    
-    # The preview an applicant is shown must be the slug they will actually get,
-    # so the derivation is Tenant's and this only adds the availability suffix.
-    # It used to have its own copy that joined with hyphens and stripped
-    # punctuation, while provisioning replaced whitespace and nothing else.
-    method _generate_subdomain_slug($db, $name) {
-        require Registry::DAO::Tenant;
-        return Registry::DAO::Tenant->available_slug_for_name($db, $name);
     }
     
     method start_continuation {

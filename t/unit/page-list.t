@@ -13,7 +13,7 @@ my @OWN = (
         layouts/_menu layouts/app layouts/workflow brand/_head brand/_mark
     ) ],
     [ 'Error pages: they must show when other things are broken' => qw(
-        not_found exception exception.production workflow-not-included errors/forbidden
+        not_found exception exception.production workflow-not-included saved-before errors/forbidden
         errors/_home_link
     ) ],
     [ 'Shared pieces that are not pages' => qw(
@@ -29,8 +29,8 @@ my @OWN = (
     ) ],
     [ 'The page editor: a bad edit must not lock an admin out' => qw(
         page-editor/_attention page-editor/_closed page-editor/_edit page-editor/_list page-editor/pages
-        page-editor/ended
-        page-editor/_errors page-editor/_history page-editor/_make_own
+        page-editor/ended page-editor/preview
+        page-editor/_errors page-editor/_hints page-editor/_history page-editor/_make_own
     ) ],
     [ 'The terms people agreed to: the text is tied to a version' => qw(
         terms

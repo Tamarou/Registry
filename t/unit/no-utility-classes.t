@@ -112,6 +112,7 @@ my @MOVED = (
       templates/not_found.html.ep
       templates/terms.html.ep
       templates/workflow-not-included.html.ep
+      templates/saved-before.html.ep
     ),
 
     # The platform's storefront, which keeps no_container and its background effects
@@ -182,11 +183,13 @@ my @MOVED = (
       templates/page-editor/_closed.html.ep
       templates/page-editor/_edit.html.ep
       templates/page-editor/_errors.html.ep
+      templates/page-editor/_hints.html.ep
       templates/page-editor/_history.html.ep
       templates/page-editor/_list.html.ep
       templates/page-editor/_make_own.html.ep
       templates/page-editor/ended.html.ep
       templates/page-editor/pages.html.ep
+      templates/page-editor/preview.html.ep
       templates/platform-fee-refund-exception/apply.html.ep
       templates/platform-fee-refund-exception/complete.html.ep
       templates/platform-fee-refund-exception/confirm.html.ep

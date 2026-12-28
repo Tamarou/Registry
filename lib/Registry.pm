@@ -7,6 +7,7 @@ use Registry::Utility::BaseDomain ();
 use Registry::Middleware::RateLimit;
 use Registry::Terms;
 use Registry::MCP;
+use Registry::Controller::PagePreview;
 use Registry::PageReader;
 use Registry::Job::AttendanceCheck;
 use Registry::Job::ContinueWorkflowRun;
@@ -891,11 +892,16 @@ class Registry :isa(Mojolicious) {
         # Helper: the signed-in user's role in the current tenant, or undef.
         # Asked of the data on every call rather than read from the session,
         # which carries the global user_type. See
-        # Registry::DAO::Tenant::role_in.
+        # Registry::DAO::Tenant::role_in. The invented person of a preview is in
+        # no table: only Registry::Controller::PagePreview sets their role, for
+        # as long as it writes the page. No parameter becomes a name with a dot
+        # in the stash.
         $self->helper(
             tenant_role => sub ($c) {
                 my $user = $c->stash('current_user');
                 return undef unless ref $user;
+                my $made_up = $c->stash('registry.made_up_role');
+                return $made_up if defined $made_up;
                 require Registry::DAO::Tenant;
                 return Registry::DAO::Tenant->role_in(
                     $c->dao('registry')->db, $c->tenant, $user->{id} );
@@ -1117,7 +1123,7 @@ class Registry :isa(Mojolicious) {
                 return 0 unless $c->req->method eq 'GET';
                 my $id = $c->session("workflow_run_$slug") or return 0;
                 my $run = eval { $c->dao->find( 'Registry::DAO::WorkflowRun', { id => $id } ) } or return 0;
-                return $run->completed( $c->dao->db ) ? 0 : 1;
+                return $run->resumable( $c->dao->db );
             }
         );
 
@@ -1302,6 +1308,9 @@ class Registry :isa(Mojolicious) {
             delete @{ $c->stash }{qw( mojo.session mojo.active_session )};
         } );
 
+        # A request of the editor's preview, whose every answer must be one that its frame can show.
+        my $is_preview = sub ($c) { return uc $c->req->method eq 'POST' && $c->req->url->path->to_route =~ m{\A/page-editor/preview/?\z} };
+
         # CSRF token validation for all state-changing requests.
         # Webhook endpoints use their own HMAC-based auth and are excluded.
         # Accepts token from the csrf_token form field or the X-CSRF-Token header.
@@ -1367,6 +1376,7 @@ class Registry :isa(Mojolicious) {
                     ->csrf_protect;
 
                 if ( !$check || $check->has_error('csrf_token') ) {
+                    return Registry::Controller::PagePreview->refuse($c) if $c->$is_preview && $c->is_from_here;
                     return if $c->typed_text_back;
                     $c->render( text => 'CSRF token validation failed', status => 403 );
                     $c->stash( exception => 'CSRF' );
@@ -1389,14 +1399,19 @@ class Registry :isa(Mojolicious) {
             "object-src 'none'",
             "base-uri 'none'",
         );
+        # The page editor holds a frame of this site's (registry.frame is around), and the preview is shown
+        # in it (inside): as an origin of its own, where no script runs and no form is sent.
+        my %csp_of = ( '' => $csp, around => $csp =~ s/frame-src \K/'self' /r, inside => "sandbox; $csp" );
         $self->hook(
             after_dispatch => sub ($c) {
                 my $headers = $c->res->headers;
-                $headers->header( 'X-Frame-Options'        => 'DENY' );
+                my $frame   = $c->stash('registry.frame') // ( $c->$is_preview ? 'inside' : '' );
+                $headers->header( 'X-Frame-Options'        => $frame eq 'inside' ? 'SAMEORIGIN' : 'DENY' );
+                $headers->cache_control('no-store') if $frame eq 'inside';
                 $headers->header( 'X-Content-Type-Options' => 'nosniff' );
                 $headers->header( 'X-XSS-Protection'       => '0' );
                 # A route may set a stricter policy of its own (the logo does); it is kept, never joined.
-                $headers->header( 'Content-Security-Policy' => $csp )
+                $headers->header( 'Content-Security-Policy' => $csp_of{$frame} )
                     unless defined $headers->header('Content-Security-Policy');
 
                 # The URL of the page is itself a secret on two routes:
@@ -1450,6 +1465,7 @@ class Registry :isa(Mojolicious) {
         # auth hook first, and the before_dispatch below, registered after it,
         # counts it against its person (300 req/min), or its address if unknown.
         my $rate_limiter = Registry::Middleware::RateLimit->new;
+        $self->helper( rate_limiter => sub ($c) { $rate_limiter } );
         $self->hook(
             around_dispatch => sub ($next, $c) {
                 $rate_limiter->around_dispatch($next, $c);
@@ -1805,6 +1821,9 @@ class Registry :isa(Mojolicious) {
         $r->get('/waitlist/:id')->to('waitlist#show')->name('waitlist_show');
         $r->post('/waitlist/:id/accept')->to('waitlist#accept')->name('waitlist_accept');
         $r->post('/waitlist/:id/decline')->to('waitlist#decline')->name('waitlist_decline');
+
+        # The page editor's preview, no step of its workflow: it stores nothing and needs no run.
+        $r->post('/page-editor/preview')->to('page_preview#show')->name('page_preview');
 
         # Workflow routes -- catch-all, must be declared last among /:path routes.
         # Nothing stood between a workflow slug and an anonymous visitor here:

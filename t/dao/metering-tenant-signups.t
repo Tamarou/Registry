@@ -35,7 +35,7 @@ sub signup ( $slug, $offer, %extra ) {
         admin_email => "${slug}_admin\@test.example", admin_username => "${slug}_admin", admin_user_type => 'admin',
         profile => { name => "Studio $slug", slug => $slug }, %extra,
     } } );
-    return ( $run, $run->process( $db, $step, { offer_version => $offer } ) );
+    return ( $run, $run->process( $db, $step, { terms_accepted => 1, offer_version => $offer } ) );
 }
 
 subtest 'a studio provisioned through signup is one tenant_signups event' => sub {

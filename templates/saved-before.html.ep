@@ -1,0 +1,12 @@
+%# ABOUTME: What the form of a record from a list says when it is sent again after saving: this changed nothing.
+%# ABOUTME: Shown in place of the workflow's last page, which says that something was saved.
+% extends 'layouts/workflow';
+% title 'Already saved';
+
+<section class="card" role="status">
+  <p>This is already saved. Sending it again changed nothing.</p>
+  <div class="form-actions">
+    <a class="btn btn-primary" href="<%= url_for('workflow_index') %>">Open the list</a>
+    <a class="btn btn-secondary" href="<%= url_for( 'workflow_step', step => stash('last_step') ) %>">See what was saved</a>
+  </div>
+</section>

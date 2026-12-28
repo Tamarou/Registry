@@ -66,7 +66,7 @@ my %CLOSED = ( 'attendance-check' => 404, 'entitlement-stripe-move' => 404, 'pla
 subtest 'a tenant is provisioned, healthy and shown without the table' => sub {
     my $run = $dao->find( Workflow => { slug => 'tenant-signup' } )->new_run($db);
     $run->process( $db, $run->next_step($db), $_ ) for {}, { slug => 'untabled', name => 'Untabled Clay' },
-        { users => [ { username => 'untabled_owner' } ] }, { terms_accepted => 1, offer_version => platform_solo_offer_version_id($dao) };
+        { admin_username => 'untabled_owner', admin_name => 'Owner', admin_email => 'owner@untabled.test' }, { terms_accepted => 1, offer_version => platform_solo_offer_version_id($dao) };
     my $tenant = Registry::DAO::Tenant->find( $db, { slug => 'untabled' } );
     ok $tenant, 'signup makes the tenant' or return;
     is tables(), 0, 'and no table for templates';

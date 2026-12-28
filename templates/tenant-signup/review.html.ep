@@ -79,7 +79,6 @@
                         <div class="user-details">
                             <div class="user-name"><%= $admin->{name} // 'Not provided' %></div>
                             <div class="user-email"><%= $admin->{email} // 'Not provided' %></div>
-                            <div class="user-username">Username: <%= $admin->{username} // 'Not provided' %></div>
                         </div>
                         <div class="user-role">
                             <span class="role-badge admin">Administrator</span>
@@ -152,9 +151,9 @@
                     <div class="billing-terms">
                         <h4>Terms:</h4>
                         <ul>
-                            <li>No contract -- close your account whenever you like</li>
+                            <li>No contract. When you want to stop, write to us and we close your account</li>
                             <li>No setup fees or hidden charges</li>
-                            <li>Full data export available on request</li>
+                            <li>Your data is yours. Ask us for a copy at any time</li>
                         </ul>
                     </div>
                 </div>
@@ -173,32 +172,32 @@
                     <div class="timeline-item">
                         <div class="timeline-icon">1</div>
                         <div class="timeline-content">
-                            <h4>Instant Access</h4>
-                            <p>Your tenant goes live immediately at <strong><%= $profile->{subdomain} // 'organization' %>.<%= $base_domain %></strong></p>
+                            <h4>Your tenant goes live</h4>
+                            <p>Right away, at <strong><%= $profile->{subdomain} // 'organization' %>.<%= $base_domain %></strong></p>
                         </div>
                     </div>
-                    
+
                     <div class="timeline-item">
                         <div class="timeline-icon">2</div>
                         <div class="timeline-content">
-                            <h4>Welcome Email</h4>
-                            <p>You'll receive login credentials and a getting started guide at <strong><%= $admin->{email} // 'your email' %></strong></p>
+                            <h4>You sign in</h4>
+                            <p>Go there and type <strong><%= $admin->{email} // 'your email address' %></strong>. We email you a code. There is no password.</p>
                         </div>
                     </div>
-                    
+
                     <div class="timeline-item">
                         <div class="timeline-icon">3</div>
                         <div class="timeline-content">
-                            <h4>Team Invitations</h4>
-                            <p>Team member invitation emails will be sent automatically</p>
+                            <h4>You invite your team</h4>
+                            <p>We email nobody until you say so. Once you are signed in, open People and press Send invitation beside each name.</p>
                         </div>
                     </div>
-                    
+
                     <div class="timeline-item">
                         <div class="timeline-icon">4</div>
                         <div class="timeline-content">
-                            <h4>Ready to Use</h4>
-                            <p>Start creating programs and enrolling families immediately</p>
+                            <h4>You set up your programs</h4>
+                            <p>Add your locations and programs. To take payments online, connect Stripe under Payments first.</p>
                         </div>
                     </div>
                 </div>
@@ -206,31 +205,24 @@
         </div>
     </div>
 
-    <!-- Terms, Confirmation, and Action Buttons -->
+    <!-- Agreement and Action Buttons -->
     % unless ($unavailable) {
-        <div class="confirmation-section">
-            <div class="terms-acceptance">
-                <label class="checkbox-container">
-                    <input type="checkbox" id="terms-accepted" name="terms_accepted" value="1" required>
-                    <span class="checkmark"></span>
-                    <span class="terms-text">
-                        I agree to the <a href="/terms" target="_blank">Terms of Service</a>
-                        and <a href="/privacy" target="_blank">Privacy Policy</a>
-                    </span>
-                </label>
-            </div>
-
-        </div>
-
         <div class="form-actions">
             <div class="support-info">
                 <p>Questions? <a href="mailto:support@tinyartempire.com">Contact Support</a></p>
             </div>
-            
+
+            %# Agreement is taken by the button: the sentence beside it says what
+            %# pressing it accepts, and the form records that it was accepted.
+            <input type="hidden" name="terms_accepted" value="1">
+            <p class="terms-text">
+                By creating your tenant, you agree to the
+                <a href="/terms" target="_blank">Terms of Service</a>.
+            </p>
+
             <button type="submit"
                     class="btn btn-primary btn-large"
-                    id="create-tenant"
-                    disabled>
+                    id="create-tenant">
                 <span class="btn-text">Create My Tenant</span>
                 <span class="btn-arrow">&rarr;</span>
             </button>
@@ -403,12 +395,6 @@
     margin-top: 0.25rem;
 }
 
-.user-username {
-    color: var(--text-secondary);
-    font-size: 0.85rem;
-    margin-top: 0.25rem;
-}
-
 .role-badge {
     padding: 0.25rem 0.75rem;
     border-radius: 20px;
@@ -515,57 +501,6 @@
     line-height: 1.5;
 }
 
-.confirmation-section {
-    background: var(--card-bg);
-    border: 1px solid var(--color-border);
-    border-radius: 12px;
-    padding: 2rem;
-    margin-bottom: 2rem;
-}
-
-.terms-acceptance {
-    margin-bottom: 2rem;
-}
-
-.checkbox-container {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.75rem;
-    cursor: pointer;
-    position: relative;
-}
-
-.checkbox-container input[type="checkbox"] {
-    opacity: 0;
-    position: absolute;
-    cursor: pointer;
-}
-
-.checkmark {
-    width: 20px;
-    height: 20px;
-    background: var(--card-bg);
-    border: 2px solid var(--color-border);
-    border-radius: 4px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    transition: all 0.2s;
-}
-
-.checkbox-container input[type="checkbox"]:checked + .checkmark {
-    background: var(--gradient-fill);
-    border-color: var(--color-link);
-}
-
-.checkbox-container input[type="checkbox"]:checked + .checkmark:after {
-    content: '✓';
-    color: white;
-    font-weight: bold;
-    font-size: 14px;
-}
-
 .terms-text {
     color: var(--text-primary);
     line-height: 1.5;
@@ -579,8 +514,6 @@
 .terms-text a:hover {
     text-decoration: underline;
 }
-
-
 
 .form-actions {
     display: flex;
@@ -727,9 +660,6 @@
         justify-content: center;
     }
     
-    .confirmation-section {
-        padding: 1.5rem;
-    }
 }
 
 @media (max-width: 480px) {
@@ -740,11 +670,7 @@
     .section-content {
         padding: 1rem;
     }
-    
-    .confirmation-section {
-        padding: 1rem;
-    }
-    
+
     .next-steps-timeline {
         gap: 1rem;
     }
@@ -756,5 +682,3 @@
     }
 }
 </style>
-
-<script src="<%= static_url %>/js/pages/signup-review.js"></script>

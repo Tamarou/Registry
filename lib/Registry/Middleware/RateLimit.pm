@@ -200,6 +200,13 @@ sub limited_after_auth ($class_or_self, $c) {
     return $class_or_self->_count_or_refuse($c, $key, $limit);
 }
 
+# Seconds until $key may be used again, or 0 when it may be used now, which is counted. For what a controller limits
+# beyond the number of its requests.
+sub seconds_to_wait ( $self, $key, $limit ) {
+    return 0 if $ENV{REGISTRY_RATE_LIMIT_DISABLED};
+    return { $self->check( $key, $limit ) }->{retry_after};
+}
+
 sub _count_or_refuse ($class_or_self, $c, $key, $limit) {
     my %result = $class_or_self->check($key, $limit);
     return 0 if $result{allowed};

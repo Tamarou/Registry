@@ -34,6 +34,24 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
 
     sub table { 'users' }
 
+    # The one rule for when two email addresses are the same: without the spaces
+    # around them and without regard to the capitals of A to Z. Other letters are
+    # compared as they are, so that Perl and every database say the same.
+    # An address is kept, shown and mailed as it was typed; only the spaces go.
+    # Gives the form to compare. $SAME_ADDRESS is the same for a column.
+    sub same_address ( $class, $email ) { return trim( $email // '' ) =~ tr/A-Z/a-z/r }
+
+    my $SAME_ADDRESS = q{lower(btrim(%s, E' \\t\\n\\r\\f\\x0B') COLLATE "C")};
+
+    # Whether somebody has $email already: in the tenant whose schema is given, else
+    # in the one $db is in. The account whose id is given as except does not count.
+    sub email_taken ( $class, $db, $email, %in ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $table = join '.', map { $db->dbh->quote_identifier($_) } grep { defined } $in{schema}, 'user_profiles';
+        return !!$db->query( "SELECT 1 FROM $table WHERE " . sprintf( $SAME_ADDRESS, 'email' ) . ' = ? AND user_id IS DISTINCT FROM ? LIMIT 1',
+            $class->same_address($email), $in{except} )->rows;
+    }
+
     # WHERE for find() and list(), which hand-build their queries because they
     # join user_profiles and SQL::Abstract is not in that path.
     #
@@ -53,6 +71,8 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
     #
     # One builder, not a copy in each method. The copies are how the two came to
     # share a defect that had to be fixed in both places.
+    #
+    # An email is compared by same_address and $SAME_ADDRESS.
     sub _where_for ( $class, $filter ) {
         my ( @clauses, @binds );
 
@@ -60,6 +80,10 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
             # email and name live on user_profiles; everything else on users.
             my $col = ( $key eq 'email' || $key eq 'name' ) ? "up.$key" : "u.$key";
             my $value = $filter->{$key};
+            if ( $key eq 'email' && defined $value ) {
+                $col   = sprintf $SAME_ADDRESS, $col;
+                $value = ref $value eq 'ARRAY' ? [ map { $class->same_address($_) } @$value ] : $class->same_address($value);
+            }
 
             if ( ref $value eq 'ARRAY' ) {
                 unless (@$value) {
@@ -87,9 +111,33 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
         return ( \@clauses, \@binds );
     }
 
+    # By email: the account with exactly that address, else the only one with it in
+    # other capitals. Where several have it so, none: any choice could sign somebody
+    # in to somebody else's account.
+    sub _find_by_email ( $class, $db, $filter ) {
+        my $typed = trim( $filter->{email} );
+        return unless length $typed;
+        my @found = $class->list( $db, $filter )->@*;
+        my ($one) = $class->_meant( $typed, @found );
+        return $one // () if $one || !@found;
+        carp @found . ' accounts have an email address that differs only in capitals or spaces, and none has it as it was typed, so none is used: '
+            . join ', ', map { $_->id } @found;
+        return;
+    }
+
+    # Which of @found, the accounts that have the address $typed, it means.
+    sub _meant ( $class, $typed, @found ) {
+        my ($exact) = grep { $_->email eq $typed } @found;
+        return $exact // ( @found == 1 ? $found[0] : () );
+    }
+
     sub find ( $class, $db, $filter, $order = { -desc => 'u.created_at' } ) {
         $db = $db->db if $db isa Registry::DAO;
-        
+        if ( defined $filter->{email} && !ref $filter->{email} ) {
+            my ($user) = $class->_find_by_email( $db, $filter );
+            return $user // ();
+        }
+
         # Join users and user_profiles tables to get complete user data
         my $query = q{
             SELECT u.id, u.username, u.birth_date, u.user_type, u.grade, u.created_at,
@@ -159,8 +207,11 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
           @{ $class->list( $db, { user_type => [ 'admin', 'staff' ] } ) };
     }
 
+    # No second account is made for an address. With beside_similar, for somebody that find() did not find,
+    # one is made where several have it in other capitals and none of them is meant.
     sub create ( $class, $db, $data //= carp "must provide data" ) {
         $db = $db->db if $db isa Registry::DAO;
+        my $beside_similar = delete $data->{beside_similar};
         
         # Check for tenant context to use schema-qualified table names
         my $tenant_slug = delete $data->{__tenant_slug};
@@ -186,6 +237,8 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
                               grep { exists $data->{$_} } 
                               qw(email name phone data);
 
+            $profile_data{email} = trim( $profile_data{email} ) if defined $profile_data{email};
+
             # Validate input lengths for security
             if (exists $profile_data{email} && defined $profile_data{email} && length($profile_data{email}) > 255) {
                 croak "Email address is too long (maximum 255 characters)";
@@ -200,6 +253,17 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
             # Atomic insert, joining the caller's transaction (signup's) if any
             my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
             
+            # The unique constraint on the address knows only its exact capitals. The lock
+            # makes a second account for it wait here until the first is there to be seen.
+            if ( defined $profile_data{email} ) {
+                $db->query( q{SELECT pg_advisory_xact_lock(hashtext(COALESCE(?, current_schema()) || ':email:' || ?))},
+                    $tenant_slug, $class->same_address( $profile_data{email} ) );
+                croak 'An account with this email address already exists'
+                    if $beside_similar
+                    ? $class->_meant( $profile_data{email}, $class->list( $db, { email => $profile_data{email} } )->@* )
+                    : $class->email_taken( $db, $profile_data{email}, schema => $tenant_slug );
+            }
+
             # Insert into users table (potentially schema-qualified)
             my $result = $db->insert( $users_table, \%user_data, { returning => '*' } );
             
@@ -226,15 +290,29 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
         };
     }
     
-    # A username nobody in this schema has, from the part of $email before the @.
-    sub username_for_email ( $class, $db, $email ) {
+    # A username says nothing about who somebody is: an account is found for a person
+    # by its email address (or its id), never by a username that was typed or made.
+    # Whether somebody has $username: in the tenant whose schema is given, else in
+    # the one $db is in.
+    sub username_taken ( $class, $db, $username, %in ) {
         $db = $db->db if $db isa Registry::DAO;
-        my $base = lc( $email =~ s/\@.*\z//sr ) =~ s/[^a-z0-9._-]//gr;
-        $base = 'user' unless length $base;
-        my ( $name, $n ) = ( $base, 1 );
-        $name = $base . ++$n while $db->select( 'users', 'id', { username => $name } )->rows;
+        my $table = join '.', map { $db->dbh->quote_identifier($_) } grep { defined } $in{schema}, 'users';
+        return !!$db->query( "SELECT 1 FROM $table WHERE username = ?", $username )->rows;
+    }
+
+    # $wanted when nobody has it, else $wanted with a number. %in is that of username_taken.
+    sub free_username ( $class, $db, $wanted, %in ) {
+        my ( $name, $n ) = ( $wanted, 1 );
+        while ( $class->username_taken( $db, $name, %in ) ) { $n++; $name = substr( $wanted, 0, 255 - length $n ) . $n }
         return $name;
     }
+
+    # A username from the part of $email before the @, and one that nobody has.
+    sub username_wanted ( $class, $email ) {
+        my $wanted = lc( $email =~ s/\@.*\z//sr ) =~ s/[^a-z0-9._-]//gr;
+        return length $wanted ? $wanted : 'user';
+    }
+    sub username_for_email ( $class, $db, $email, %in ) { return $class->free_username( $db, $class->username_wanted($email), %in ) }
 
     # Whether this account may be used at all.
     #

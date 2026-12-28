@@ -7,7 +7,7 @@ const { execSql, newTenant, seedTenant, signedInState } = require('./journey_hel
 
 test.describe.configure({ mode: 'serial', timeout: 240000 });
 
-const WINDOWS = [{ width: 390, height: 844 }, { width: 1280, height: 720 }];
+const WINDOWS = [{ width: 390, height: 844 }, { width: 1280, height: 720 }, { width: 1800, height: 1000 }];
 const LIST = '``` program-list\n```\n';
 const WORDS = 'Clay is dug, dried, mixed and left to rest before anyone shapes it, and what is made of it is fired twice.';
 const EVERY_BLOCK = [
@@ -81,14 +81,15 @@ test.describe('the look of an own storefront', () => {
         expect(await headingsNotTold(page, '.landing-page'), `${width}: each heading is less than the one before`).toEqual([]);
         expect((await contrastFailures(page)).filter(({ el }) => /landing-page/.test(el)), `${width}: ${colorScheme}: the words stand out`).toEqual([]);
 
-        // One column, in the middle, that is no wider than a line can be read.
+        // One column that is no wider than a line can be read, and begins where the cards do.
         const boxes = await page.locator('.landing-page > :not(program-list, script)').evaluateAll((all) => all.map((element) => {
           const { left, right } = element.getBoundingClientRect();
           return [Math.round(left), Math.round(innerWidth - right)];
         }));
         expect(new Set(boxes.map(String)).size, `${width}: every block has the same edges`).toBe(1);
-        expect(Math.abs(boxes[0][0] - boxes[0][1]), `${width}: in the middle`).toBeLessThanOrEqual(1);
-        expect(width - 2 * boxes[0][0], `${width}: as wide as a line can be read`).toBeLessThanOrEqual(800);
+        const cards = await page.locator('.landing-features-container').first().evaluate((node) => Math.round(node.getBoundingClientRect().left));
+        expect(boxes[0][0], `${width}: in line with the programs`).toBe(cards);
+        expect(width - boxes[0][0] - boxes[0][1], `${width}: as wide as a line can be read`).toBeLessThanOrEqual(800);
 
         // The storefront's contract has no form and no photo yet, so these are put in as Registry::PageHtml writes them.
         await page.locator('.landing-page').evaluate((root) => {

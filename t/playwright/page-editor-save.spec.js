@@ -3,7 +3,7 @@
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
 const { horizontalOverflow } = require('./fixtures/ui-checks');
-const { execSql, newTenant, phoneOf, queryJson, seedTenant, signedInState } = require('./journey_helpers');
+const { execSql, newTenant, phoneOf, queryJson, signedInState } = require('./journey_helpers');
 
 test.describe.configure({ mode: 'serial', timeout: 240000 });
 
@@ -16,7 +16,6 @@ let storageState;
 test.describe('editing a page', () => {
   test.beforeAll(async ({ browser, testDB }) => {
     tenant = await newTenant(browser, testDB);
-    seedTenant(testDB, 'setup_page_editor.pl', tenant.slug);
     storageState = await signedInState(browser, testDB, tenant.slug, tenant.adminId, tenant.base);
   });
 
@@ -64,9 +63,20 @@ test.describe('editing a page', () => {
       const broken = `# ${words}\n\n{{tenant.nmae}}\n\n${shipped}`;
       await box(page).fill(broken);
       await save(page);
-      await expect(alert(page)).toHaveText('Tick the box to use your own pages. Nothing is saved yet.');
-      await expect(alert(page)).toBeFocused();
+      const question = page.locator('#make_own_asks');
+      await expect(question).toHaveText('Tick the box to use your own pages. Nothing is saved yet.');
+      await expect(alert(page).first(), 'the mistake is told in the same answer').toContainText('Line 3, "{{tenant.nmae}}"');
+      await expect(alert(page).first()).toBeFocused();
       await expect(box(page)).toHaveValue(broken);
+
+      // The question alone, which has the focus and stands at its box.
+      await box(page).fill(broken.replace('nmae', 'name'));
+      await save(page);
+      await expect(question).toBeFocused();
+      await expect(question).toBeInViewport({ ratio: 1 });
+      await expect(page.getByLabel('Use my own pages.')).toBeInViewport({ ratio: 1 });
+      await captureScreens(page, 'page-editor/edit-asks', testInfo);
+      await box(page).fill(broken);
       await page.getByLabel('Use my own pages.').check();
       await save(page);
       await expect(alert(page)).toContainText('Line 3, "{{tenant.nmae}}"');
@@ -209,6 +219,65 @@ test.describe('editing a page', () => {
       await box(page).fill('');
     }
     expect(stored(testDB)).toEqual([]);
+    await page.context().close();
+  });
+
+  test("a mistake's line leads to it in the box", { tag: ['@journey:page-editor'] }, async ({ browser, testDB }) => {
+    startAgain(testDB, true);
+    for (const options of [{ viewport: { width: 1280, height: 900 } }, phoneOf(browser)]) {
+      const { page } = await adminPage(browser, options);
+      await page.goto(`${tenant.base}${ADDRESS}`);
+      const text = `# Clay\n\n${'word '.repeat(120)}\n\n${'A line of words.\n\n'.repeat(60)}{{tenant.nmae}} is here\n\n${LIST}`;
+      const chosen = () => box(page).evaluate((node) => node.value.slice(node.selectionStart, node.selectionEnd));
+      // Nothing, or where the line is and what it had to be between.
+      const outOfSight = () => box(page).evaluate((node) => {
+        const row = parseFloat(getComputedStyle(node).lineHeight);
+        const copy = node.cloneNode();
+        copy.removeAttribute('id');
+        copy.rows = 1;
+        copy.value = node.value.slice(0, node.selectionEnd);
+        node.after(copy);
+        const bottom = copy.scrollHeight - node.scrollTop;
+        copy.remove();
+        const { top } = node.getBoundingClientRect();
+        const bar = document.querySelector('.shell-bar').getBoundingClientRect().bottom;
+        const seen = bottom - row >= 0 && bottom <= node.clientHeight + row && top + bottom - row >= bar && top + bottom <= window.innerHeight;
+        return seen ? '' : `a line of ${row} ends at ${bottom} of a box of ${node.clientHeight}, which begins at ${top}, below a bar to ${bar}, in a window of ${window.innerHeight}`;
+      });
+
+      // With the keyboard, and when a line more stands above.
+      await box(page).fill(text);
+      await save(page);
+      await expect(alert(page)).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(page.getByRole('button', { name: 'Line 125' })).toBeFocused();
+      await page.keyboard.press('Enter');
+      expect(await chosen()).toBe('{{tenant.nmae}} is here');
+      await expect.poll(outOfSight, 'and the line is in sight').toBe('');
+      await expect(box(page)).toBeFocused();
+
+      await box(page).fill(`More\n\n${text}`);
+      await page.getByRole('button', { name: 'Line 125' }).click();
+      expect(await chosen()).toBe('{{tenant.nmae}} is here');
+      await expect.poll(outOfSight, 'also then').toBe('');
+      expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
+      await page.context().close();
+    }
+  });
+
+  test('pasted text is saved with a hint', { tag: ['@journey:page-editor'] }, async ({ browser, testDB }, testInfo) => {
+    startAgain(testDB, true);
+    const { page } = await adminPage(browser);
+    await page.goto(`${tenant.base}${ADDRESS}`);
+    await box(page).fill(`What to bring:\n• clay\n• an apron\n\n    Mondays only\n\n${LIST}`);
+    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    await expect(page.frameLocator('iframe[name=preview]').locator('[data-hints]')).toContainText('Lines 2 to 3, "• clay": These lines begin with •.');
+    await captureScreens(page, 'page-editor/preview-hints', testInfo);
+    await save(page);
+    await expect(status(page)).toContainText('Saved.');
+    await page.locator('[data-hints]').getByRole('button', { name: 'Lines 2 to 3' }).click();
+    expect(await box(page).evaluate((node) => node.value.slice(node.selectionStart, node.selectionEnd))).toBe('• clay\n• an apron');
+    await captureScreens(page, 'page-editor/edit-hints', testInfo);
     await page.context().close();
   });
 

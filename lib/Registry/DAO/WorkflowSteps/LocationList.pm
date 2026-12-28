@@ -8,6 +8,8 @@ class Registry::DAO::WorkflowSteps::LocationList :isa(Registry::DAO::WorkflowSte
 
 use Registry::DAO::Location;
 
+method is_list () { 1 }
+
 method process ($db, $form_data, $run = undef) {
     $run //= do { my $w = $self->workflow($db); $w->latest_run($db) };
 

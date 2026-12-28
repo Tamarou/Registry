@@ -35,7 +35,7 @@ sub signup ($slug) {
         admin_email => "${slug}_admin\@test.example", admin_username => "${slug}_admin", admin_user_type => 'admin',
         profile => { name => "Studio $slug", slug => $slug },
     } } );
-    return $run->process( $db, $step, { offer_version => $SOLO_CURRENT } );
+    return $run->process( $db, $step, { terms_accepted => 1, offer_version => $SOLO_CURRENT } );
 }
 
 subtest 'a signup queues one setup run, at once' => sub {
