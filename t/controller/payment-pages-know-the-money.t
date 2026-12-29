@@ -12,7 +12,7 @@ use Mojo::URL;
 use Test::Registry::DB;
 use Test::Registry::FakeStripe;
 use Test::Registry::Fixtures;
-use Test::Registry::Helpers qw( authenticate_as days_from_now import_all_workflows );
+use Test::Registry::Helpers qw( authenticate_as days_from_now import_all_workflows join_tenant );
 use Test::Registry::Mojo;
 use Test::Registry::Offers qw( offer_terms );
 use Test::Registry::PricingProbe qw( state_platform_terms );
@@ -397,6 +397,35 @@ subtest 'the page while a paid booking is made, or cannot be made' => sub {
     $c->{run} = Registry::DAO::WorkflowRun->find( $db, { id => $c->{run}->id } );
     my $complete = $c->{run}->workflow($db)->get_step( $db, { slug => 'complete' } );
     $t->get_ok( $c->{at} =~ s/payment\z/${\ $complete->slug}/r )->status_is(200); says( qr/We are confirming your payment/, 'it says that the payment is being confirmed' ); says_not( $ANEW, 'and does not offer to start again' );
+};
+
+subtest 'a refund that Stripe keeps failing' => sub {
+    my $admin = Test::Registry::Fixtures::create_user( $dao, { username => 'pages_admin', name => 'Admin', email => 'pages_admin@test.example', user_type => 'admin' } );
+    join_tenant( $dao, $admin, 'admin' );
+    my $log = $t->app->log;
+    my ( $handle, $level ) = ( $log->handle, $log->level );
+    open my $kept, '>', \my $said or die $!;
+    $log->handle($kept)->level('error');
+    my $c      = booking();
+    my $intent = started($c);
+    $stripe->set( intent => $intent, status => 'succeeded' )->set( down => 'POST refunds' );
+    lapse($c);
+    fill($c);
+    press($c);
+    my $backoff = $minion->backoff;
+    $minion->backoff( sub (@) { 0 } );
+    drive($minion) for 1 .. 10;
+    $minion->backoff($backoff);
+    $stripe->set( down => '' );
+    $log->handle($handle)->level($level);
+    my @told = $db->query( q{SELECT message FROM notifications WHERE user_id = ? AND metadata->>'workflow_run_id' = ?
+        AND subject LIKE 'A background task stopped%'}, $admin->id, $c->{run}->id )->arrays->flatten->each;
+    is scalar @told, 1, 'the admins are told, once';
+    my $id = ( payments_of($c) )[0]->id;
+    like $told[0], qr/Stripe could not be reached, or could not answer\. It is about payment $id\./, 'in plain words, and which payment';
+    unlike $told[0], qr/api_error|payer\@|\.pm/, 'and not in those of Stripe';
+    like $said, qr/refund of payment $id .*Stripe api_error/, 'the log has the kind of error';
+    unlike $said, qr/payer\@test/, 'and no address';
 };
 
 subtest 'the log says which error of Stripe it was, and not in its words' => sub {
