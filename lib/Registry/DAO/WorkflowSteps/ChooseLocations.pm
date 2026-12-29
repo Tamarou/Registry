@@ -7,9 +7,7 @@ use constant CONNECTOR => 'open';
 
 use Registry::DAO::Location;
 
-method process ($db, $form_data, $run = undef) {
-    $run //= do { my $w = $self->workflow($db); $w->latest_run($db) };
-    
+method process ($db, $form_data, $run) {
     # If form was submitted. A single checked checkbox arrives as a scalar
     # from Mojo's param->to_hash; multiple arrive as an arrayref. Normalize.
     if ($form_data->{location_ids}) {
@@ -27,7 +25,7 @@ method process ($db, $form_data, $run = undef) {
                 return {
                     next_step => $self->id,
                     errors => ["Invalid location selected: $location_id"],
-                    data => $self->prepare_data($db)
+                    data => $self->prepare_data($db, $run)
                 };
             }
             push @locations, {
@@ -48,23 +46,24 @@ method process ($db, $form_data, $run = undef) {
     # Show selection form
     return {
         next_step => $self->id,
-        data => $self->prepare_data($db)
+        data => $self->prepare_data($db, $run)
     };
 }
 
 # Render contract: templates read stash('step_data'), so wrap prepare_data
 # under that key for the controller's GET render path.
 method prepare_template_data ($db, $run, $params = {}) {
-    return { step_data => $self->prepare_data($db) };
+    return { step_data => $self->prepare_data($db, $run) };
 }
 
-method prepare_data ($db) {
+# What the form shows of $run, the run it is a page of.
+method prepare_data ($db, $run) {
     # Get all available locations
     my $locations = Registry::DAO::Location->list($db);
     
     return {
         locations => $locations,
-        project_name => $self->workflow($db)->latest_run($db)->data->{project_name}
+        project_name => $run->data->{project_name}
     };
 }
 

@@ -244,8 +244,7 @@ my %ALLOWED = (
         'entitlement' => [ 2, 'Comments say what expires; the step stores a choice and reads no booking.' ],
     },
     'Registry::DAO::WorkflowSteps::GenerateEvents' => {
-        'User' => [ 2, 'It lists the staff who may teach, and staff names may be read.' ],
-        'users' => [ 2, 'Comments speak of the staff who may teach.' ],
+        'users' => [ 1, 'A comment speaks of who may teach; GenerateOccurrences lists them, staff and admins by role, and their names may be read.' ],
     },
     'Registry::DAO::WorkflowSteps::GenerateOccurrences' => {
         'users' => [ 1, 'It lists the staff and admins who may teach, by role, and their names may be read.' ],

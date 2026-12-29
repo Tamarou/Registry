@@ -8,11 +8,10 @@ class Registry::DAO::WorkflowSteps::GenerateEvents :isa(Registry::DAO::WorkflowS
 use constant CONNECTOR => 'open';
 
 use Registry::DAO::Resource;
-use Registry::DAO::User;
+use Registry::DAO::WorkflowSteps::GenerateOccurrences;
 use DateTime;
 
-method process ($db, $form_data, $run = undef) {
-    $run //= do { my $w = $self->workflow($db); $w->latest_run($db) };
+method process ($db, $form_data, $run) {
     my $data = $run->data;
 
     # Bracketed field names (generation_params[start_date],
@@ -36,16 +35,26 @@ method process ($db, $form_data, $run = undef) {
             return {
                 next_step => $self->id,
                 errors => ['Choose a start date and from 1 to 52 weeks'],
-                data => $self->prepare_data($db)
+                data => $self->prepare_data($db, $run)
             };
         }
         
+        # Whoever is chosen is of the tenant's staff or admins. A blank choice is none.
         my $teacher_assignments = $form_data->{teacher_assignments} || {};
+        my %may_teach = map { $_->{id} => 1 } Registry::DAO::WorkflowSteps::GenerateOccurrences->teachers($db)->@*;
+        if ( ref $teacher_assignments ne 'HASH' || grep { length && !$may_teach{$_} } values %$teacher_assignments ) {
+            return {
+                next_step => $self->id,
+                errors => ['Choose a teacher from your staff and administrators'],
+                data => $self->prepare_data($db, $run)
+            };
+        }
 
-        # A tenant of one has nobody to pick: the teacher select only renders
-        # when other users exist, and events.teacher_id is NOT NULL, so a solo
-        # operator could not schedule anything at all -- every location failed
-        # with a generic "Failed to create session" (#401).
+        # A tenant of one need not pick: the teacher select may be left at "Me",
+        # or not render with no staff or admin among the tenant's users.
+        # events.teacher_id is NOT NULL, so without a fallback a solo operator
+        # could not schedule anything at all -- every location failed with a
+        # generic "Failed to create session" (#401).
         #
         # The person driving the workflow is the honest default. For a solo
         # business they are the teacher, and the /:workflow guard means there
@@ -71,7 +80,7 @@ method process ($db, $form_data, $run = undef) {
                         'No teacher for ' . $location->{name}
                           . ', and no signed-in user to fall back to.'
                     ],
-                    data => $self->prepare_data($db),
+                    data => $self->prepare_data($db, $run),
                 };
             }
             my $session_data = $self->create_session_for_location(
@@ -85,7 +94,7 @@ method process ($db, $form_data, $run = undef) {
                 return {
                     next_step => $self->id,
                     errors => [$session_data->{error}],
-                    data => $self->prepare_data($db)
+                    data => $self->prepare_data($db, $run)
                 };
             }
             
@@ -103,7 +112,7 @@ method process ($db, $form_data, $run = undef) {
     # Show generation form
     return {
         next_step => $self->id,
-        data => $self->prepare_data($db)
+        data => $self->prepare_data($db, $run)
     };
 }
 
@@ -188,22 +197,18 @@ method day_name_to_offset ($day_name) {
 # Render contract: templates read stash('step_data'), so wrap prepare_data
 # under that key for the controller's GET render path.
 method prepare_template_data ($db, $run, $params = {}) {
-    return { step_data => $self->prepare_data($db) };
+    return { step_data => $self->prepare_data($db, $run) };
 }
 
-method prepare_data ($db) {
-    my $workflow = $self->workflow($db);
-    my $run = $workflow->latest_run($db);
+# What the form shows of $run, the run it is a page of.
+method prepare_data ($db, $run) {
     my $data = $run->data;
-
-    # Get available teachers for assignment (all staff users)
-    my $teachers = Registry::DAO::User->list($db, { user_type => 'staff' });
 
     return {
         project_name => $data->{project_name},
         configured_locations => $data->{configured_locations},
         total_locations => scalar(@{$data->{configured_locations} || []}),
-        available_teachers => $teachers
+        available_teachers => Registry::DAO::WorkflowSteps::GenerateOccurrences->teachers($db),
     };
 }
 

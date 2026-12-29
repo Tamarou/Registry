@@ -10,7 +10,7 @@ defer { done_testing };
 
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
-use Test::Registry::Helpers qw( days_from_now own_run_right );
+use Test::Registry::Helpers qw( days_from_now join_tenant own_run_right );
 use Registry::DAO;
 use Registry::DAO::Location;
 use Registry::DAO::Project;
@@ -100,10 +100,13 @@ subtest 'a solo tenant generates no offers' => sub {
 };
 
 subtest 'an explicit choice still wins over the fallback' => sub {
-    my $other = Registry::DAO::User->create( $db, {
+    # A member of the tenant, as an invited one is: an account, a membership and a copy here.
+    my $other = Registry::DAO::User->create( $dao->db, {
         username => 'hired_help', name => 'Hired Help',
         email => 'help@solo.test', user_type => 'staff',
     } );
+    join_tenant( $dao, $other, 'staff', 'solo_studio' );
+    $dao->db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', 'solo_studio', $other->id );
     my $sessions = generate( {}, { teacher_assignments => sub ($location) { +{ $location->id => $other->id } } } );
     is_deeply [ sort { $a cmp $b } keys %{ { map { $_ => 1 } teachers_of( $sessions->[0] )->@* } } ], [ $other->id ],
         'the one who was chosen teaches every day, not the owner';

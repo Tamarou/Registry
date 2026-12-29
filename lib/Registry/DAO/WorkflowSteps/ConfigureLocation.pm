@@ -7,8 +7,7 @@ use constant CONNECTOR => 'open';
 
 use Registry::DAO::ProgramType;
 
-method process ($db, $form_data, $run = undef) {
-    $run //= do { my $w = $self->workflow($db); $w->latest_run($db) };
+method process ($db, $form_data, $run) {
     my $data = $run->data;
 
     # Bracketed field names (location_configs[<id>][capacity]) arrive flat.
@@ -29,7 +28,7 @@ method process ($db, $form_data, $run = undef) {
                 return {
                     next_step => $self->id,
                     errors => ["Capacity must be greater than 0 for location: $location->{name}"],
-                    data => $self->prepare_data($db)
+                    data => $self->prepare_data($db, $run)
                 };
             }
             
@@ -55,19 +54,18 @@ method process ($db, $form_data, $run = undef) {
     # Show configuration form
     return {
         next_step => $self->id,
-        data => $self->prepare_data($db)
+        data => $self->prepare_data($db, $run)
     };
 }
 
 # Render contract: templates read stash('step_data'), so wrap prepare_data
 # under that key for the controller's GET render path.
 method prepare_template_data ($db, $run, $params = {}) {
-    return { step_data => $self->prepare_data($db) };
+    return { step_data => $self->prepare_data($db, $run) };
 }
 
-method prepare_data ($db) {
-    my $workflow = $self->workflow($db);
-    my $run = $workflow->latest_run($db);
+# What the form shows of $run, the run it is a page of.
+method prepare_data ($db, $run) {
     my $data = $run->data;
 
     # Get program type defaults
