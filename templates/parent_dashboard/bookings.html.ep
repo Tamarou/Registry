@@ -32,7 +32,7 @@
     % for my $b (@{ $child->{bookings} }) {
     <article class="card" data-booking="<%= $b->{entitlement_id} %>">
         <h3><%= $b->{session} %></h3>
-        <p class="item-meta"><%= $b->{offer} %> &middot; <%= Registry::DAO::Resource->range_words( $b->@{qw( first_day last_day )} ) %> &middot; <%= $b->{state} %></p>
+        <p class="item-meta"><%= $b->{offer} %> &middot; <%= day_range( $b->@{qw( first_day last_day )} ) %> &middot; <%= $b->{state} %></p>
 
         % if ($b->{past_due}) {
         <div class="alert alert-error" role="alert">

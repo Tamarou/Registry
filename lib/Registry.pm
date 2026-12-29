@@ -508,6 +508,12 @@ class Registry :isa(Mojolicious) {
             }
         );
 
+        # The days from the first to the last, in words; one day is said once.
+        $self->helper( day_range => sub ( $c, $first, $last ) {
+            require Registry::DAO::Resource;
+            return Registry::DAO::Resource->range_words( $first, $last );
+        } );
+
         # Where a location is, for a page that shows it as text: <%= location_address $line, $place %>. $line is the whole
         # address, which a screen shows. A page for the Claude connector gets the city and state of the hash $place alone,
         # because a location may be somebody's home. Without them the answer is empty, and the location's name has to do.

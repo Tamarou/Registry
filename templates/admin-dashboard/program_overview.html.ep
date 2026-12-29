@@ -55,7 +55,7 @@
                                 <a class="btn btn-sm btn-outline"
                                    href="<%= url_for('admin_session_edit', id => $sess->{id}) %>">Edit</a>
                                 <div class="item-meta">
-                                    <%= Registry::DAO::Resource->range_words( $sess->@{qw( first_day last_day )} ) %>
+                                    <%= day_range( $sess->@{qw( first_day last_day )} ) %>
                                     (<%= $sess->{time_zone} %>)
                                     &bull; <%= $sess->{held} %>/<%= $sess->{capacity} // '∞' %> held
                                     &bull; <%= $sess->{waiting} %> waiting
