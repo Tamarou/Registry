@@ -10,6 +10,10 @@ class Registry::Job::ContinueWorkflowRun {
     use Registry::DAO::Tenant;
     use Registry::DAO::WorkflowRun;
 
+    use Registry::MCP::Stops;
+
+    my $UUID = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
+
     sub register ($class, $app) {
         # Only the run's arguments: options such as alert_admins are for code, never job args.
         $app->minion->add_task( continue_workflow_run => sub ($job, @args) {
@@ -21,28 +25,43 @@ class Registry::Job::ContinueWorkflowRun {
     # past an outage of Stripe, and inside the day that it keeps a key. One job waits per run. When one does already, or is
     # at work, nothing is added; with now => 1 something has changed that the run can go on with, so a job
     # that waits for its next attempt is brought forward, and one is added to one at work, which may have read the run before.
+    # With client_id an app of the connector queues it: that job stops before a closed step, so for anybody else it does not
+    # count, and a waiting one gives way to theirs. An app leaves the job of anybody else as it is.
     sub enqueue ( $class, $minion, $slug, $run_id, %opt ) {
-        my $guard = $minion->guard( "continue_workflow_run:$run_id", 30 );
+        # An app has a guard of its own: one that queues at the same moment must not turn anybody else away.
+        my $is_app = defined $opt{client_id};
+        my $guard  = $minion->guard( "continue_workflow_run:$run_id" . ( $is_app ? ':app' : '' ), 30 );
         return if !$guard && !$opt{now};
         my $jobs = $minion->jobs( { tasks => ['continue_workflow_run'], notes => [$run_id],
             states => [ 'inactive', $opt{now} ? () : 'active' ] } );
-        if ( my $waiting = $jobs->next ) {
-            return $waiting->{id} if !$opt{now} || $minion->job( $waiting->{id} )->retry( { delay => 0, attempts => 10 } );
+        my ( @of_apps, @of_others );
+        while ( my $info = $jobs->next ) { push @{ exists $info->{args}[0]{client_id} ? \@of_apps : \@of_others }, $info->{id} }
+        if ( my $waiting = $of_others[0] // ( $is_app ? $of_apps[0] : undef ) ) {
+            return $waiting if !$opt{now} || ( $is_app && @of_others );
+            my $job = $minion->job($waiting);
+            return $waiting if $job && $job->retry( { delay => 0, attempts => 10 } );
         }
-        return $minion->enqueue( continue_workflow_run => [ { tenant => $slug, run_id => $run_id } ],
+        my $id = $minion->enqueue( continue_workflow_run => [ { tenant => $slug, run_id => $run_id, ( $is_app ? ( client_id => $opt{client_id} ) : () ) } ],
             { attempts => 10, notes => { $run_id => 1 } } );
+        # Only now, so that the run is never without a job. One at work is not removed, and stops where it has to.
+        if ( !$is_app ) { $_->remove for grep { defined } map { $minion->job($_) } @of_apps }
+        return $id;
     }
 
     # Drives the run and returns where it stopped; the caller finishes the job,
     # so a job that drives a run as part of its work can report its own result.
     # A caller that owns the run's retries passes alert_admins => 0: a halt is
     # then logged, not put in front of the tenant's admins.
+    # With client_id among the arguments an app queued it, and it takes no step that is closed to one.
     method run ( $job, $args, %opt ) {
         my ( $tenant, $run_id ) = ref $args eq 'HASH' ? $args->@{qw(tenant run_id)} : ();
         die "continue_workflow_run needs a tenant and a run_id\n"
             unless defined $tenant && defined $run_id && !ref $tenant && !ref $run_id;
         die "continue_workflow_run: run_id is not a UUID\n"
-            unless $run_id =~ /\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
+            unless $run_id =~ $UUID;
+        # Never taken for a job of anybody else, which no step is closed to.
+        die "continue_workflow_run: client_id is not a UUID\n"
+            if exists $args->{client_id} && ( $args->{client_id} // '' ) !~ $UUID;
         # The slug becomes a search_path, so only a known tenant's is used.
         die "continue_workflow_run: tenant is not a registered tenant\n"
             unless Registry::DAO::Tenant->find( $job->app->dao->db, { slug => $tenant } );
@@ -53,7 +72,7 @@ class Registry::Job::ContinueWorkflowRun {
         # run where the first left it. Released however the drive ends.
         Registry::DAO::WorkflowRun->take_driver_lock( $db, $run_id );
         my $done;
-        try { $done = $self->_drive( $job, $db, $tenant, $run_id, $opt{alert_admins} // 1 ) }
+        try { $done = $self->_drive( $job, $db, $tenant, $run_id, $opt{alert_admins} // 1, $args->{client_id} ) }
         catch ($e) {
             Registry::DAO::WorkflowRun->release_driver_lock( $db, $run_id );
             die $e;
@@ -62,30 +81,43 @@ class Registry::Job::ContinueWorkflowRun {
         return $done;
     }
 
-    method _drive ( $job, $db, $tenant, $run_id, $alert_admins ) {
+    method _drive ( $job, $db, $tenant, $run_id, $alert_admins, $client_id ) {
         my $run = Registry::DAO::WorkflowRun->find( $db, { id => $run_id } )
             or die "continue_workflow_run: run not found: $run_id in tenant $tenant\n";
+
+        # Whether an app queued this and may not take $at.
+        my $is_closed = sub ($at) { defined $client_id && defined Registry::MCP::Stops->reason( $db, $run->workflow($db), $at, $run ) };
+
+        # A change that ended refused or declined may still be paid by a card form left open: the
+        # payment's webhook queues this drive, and the late payment is refunded (CompleteChange).
+        my $is_late = $run->data->{change_refused} || defined $run->data->{change_declined};
+
+        # Before the halt below is cleared: a job that may do nothing here must leave an admin's work in sight.
+        if ( defined $client_id ) {
+            my $first = $is_late ? $run->workflow($db)->get_step( $db, { slug => 'complete-change' } ) : $run->completed($db) ? undef : $run->next_step($db);
+            return { run_id => $run->id, stopped_at => $first->slug, reason => 'needs_person' } if $first && $is_closed->($first);
+        }
+
         # It is being driven again, so it is not halted now. A step takes a halted run for one that waits for an admin.
         $run->update_data( $db, { __driver => undef } ) if ref $run->data->{__driver} eq 'HASH' && $run->data->{__driver}{state};
 
         my $step;
         try {
-            # A change that ended refused or declined may still be paid by a card form left open: the
-            # payment's webhook queues this drive, and the late payment is refunded (CompleteChange).
             # Whether or not it is finished: the person's return may have come first. $step is set so that a
             # refund that keeps failing is put before the admins on the last attempt.
-            if ( $run->data->{change_refused} || defined $run->data->{change_declined} ) {
+            if ($is_late) {
                 $step = $run->workflow($db)->get_step( $db, { slug => 'complete-change' } );
                 my $late = _settled( $step->settle_late_payment( $db, $run ) );
                 die $late->{retry} if $late->{retry};
             }
             while ( !$run->completed($db) ) {
                 $step = $run->next_step($db) or last;
+                return _stopped( $db, $run, $step->slug, 'needs_person' ) if $is_closed->($step);
 
                 # Nobody is there to agree to terms. An earlier release kept the word in the run.
                 my %answers = $run->data->%*;
                 delete $answers{terms_accepted};
-                my $result = _settled( $run->process( $db, $step, \%answers, { job => 'continue_workflow_run' } ) );
+                my $result = _settled( $run->process( $db, $step, \%answers, { job => 'continue_workflow_run', client => $client_id } ) );
 
                 # A step that cannot go on yet but may later, with nobody present, is retried.
                 die $result->{retry} if $result->{retry};
@@ -138,6 +170,15 @@ class Registry::Job::ContinueWorkflowRun {
         }
 
         return _stopped( $db, $run, $run->latest_step($db)->slug, 'completed' );
+    }
+
+    # What the log may say of $error: its kind and its place. Its words can hold what somebody typed; those of the
+    # step's error are on the run.
+    sub _kind ( $error, $state = '' ) {
+        return Registry::Service::Stripe::Error->for_log($error) if "$error" =~ /Stripe (?:\w+_error|API Error):/;
+        my $kind = "$error" =~ /\bDBD::Pg\b/ ? 'an error of the database' . ( $state ? " (SQLSTATE $state)" : '' ) : 'an error';
+        my ($where) = "$error" =~ /( at \S+\.(?:pm|pl|t) line [0-9]+)\b/;
+        return "$kind, whose words are not logged" . ( $where // '' );
     }
 
     # A drive that ended without dying clears any failure an earlier one recorded. A halt is this drive's own: a step

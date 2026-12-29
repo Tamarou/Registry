@@ -129,6 +129,41 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         return $next && $next->only_tells($db) ? 1 : 0;
     }
 
+    # The runs of the person with this id, by what the data of a run says. user_id is empty, because an operator who acts
+    # for a tenant is not among its users. A run that also names somebody else as its user_id is nobody's. The first
+    # condition has an index.
+    my $OF_PERSON = q{r.data->'user'->>'id' = ? AND COALESCE( NULLIF( r.data->>'user_id', '' ), r.data->'user'->>'id' ) = r.data->'user'->>'id'};
+
+    # The runs that this person can go on with, begun in the browser or by an app, the newest $limit, newest first. Not
+    # those that are over or rest on their last page, those of a workflow of one step, and those that nobody answered,
+    # which opening a page in the browser makes. One that an app began counts at once.
+    sub unfinished_for ( $class, $db, $person_id, $limit = 20 ) {
+        croak 'unfinished_for needs the id of a person' if ref $person_id || !length( $person_id // '' );
+        croak "limit must be a whole number above 0, not '@{[ $limit // '' ]}'" unless ( $limit // '' ) =~ /\A[1-9][0-9]*\z/;
+        $db = $db->db if $db isa Registry::DAO;
+
+        # Whether a run is over or rests depends on where it stands alone, so one run of each place is asked: a person
+        # may have thousands of runs, and there are only as many places as steps.
+        my @places = $db->query( "SELECT DISTINCT ON (workflow_id, latest_step_id) id, workflow_id, latest_step_id, created_at FROM workflow_runs r WHERE $OF_PERSON",
+            $person_id )->hashes->map( sub { $class->new( $_->%* ) } )->each;
+        my ( @workflows, @steps );
+        for my $run (@places) {
+            my $next = $run->next_step($db) // next;    # it is over
+            next if $run->rests($db);
+            if ( my $at = $run->latest_step($db) ) { push @steps, $at->id }
+            elsif ( $next->next_step($db) ) { push @workflows, $run->workflow_id }
+        }
+        return [ $db->query( <<~"SQL", $person_id, \@steps, \@workflows, $limit )->expand->hashes->map( sub { $class->new( $_->%* ) } )->each ];
+            SELECT r.* FROM workflow_runs r
+             WHERE $OF_PERSON
+               AND ( r.latest_step_id = ANY(?::uuid[])
+                     OR r.latest_step_id IS NULL AND r.workflow_id = ANY(?::uuid[])
+                        AND EXISTS ( SELECT 1 FROM workflow_run_steps d WHERE d.run_id = r.id AND d.client_id IS NOT NULL ) )
+             ORDER BY r.created_at DESC, r.id
+             LIMIT ?
+            SQL
+    }
+
     method latest_step ($db) {
         Registry::DAO::WorkflowStep->find( $db, { id => $latest_step_id } );
     }
