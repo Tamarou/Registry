@@ -331,6 +331,28 @@ subtest 'a lost answer to a start is found again' => sub {
     $db->query(q{UPDATE workflows SET disabled_at = NULL WHERE slug = 'session-setup'});
 };
 
+subtest 'a list of runs loses none to another' => sub {
+    my $old = in_browser( second => 'program-type-management', { action => 'new' } )->{run};
+    given( second => 'start_run', { workflow => 'session-setup' } ) for 1 .. 20;
+    is scalar listed('second')->@*, 20, 'the list has the newest twenty';
+    ok !grep( { $_ eq $old } listed('second')->@* ), 'and not an older one';
+    $db->query(q{UPDATE workflows SET disabled_at = now() WHERE slug = 'session-setup'});
+    ok grep( { $_ eq $old } listed('second')->@* ), 'but twenty that the gate refuses do not hide it';
+    $db->query(q{UPDATE workflows SET disabled_at = NULL WHERE slug = 'session-setup'});
+
+    # One step that cannot be read: where some of the runs stand, and further on in the workflow.
+    for my $slug (qw( program sessions )) {
+        $db->query( q{UPDATE workflow_steps SET class = class || 'Gone' WHERE slug = ?}, $slug );
+        @logged = ();
+        my $told = listed('second');
+        ok grep( { $_ eq $old } @$told ), "$slug cannot be read: the runs of other workflows are there";
+        is scalar @$told, 2, 'and none of this one';
+        like join( "\n", @logged ), qr/^error: mcp run_status: run [0-9a-f-]{36}: .*Gone/m, 'the log has why';
+        $db->query( q{UPDATE workflow_steps SET class = left( class, -4 ) WHERE class LIKE '%Gone'} );
+    }
+    is scalar listed('second')->@*, 20, 'afterwards they are all told';
+};
+
 subtest 'a run that is not yours is not there' => sub {
     my $mine    = given( admin => 'start_run', { workflow => 'session-setup' } )->{run};
     my $browser = in_browser( second => 'session-setup', { program_mode => 'existing' } )->{run};

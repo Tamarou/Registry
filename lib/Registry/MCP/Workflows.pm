@@ -376,22 +376,31 @@ sub _runs ($c) {
 
     my $dao  = $c->dao;
     my $db   = $dao->db;
-    my @runs = Registry::DAO::WorkflowRun->unfinished_for( $db, $c->stash('current_user')->{id}, $MOST_RUNS )->@*;
-    my ( %workflow, %steps, @told );
-    $workflow{ $_->workflow_id } //= $_->workflow($db) for @runs;
-    my $may = $c->may_start_workflows( [ map { $_->slug } values %workflow ] );
-    for my $run (@runs) {
-        my $workflow = $workflow{ $run->workflow_id };
-        my $slug     = $workflow->slug;
-        next unless _may_go_on( $may->{$slug}->@* );
-        my $steps = $steps{$slug} //= $workflow->get_ordered_steps($db);
-        my $step  = $run->next_step($db);
-        my ($at)  = grep { $steps->[$_]{id} eq $step->id } keys @$steps;
-        push @told, {
-            run => $run->id, workflow => $slug, step => $step->slug, position => ( $at // 0 ) + 1 . ' of ' . @$steps,
-            link => join( '/', $c->connector_origin, $slug, $run->id, $step->slug ),
-            started => $run->created_at =~ s/ /T/r =~ s/\.\d+//r =~ s/([+-]\d\d)\z/$1:00/r,
-        };
+
+    # The gate is asked before the newest are taken, so that runs which it refuses hide none. One that cannot be read
+    # does not take the others from the list.
+    my %workflow;
+    my $among = sub (@ids) {
+        %workflow = map { $_->id => $_ } Registry::DAO::Workflow->find( $db, { id => \@ids } );
+        my $may = $c->may_start_workflows( [ map { $_->slug } values %workflow ] );
+        return grep { _may_go_on( $may->{ $workflow{$_}->slug }->@* ) } keys %workflow;
+    };
+    my $failed = sub ( $run, $e ) { $c->app->log->error( sprintf 'mcp run_status: run %s: %s', $run->id, $e ) };
+    my ( %steps, @told );
+    for my $run ( Registry::DAO::WorkflowRun->unfinished_for( $db, $c->stash('current_user')->{id}, $MOST_RUNS, among => $among, failed => $failed )->@* ) {
+        try {
+            my $workflow = $workflow{ $run->workflow_id };
+            my $slug     = $workflow->slug;
+            my $steps    = $steps{$slug} //= $workflow->get_ordered_steps($db);
+            my $step     = $run->next_step($db);
+            my ($at)     = grep { $steps->[$_]{id} eq $step->id } keys @$steps;
+            push @told, {
+                run => $run->id, workflow => $slug, step => $step->slug, position => ( $at // 0 ) + 1 . ' of ' . @$steps,
+                link => join( '/', $c->connector_origin, $slug, $run->id, $step->slug ),
+                started => $run->created_at =~ s/ /T/r =~ s/\.\d+//r =~ s/([+-]\d\d)\z/$1:00/r,
+            };
+        }
+        catch ($e) { $failed->( $run, $e ) }
     }
     return { runs => \@told };
 }

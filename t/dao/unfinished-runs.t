@@ -79,6 +79,27 @@ subtest 'what is not unfinished' => sub {
     is_deeply found( $BEN, 1 ), [$open], 'newer ones that are left out do not take the place of one that is not';
 };
 
+subtest 'the limit is of the runs that count' => sub {
+    my $DEE = 'eeeeeeee-2222-4333-8444-555555555555';
+    my $old = run_of( 'location-management', of($DEE), 'location-details' );
+    run_of( 'session-setup', of($DEE), 'program' ) for 1 .. 3;
+    my ( $places, @asked ) = ( Registry::DAO::Workflow->find( $db, { slug => 'location-management' } )->id );
+    my $ids = sub (%opt) { return [ map { $_->id } $RUNS->unfinished_for( $db, $DEE, 2, %opt )->@* ] };
+    is_deeply $ids->( among => sub (@ids) { push @asked, @ids; return $places } ), [$old], 'newer ones of a workflow that does not count do not hide an older one';
+    is scalar @asked, 2, 'each workflow is asked about once';
+    is_deeply $ids->( among => sub (@) { return } ), [], 'none counts';
+    ok !eval { $ids->( amogn => 1 ); 1 }, 'a slip in an option dies';
+
+    my $step = sub ($class) { $db->query( q{UPDATE workflow_steps SET class = ? WHERE slug = 'sessions' RETURNING class}, $class ) };
+    $step->('Registry::DAO::WorkflowSteps::Gone');
+    my @failed;
+    is_deeply $ids->( failed => sub ( $run, $e ) { push @failed, $e } ), [$old], 'a step that cannot be read does not take the others';
+    is scalar @failed, 1, 'and is told once for its place';
+    like $failed[0], qr/Gone/, 'with the reason';
+    ok !eval { $ids->(); 1 }, 'without somebody to tell it dies';
+    $step->('Registry::DAO::WorkflowSteps::SessionDays');
+};
+
 subtest 'the run of somebody else is not in it' => sub {
     my $nobody = '00000000-0000-4000-8000-000000000000';
     my $theirs = run_of( 'session-setup', of($BEN), 'program' );

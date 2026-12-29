@@ -137,8 +137,13 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
 
     # The runs that this person can go on with, begun in the browser or by an app, the newest $limit, newest first. Not
     # those that are over or rest on their last page, those of a workflow of one step, and those that nobody answered,
-    # which opening a page in the browser makes. One that an app began counts at once.
-    sub unfinished_for ( $class, $db, $person_id, $limit = 20 ) {
+    # which opening a page in the browser makes. One that an app began counts at once. %opt may have:
+    #   among   given the ids of the workflows that they have runs of, a list, it gives those that count. The limit is of
+    #           the runs of these, so that newer ones of others hide none
+    #   failed  is told of a run at a place that cannot be read, and why. The others are still found. Without it that dies
+    sub unfinished_for ( $class, $db, $person_id, $limit = 20, %opt ) {
+        my ( $among, $failed ) = delete @opt{qw( among failed )};
+        croak "unfinished_for has no option $_" for sort keys %opt;
         croak 'unfinished_for needs the id of a person' if ref $person_id || !length( $person_id // '' );
         croak "limit must be a whole number above 0, not '@{[ $limit // '' ]}'" unless ( $limit // '' ) =~ /\A[1-9][0-9]*\z/;
         $db = $db->db if $db isa Registry::DAO;
@@ -147,12 +152,23 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         # may have thousands of runs, and there are only as many places as steps.
         my @places = $db->query( "SELECT DISTINCT ON (workflow_id, latest_step_id) id, workflow_id, latest_step_id, created_at FROM workflow_runs r WHERE $OF_PERSON",
             $person_id )->hashes->map( sub { $class->new( $_->%* ) } )->each;
+        if ($among) {
+            my %is_there = map { $_->workflow_id => 1 } @places;
+            my %counts   = map { $_ => 1 } $among->( sort keys %is_there );
+            @places = grep { $counts{ $_->workflow_id } } @places;
+        }
         my ( @workflows, @steps );
         for my $run (@places) {
-            my $next = $run->next_step($db) // next;    # it is over
-            next if $run->rests($db);
-            if ( my $at = $run->latest_step($db) ) { push @steps, $at->id }
-            elsif ( $next->next_step($db) ) { push @workflows, $run->workflow_id }
+            try {
+                my $next = $run->next_step($db);
+                next if !$next || $run->rests($db);    # it is over, or rests
+                if ( my $at = $run->latest_step($db) ) { push @steps, $at->id }
+                elsif ( $next->next_step($db) ) { push @workflows, $run->workflow_id }
+            }
+            catch ($e) {
+                die $e if !$failed;
+                $failed->( $run, $e );
+            }
         }
         return [ $db->query( <<~"SQL", $person_id, \@steps, \@workflows, $limit )->expand->hashes->map( sub { $class->new( $_->%* ) } )->each ];
             SELECT r.* FROM workflow_runs r
