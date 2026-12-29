@@ -22,7 +22,6 @@ use Registry::DAO::WorkflowRunStep;
 use Registry::DAO::WorkflowStep;
 use Registry::Job::ContinueWorkflowRun;
 use Registry::WorkflowRunner;
-use Registry::WorkflowStepClasses;
 
 # An open step that has nothing to ask and gives what $DOES gives: no shipped open step refuses when it is passed over.
 class Test::PassedOver :isa(Registry::DAO::WorkflowStep) {
@@ -35,16 +34,20 @@ class Test::PassedOver :isa(Registry::DAO::WorkflowStep) {
 # The same of a class that does not say what it is to an app.
 class Test::SaysNothing :isa(Test::PassedOver) { }
 
-# A stored step may only name a shipped class. These two are let in beside them.
-BEGIN { $INC{"Test/$_.pm"} = __FILE__ for qw( PassedOver SaysNothing ) }
-{
-    my $is_shipped = \&Registry::WorkflowStepClasses::is_allowed;
-    no warnings 'redefine';
-    *Registry::WorkflowStepClasses::is_allowed = sub ($class) { ( $class // '' ) =~ /\ATest::(?:PassedOver|SaysNothing)\z/ || $is_shipped->($class) };
+# A stored step may only name a shipped class, so a run gives its steps as these: a run in which $as{slug} is the class.
+class Test::RunWith :isa(Registry::DAO::WorkflowRun) {
+    field %as;
+    method with ( $slug, $class ) { $as{$slug} = $class; return $self }
+    method next_step ($db) {
+        my $step  = $self->SUPER::next_step($db) or return;
+        my $class = $as{ $step->slug }           or return $step;
+        return $class->new( ( map { $_ => $step->$_ } qw( id slug workflow_id description ) ), class => $class );
+    }
 }
 
 my $APP    = 'c1c1c1c1-2222-4333-8444-555555555555';
 my $REFUND = 'Registry::DAO::WorkflowSteps::ApplyRefundPolicy';
+my $NOTHING_ASKED = 'Registry::DAO::WorkflowSteps::MissedPaymentPolicy';    # open, and here it has nothing to ask
 my $PLAIN  = 'Registry::DAO::WorkflowStep';
 my $TASK   = 'continue_workflow_run';
 my $NO_PAGE = { page => undef };
@@ -84,6 +87,7 @@ my sub at_details (%data) {
     is at($run), 'type-details', 'the run waits at type-details';
     return reload($run);
 }
+my sub with_last ( $class, $slug = 'complete' ) { return Test::RunWith->find( $db, { id => at_details()->id } )->with( $slug => $class ) }
 my $made = 0;
 my sub answers () { return { name => 'Camp ' . ++$made, description => 'Days outside' } }
 
@@ -140,9 +144,9 @@ subtest 'a closed step is not passed over' => sub {
     is_deeply [ $result->kind, $result->stop ], [ 'stopped', 'people' ], 'a closed follower that has something to ask';
 
     # A class that says nothing, though what it extends is open.
-    last_step_is('Test::SaysNothing');
+    last_step_is($PLAIN);
     local $Test::PassedOver::DOES = sub { die 'it was run' };
-    $run    = at_details();
+    $run    = with_last('Test::SaysNothing');
     $result = submit( $run, answers() );
     is_deeply [ $result->kind, $result->stop ], [ 'stopped', 'not yet' ], 'a class that does not say what it is';
     is_deeply last_of($run), [ 'type-details' => 'moved' ], 'is not processed';
@@ -183,7 +187,7 @@ subtest 'a closed step is not passed over' => sub {
 };
 
 subtest 'what the next step refuses is told after the save' => sub {
-    last_step_is('Test::PassedOver');
+    last_step_is($PLAIN);
     my %refusal = (
         'with errors'            => { stay => 1, errors => ['The kiln is full'] },
         'with errors of a field' => { errors => [ { field => 'kiln', message => 'The kiln is full' } ] },
@@ -192,7 +196,7 @@ subtest 'what the next step refuses is told after the save' => sub {
     );
     for my $how ( sort keys %refusal ) {
         local $Test::PassedOver::DOES = sub { return { $refusal{$how}->%* } };
-        my $run    = at_details();
+        my $run    = with_last('Test::PassedOver');
         my $result = submit( $run, answers() );
         is $result->kind, 'moved', "$how: what came of the answers";
         is_deeply $result->not_passed, { step => 'complete', errors => ['The kiln is full'] }, 'and why the next was not passed';
@@ -203,17 +207,17 @@ subtest 'what the next step refuses is told after the save' => sub {
     }
 
     local $Test::PassedOver::DOES = sub { return { stay => 1 } };
-    is submit( at_details(), answers() )->not_passed, undef, 'one that stays and refuses nothing has nothing to tell';
+    is submit( with_last('Test::PassedOver'), answers() )->not_passed, undef, 'one that stays and refuses nothing has nothing to tell';
 
     local $Test::PassedOver::DOES = sub { return { errors => ['The kiln is full'] } };
-    my $result = submit( at_details(), answers(), client_id => undef );
+    my $result = submit( with_last('Test::PassedOver'), answers(), client_id => undef );
     is_deeply [ $result->kind, $result->not_passed ], [ 'moved', undef ], 'the browser is told nothing, as before: it shows the step';
 };
 
 subtest 'a next step that dies loses no answer' => sub {
-    last_step_is('Test::PassedOver');
+    last_step_is($PLAIN);
     local $Test::PassedOver::DOES = sub { die "the kiln is cold\n" };
-    my $run = at_details();
+    my $run = with_last('Test::PassedOver');
     my ( $result, $log, $why ) = logged( sub { submit( $run, answers() ) } );
     is $why, '', 'an app gets an answer';
     is $result->kind, 'moved', 'that says what came of the answers';
@@ -223,16 +227,14 @@ subtest 'a next step that dies loses no answer' => sub {
     is reload($run)->data->{created_type_slug}, 'camp-' . $made, 'the answers are stored';
     is_deeply last_of($run), [ complete => 'failed' ], 'and the record says that it failed';
 
-    $run = at_details();
+    $run = with_last('Test::PassedOver');
     ( $result, $log, $why ) = logged( sub { submit( $run, answers(), client_id => undef ) } );
     is_deeply [ $result, $why ], [ undef, "the kiln is cold\n" ], 'in a browser it dies of the same, as before';
     is reload($run)->data->{created_type_slug}, 'camp-' . $made, 'with the answers stored there too';
 
     # The step that was answered is another matter: nothing was saved.
-    $run = at_details();
-    $db->update( 'workflow_steps', { class => 'Test::PassedOver' }, { workflow_id => $run->workflow_id, slug => 'type-details' } );
-    ( $result, $log, $why ) = logged( sub { submit( reload($run), answers() ) } );
-    $db->update( 'workflow_steps', { class => 'Registry::DAO::WorkflowSteps::ProgramTypeDetails' }, { workflow_id => $run->workflow_id, slug => 'type-details' } );
+    $run = with_last( 'Test::PassedOver', 'type-details' );
+    ( $result, $log, $why ) = logged( sub { submit( $run, answers() ) } );
     is $why, "the kiln is cold\n", 'a step that dies of the answers themselves is no answer for an app either';
 };
 
@@ -412,21 +414,20 @@ subtest 'a run closes on its last page' => sub {
     is scalar( rows_of($run) ), 1, 'the only step of a workflow is processed when the run begins, and not again';
 
     # A first step after which only the last page is left.
-    local $Test::PassedOver::DOES = sub { return {} };
     my $of_two = workflow_named('in-studio-schedule');
     my sub of_two_is ( $slug, $class ) { $db->update( 'workflow_steps', { class => $class }, { workflow_id => $of_two->id, slug => $slug } ); return }
     my sub begun (%more) {
         my $by = runner_of( client_id => $APP, %more );
         $run = $by->create_run($of_two);
-        return $by->begin( $run, { sent => {}, is_form => 1 } );
+        return $by->begin( $run, { sent => { action => 'new' }, is_form => 1 } );
     }
-    of_two_is( schedule => 'Test::PassedOver' );
+    of_two_is( schedule => 'Registry::DAO::WorkflowSteps::ProgramTypeList' );
     is begun()->kind, 'finished', 'a run that is answered by its start is closed too';
     is_deeply recorded($run), [ 'schedule moved', 'complete moved' ], 'by its last page';
     is begun( client_id => undef )->kind, 'moved', 'but not for the browser';
 
     # A start passes over nothing, as in the browser, and stops all the same.
-    of_two_is( complete => 'Test::PassedOver' );
+    of_two_is( complete => $NOTHING_ASKED );
     is begun()->kind, 'moved', 'a start passes over no step that has nothing to ask';
     of_two_is( complete => $REFUND );
     $result = begun();
@@ -434,7 +435,7 @@ subtest 'a run closes on its last page' => sub {
 
     # A last page that is closed.
     my $refund = workflow_named('entitlement-refund');
-    $db->update( 'workflow_steps', { class => 'Test::PassedOver' }, { workflow_id => $refund->id, slug => 'apply' } );
+    $db->update( 'workflow_steps', { class => $NOTHING_ASKED }, { workflow_id => $refund->id, slug => 'apply' } );
     $run = $refund->new_run( $db, { started_by => 'staff' } );
     $db->update( 'workflow_runs', { latest_step_id => $refund->get_step( $db, { slug => 'await-approval' } )->id }, { id => $run->id } );
     $run    = reload($run);
