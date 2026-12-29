@@ -60,6 +60,8 @@ sub pressed_at_once ( $run, $slug ) {
         pipe( my $reads, my $writes ) or die "pipe: $!";
         my $pid = fork() // die "fork: $!";
         unless ($pid) {
+            my @warned;
+            local $SIG{__WARN__} = sub { push @warned, @_ };
             my $told = eval {
                 forget_inherited_handles();
                 my $own  = Registry::DAO->new( url => $test_db->uri, schema => 'registry' );
@@ -67,7 +69,7 @@ sub pressed_at_once ( $run, $slug ) {
                 my $step = $mine->workflow( $own->db )->get_step( $own->db, { slug => $slug } );
                 settle( $mine->process( $own->db, $step, {} ) );
             } // { died => "$@" };
-            syswrite $writes, encode_json( { errors => $told->{errors}, died => $told->{died}, $told->{template_data}{step_data}
+            syswrite $writes, encode_json( { warned => "@warned", errors => $told->{errors}, died => $told->{died}, $told->{template_data}{step_data}
                 ? $told->{template_data}{step_data}->%{qw( payment_id client_secret )} : () } );
             POSIX::_exit(0);
         }
@@ -92,6 +94,7 @@ sub pressed_at_once ( $run, $slug ) {
 sub one_payment ( $run, $slug, $before = 0 ) {
     my @told = pressed_at_once( $run, $slug );
     is_deeply [ map { $_->{died} // $_->{errors} } @told ], [ undef, undef ], 'neither press is refused' or diag explain \@told;
+    is join( '', map { $_->{warned} } @told ), '', 'and nothing goes to the log';
     my @rows = @{ payments_of($run) };
     is scalar @rows, $before + 1, 'one payment is made' or return;
     my $made    = $rows[-1];
@@ -179,6 +182,32 @@ subtest 'a press that waited while the payment was made and paid charges nothing
     Registry::DAO::Payment->find( $db, { id => $paid->{id} } )->mark_completed( $db, $paid->{stripe_payment_intent_id} );
     is_deeply settle( $pay->process( $db, {}, $stale ) ), {}, 'the run goes on';
     is scalar @{ payments_of($run) }, 1, 'on the payment that was made';
+};
+
+subtest 'a press that read the run before the first payment was made, and comes after its decline' => sub {
+    my $run   = owing();
+    my $stale = reload($run);
+    my $pay   = $workflow->get_step( $db, { slug => 'pay' } );
+    settle( $run->process( $db, $pay, {} ) );
+    my $declined = payments_of($run)->[0];
+    $db->query( q{UPDATE payments SET status = 'failed' WHERE id = ?}, $declined->{id} );
+    ok settle( $pay->process( $db, {}, $stale ) )->{data}{step_data}{client_secret}, 'gets a new charge';
+    is scalar @{ payments_of($run) }, 2, 'on a second payment';
+    is scalar( grep { $_->{path} eq "payment_intents/$declined->{stripe_payment_intent_id}/cancel" } @{ $stripe->seen->{made} } ), 1,
+        'and the declined intent is cancelled first';
+};
+
+subtest 'when Stripe is slow the second press is told to wait, in plain words' => sub {
+    my $slow = Test::Registry::FakeStripe->new( seconds => 10 );    # longer than all the waits between tries
+    my $run  = owing();
+    my @told = sort { defined $a->{errors} <=> defined $b->{errors} } pressed_at_once( $run, 'pay' );
+    ok $told[0]{client_secret}, 'the first press gets its card form';
+    is_deeply $told[1]{errors}, ['Your payment is still being set up. Nothing has been charged. Wait a moment, then press Pay again.'],
+        'the second is told what to do';
+    like $told[1]{warned}, qr/idempotency_key_in_use/, 'and the log has the reason';
+    is scalar @{ payments_of($run) }, 1, 'there is one payment';
+    is settle( reload($run)->process( $db, $workflow->get_step( $db, { slug => 'pay' } ), {} ) )->{template_data}{step_data}{client_secret},
+        $told[0]{client_secret}, 'and pressing again gives its form';
 };
 
 cmp_ok $stripe->seen->{in_use}, '>', 0, 'Stripe was asked under one key by both presses at once at least one time';

@@ -1996,12 +1996,13 @@ field $_stripe_client = undef;
             return {
                 success           => 0,
                 already_completed => 1,
+                is_unreachable    => 1,
                 error             => $error,
             };
         }
 
         $self->_record_intent_failure_write( $db, $error );
-        return { success => 0, error => $error };
+        return { success => 0, is_unreachable => 1, error => $error };
     }
 
     method process_payment ($db, $payment_intent_id) {

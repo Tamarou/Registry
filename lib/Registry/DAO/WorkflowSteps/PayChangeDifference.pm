@@ -49,7 +49,8 @@ class Registry::DAO::WorkflowSteps::PayChangeDifference :isa(Registry::DAO::Work
             && ( $payment->status eq 'pending' || $payment->status eq 'processing' );
         return $self->_retire_intent( $db, $run, $payment, 1 )->then(
             sub ($paid) { $paid ? {} : $refusal },
-            sub ($why)  { $self->_stay( errors => [ "$why" =~ s/\s+\z//r ] ) },
+            sub ($why)  { $self->_stay( errors => [ $self->_in_plain_words( $run, $why,
+                'Your earlier payment could not be checked just now. Nothing more has been charged. Wait a moment, then press Pay again.' ) ] ) },
         );
     }
 

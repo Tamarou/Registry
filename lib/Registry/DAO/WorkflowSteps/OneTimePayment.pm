@@ -15,6 +15,14 @@ my $UUID = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
 
 my $UNAVAILABLE = 'This payment cannot be taken right now. Nothing has been charged.';
 my $STILL_PROCESSING = 'Your earlier payment is still being processed. Nothing more has been charged.';
+my $NOT_STOPPED      = 'Your earlier payment could not be stopped just now; try again shortly.';
+my $OTHER_AMOUNT     = 'Your earlier payment went through, but not for what is owed now. Nothing more has been charged. Please get in touch.';
+
+# What the payer reads when Stripe did not do what was asked.
+my $BEING_SET_UP     = 'Your payment is still being set up. Nothing has been charged. Wait a moment, then press Pay again.';
+my $NOT_STARTED      = 'Your payment could not be started just now. Nothing has been charged. Wait a moment, then press Pay again.';
+my $NOT_TODAY        = 'Your payment could not be started, and pressing Pay again here will not help today. Nothing has been charged. Please start again from the beginning.';
+my $NOT_CHECKED      = 'Your payment could not be checked just now. Wait a moment, then press Pay again: a payment that went through is not taken twice.';
 
 # What is owed is read from the run's owed_payment, which the step before this
 # one writes and the controller never accepts from a request: { offer_version_id,
@@ -40,18 +48,19 @@ method process ( $db, $form_data, $run = undef ) {
         return $self->_stay( errors => [$refusal] );
     }
 
-    # A declined charge is replaced by a new one: its intent is cancelled
-    # first, so a second tab cannot confirm it beside the new one.
-    my $declined = $ENV{STRIPE_SECRET_KEY} && $self->_run_payment( $db, $run );
-    return $self->_charge( $db, $run )
-        unless $declined && $declined->status eq 'failed' && $declined->stripe_payment_intent_id;
-    return $self->_retire_intent( $db, $run, $declined )->then(
-        sub ($paid) { $paid ? {} : $self->_charge( $db, $run ) },
-        sub ($why)  { $self->_stay( errors => [ index( $why, $STILL_PROCESSING ) == 0 ? $STILL_PROCESSING
-                                                   : "Payment processing error: $why" ] ) },
-    );
+    return $self->_charge( $db, $run );
 }
 
+# A sentence for the payer about the failure $why: its own when this step wrote
+# it, else $says. Stripe's words and Perl's are for the log.
+method _in_plain_words ( $run, $why, $says ) {
+    $why =~ s/\s+\z//;
+    return $why if grep { $why eq $_ } $STILL_PROCESSING, $NOT_STOPPED, $OTHER_AMOUNT;
+    warn 'a payment of run ' . $run->id . " could not be started or checked: $why\n";
+    return $BEING_SET_UP if $why =~ /\(idempotency_key_in_use\)/;
+    return $NOT_TODAY    if $why =~ /Stripe idempotency_error:/;
+    return $says;
+}
 
 # _retire_intent($db, $run, $payment) -> Promise(paid?)
 #
@@ -69,23 +78,32 @@ method _retire_intent ( $db, $run, $payment, $strict = 0 ) {
             $client->retrieve_payment_intent_async($intent_id)->then( sub ($intent) {
                 my $status = $intent->{status} // '';
                 return $payment->process_payment_async( $db, $intent_id )->then( sub (@) {
-                    $self->_paid( $db, $run ) ? 1 : die "the earlier payment $intent_id succeeded but does not match this cart\n";
+                    $self->_paid( $db, $run ) ? 1 : do {
+                        warn "payment intent $intent_id succeeded but is not for what run @{[ $run->id ]} owes\n";
+                        die "$OTHER_AMOUNT\n";
+                    };
                 } ) if $status eq 'succeeded';
                 die "$STILL_PROCESSING\n" if $status eq 'processing' || $status eq 'requires_capture';
                 # Strict: the charge is only given up once Stripe says it is cancelled, never on a failed call.
-                die "Your earlier payment could not be stopped just now; try again shortly.\n" if $strict && $status ne 'canceled';
+                die "$NOT_STOPPED\n" if $strict && $status ne 'canceled';
                 return 0;
             } );
         },
     );
 }
 
-# The charge: what is owed, as a pending payment, and its intent.
-method _charge ( $db, $run ) {
-    my $owed = $self->owed_payment( $db, $run );
+# The charge: what is owed, as a pending payment, and its intent. A declined one
+# is replaced by a new one, once its intent is cancelled ($retired is its payment's
+# id), so a second tab cannot confirm it beside the new one.
+method _charge ( $db, $run, $retired = undef ) {
+    my $owed = $self->owed_payment( $db, $run, $retired );
     return $self->_stay( errors => $owed->{errors} ) if $owed->{errors};
     my $payment = $owed->{payment};
     return {} if $owed->{is_paid};
+    return $self->_retire_intent( $db, $run, $payment )->then(
+        sub ($paid) { $paid ? {} : $self->_charge( $db, $run, $payment->id ) },
+        sub ($why)  { $self->_stay( errors => [ $self->_in_plain_words( $run, $why, $NOT_CHECKED ) ] ) },
+    ) if $owed->{is_declined};
 
     my $user = Registry::DAO::User->find( $db, { id => $payment->user_id } );
     return $payment->create_payment_intent_async( $db, {
@@ -99,7 +117,7 @@ method _charge ( $db, $run ) {
                 stripe_account   => $payment->metadata->{stripe_account_id},
                 show_stripe_form => 1 );
         },
-        sub ($error) { $self->_stay( errors => ["Payment processing error: $error"] ) },
+        sub ($error) { $self->_stay( errors => [ $self->_in_plain_words( $run, $error, $NOT_STARTED ) ] ) },
     );
 }
 
@@ -116,22 +134,28 @@ method moved_on ( $db, $run ) {
 # controller hands it to process only for a step that has this.
 method handle_payment_callback ( $db, $run, $form_data ) { $self->process( $db, $form_data, $run ) }
 
-# owed_payment($db, $run) -> { payment => Payment, is_paid? } | { errors => [...] }
+# owed_payment($db, $run, $retired) -> { payment => Payment, is_paid?, is_declined? } | { errors => [...] }
 #
 # The payment for what the run owes: this run's own still-open row when there
 # is one, otherwise a new row stamped with the offer version and the seller's
-# platform terms (Payment->create). One that was paid meanwhile says so.
+# platform terms (Payment->create). One that was paid meanwhile says so, and so
+# does a declined one whose intent is still to be cancelled, unless it is $retired.
 #
 # Looking it up and making it are one, under the lock of the run's row: of two
 # requests at once the second waits, reads the run again, and gets the first
 # one's payment. The lock is let go before Stripe is asked.
-method owed_payment ( $db, $run ) {
+method owed_payment ( $db, $run, $retired = undef ) {
     $db = $db->db if $db isa Registry::DAO;
     my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
     $run->update_data( $db, {} );    # takes the lock and reads the data again
     my $owed;
+    my $now = $self->_run_payment( $db, $run );
     if ( $self->_paid( $db, $run ) ) {
-        $owed = { payment => $self->_run_payment( $db, $run ), is_paid => 1 };
+        $owed = { payment => $now, is_paid => 1 };
+    }
+    elsif ( $ENV{STRIPE_SECRET_KEY} && $now && $now->status eq 'failed' && $now->stripe_payment_intent_id
+        && $now->id ne ( $retired // '' ) ) {
+        $owed = { payment => $now, is_declined => 1 };
     }
     else {
         $owed = $self->owed_row( $db, $run );
@@ -304,6 +328,8 @@ method _returned ( $db, $run, $intent_id ) {
         return {} if $self->_paid( $db, $run );
         return $self->_stay( message => 'Payment is being processed. Please wait...' )
             if $result->{processing};
+        return $self->_stay( errors => [ $self->_in_plain_words( $run, $result->{error}, $NOT_CHECKED ) ] ) if $result->{is_unreachable};
+        # A decline is in the words that Stripe writes for the payer.
         return $self->_stay( errors => [ $result->{error} // 'The payment was not completed.' ] );
     } );
 }
