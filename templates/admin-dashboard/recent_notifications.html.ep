@@ -6,7 +6,7 @@
                     <div class="item-dot-wrap">
                         % if ($notification->{type} =~ /^attendance/) {
                             <span class="item-dot is-info"></span>
-                        % } elsif ($notification->{type} =~ /^waitlist/) {
+                        % } elsif ($notification->{type} =~ /^(?:waitlist|signup)_/) {
                             <span class="item-dot is-warning"></span>
                         % } elsif ($notification->{type} =~ /^message/) {
                             <span class="item-dot is-success"></span>

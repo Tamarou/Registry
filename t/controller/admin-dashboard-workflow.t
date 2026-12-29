@@ -204,4 +204,57 @@ subtest 'an unknown section without HTMX answers 404' => sub {
     }
 };
 
+# ============================================================
+# Notifications by kind, and errors that a panel hides
+# ============================================================
+
+sub section_url ($query) { step_url_for( 'admin', $t ) . "?section=$query" }
+
+subtest 'each filter of the notifications shows its own types, of all that exist' => sub {
+    my @types = $dao->db->query('SELECT unnest(enum_range(NULL::registry.notification_type))::text')->arrays->map( sub { $_->[0] } )->each;
+    $dao->db->insert( 'notifications', { user_id => $admin->id, type => $_, channel => 'email', subject => "About $_", message => 'x' } ) for @types;
+    my %of = (
+        attendance => [ grep { /\Aattendance_/ } @types ],
+        waitlist   => [ grep { /\A(?:waitlist|signup)_/ } @types ],    # signup's are the platform's own waitlist
+        message    => [ grep { /\Amessage_/ } @types ],
+        all        => \@types,
+    );
+    my $url = section_url('recent_notifications&limit=50');
+    my @warned;
+    local $SIG{__WARN__} = sub { push @warned, @_ };
+    for my $filter ( sort keys %of ) {
+        cmp_ok scalar $of{$filter}->@*, '>', 1, "there are types for $filter";
+        for my $at ( "$url&type=$filter", "/admin/dashboard/recent_notifications?limit=50&type=$filter" ) {
+            $t->get_ok( $at => { 'HX-Request' => 'true' } )->status_is(200);
+            my @shown = $t->tx->res->dom->find('.item-title')->map( sub { $_->all_text =~ /About (\w+)/ ? $1 : () } )->each;
+            is_deeply [ sort @shown ], [ sort $of{$filter}->@* ], "$filter shows those and no others";
+        }
+    }
+    is_deeply \@warned, [], 'and nothing goes wrong on the way';
+};
+
+subtest 'an error behind a panel reaches the log, without what was sent, and the page still opens' => sub {
+    my $url = section_url('recent_notifications');
+    my @warned;
+    local $SIG{__WARN__} = sub { push @warned, @_ };
+    $t->get_ok( "$url&limit=ada\@home.example" => { 'HX-Request' => 'true' } )->status_is(200)
+      ->content_like( qr/No recent notifications/, 'the panel opens, empty' );
+    is scalar @warned, 1, 'the error is logged once';
+    like $warned[0], qr/admin dashboard: recent notifications/, 'naming the panel';
+    like $warned[0], qr/invalid input syntax for type bigint/, 'and the error';
+    unlike $warned[0], qr/home\.example/, 'but not the value';
+
+    @warned = ();
+    my @broken = qw( projects waitlist_entries entitlement_requests notifications );
+    $dao->db->query("ALTER TABLE registry.$_ RENAME TO ${_}_gone") for @broken;
+    $t->get_ok('/admin-dashboard')->status_is(200)->content_like( qr/Admin Dashboard/, 'the page opens with every panel broken' );
+    $t->text_is( '#monthly-revenue .stat-value' => 'Unknown', 'and claims no figure that it does not have' );
+    $dao->db->query("ALTER TABLE registry.${_}_gone RENAME TO $_") for @broken;
+    for my $panel ( 'overview', 'programs', 'waitlist', 'pending requests', 'recent notifications', 'enrollment alerts', 'waitlist summary' ) {
+        is scalar( grep { /admin dashboard: \Q$panel\E could not be read/ } @warned ), 1, "$panel: said once";
+    }
+    like join( '', @warned ), qr/relation "notifications" does not exist/, 'with the name of what is missing in the database';
+    is_deeply [ grep { tr/\n// != 1 } @warned ], [], 'a line each';
+};
+
 done_testing;

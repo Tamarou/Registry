@@ -99,7 +99,7 @@
                     </div>
                     <div class="stat-details">
                         <h3>Active Enrollments</h3>
-                        <p class="stat-value"><%= $overview_stats->{active_enrollments} %></p>
+                        <p class="stat-value"><%= $overview_stats->{active_enrollments} // 'Unknown' %></p>
                     </div>
                 </div>
             </div>
@@ -113,7 +113,7 @@
                     </div>
                     <div class="stat-details">
                         <h3>Active Programs</h3>
-                        <p class="stat-value"><%= $overview_stats->{active_programs} %></p>
+                        <p class="stat-value"><%= $overview_stats->{active_programs} // 'Unknown' %></p>
                     </div>
                 </div>
             </div>
@@ -127,7 +127,7 @@
                     </div>
                     <div class="stat-details">
                         <h3>Waitlist Entries</h3>
-                        <p class="stat-value"><%= $overview_stats->{waitlist_entries} %></p>
+                        <p class="stat-value"><%= $overview_stats->{waitlist_entries} // 'Unknown' %></p>
                     </div>
                 </div>
             </div>
@@ -141,7 +141,7 @@
                     </div>
                     <div class="stat-details">
                         <h3>Today's Events</h3>
-                        <p class="stat-value"><%= $overview_stats->{todays_events} %></p>
+                        <p class="stat-value"><%= $overview_stats->{todays_events} // 'Unknown' %></p>
                     </div>
                 </div>
             </div>
@@ -158,7 +158,9 @@
                         <h3>Monthly Revenue</h3>
                         %# One figure per currency, never added together. Payments kept this month at
                         %# the studio's own local date, less refunds and lost disputes.
-                        % if (@{ $overview_stats->{monthly_revenue} }) {
+                        % if (!$overview_stats->{monthly_revenue}) {
+                            <p class="stat-value">Unknown</p>
+                        % } elsif (@{ $overview_stats->{monthly_revenue} }) {
                             % for my $money (@{ $overview_stats->{monthly_revenue} }) {
                                 <p class="stat-value"><%= $money->{currency} %> <%= sprintf '%.2f', $money->{cents} / 100 %></p>
                             % }
@@ -177,7 +179,7 @@
             <div class="dashboard-card">
                 <div class="dashboard-card-header">
                     <h3>Requests Waiting for You</h3>
-                    <span class="badge <%= $overview_stats->{pending_requests} ? 'badge-red' : 'badge-gray' %>"><%= $overview_stats->{pending_requests} %> pending</span>
+                    <span class="badge <%= $overview_stats->{pending_requests} ? 'badge-red' : 'badge-gray' %>"><%= $overview_stats->{pending_requests} // 'Unknown' %> pending</span>
                 </div>
                 <div class="dashboard-card-content">
                     <div id="pending-requests-content" data-home-panel="pending_requests"

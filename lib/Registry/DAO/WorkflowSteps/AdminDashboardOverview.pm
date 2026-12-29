@@ -98,20 +98,34 @@ method _payments_blocked ( $db, $tenant_slug ) {
     };
 }
 
+# What $read gives, or $empty when it dies: one broken panel must not take the page with it.
+# The log gets the panel and the first line of the error. A value can be somebody's, and
+# PostgreSQL quotes the ones it refuses, so quoted words are left out, unless the error is
+# about the query itself (SQLSTATE class 42), where they name a table or a column.
+method _panel ( $db, $name, $empty, $read ) {
+    my $got = eval { $read->() };
+    return $got // $empty unless $@;
+    my $state   = $db->dbh->state // '';
+    my ($why)   = "$@" =~ /\A([^\n]*)/;
+    my ($where) = "$@" =~ /( at \S+ line [0-9]+)\.?\s*\z/;
+    $why =~ s/ at \S+ line [0-9]+\.?\z//;
+    $why =~ s/"[^"]*"?/"..."/g unless $state =~ /\A42/;
+    warn "admin dashboard: $name could not be read: $why" . ( $where // '' ) . "\n";
+    return $empty;
+}
+
 method _load_full_dashboard ($db, $finances) {
     require Registry::DAO::AdminDashboard;
 
-    # Load overview stats directly (simple aggregate queries, unlikely to fail)
-    my $overview_stats = eval { Registry::DAO::AdminDashboard->get_overview_stats($db) } || {};
+    my $overview_stats = $self->_panel( $db, 'overview', {}, sub { Registry::DAO::AdminDashboard->get_overview_stats($db) } );
     delete $overview_stats->{monthly_revenue} unless $finances;
 
-    # Load each section independently so one failure doesn't block the page
-    my $programs      = eval { $self->_load_section($db, 'program_overview', {}, $finances)->{programs} } || [];
-    my $waitlist_data = eval { $self->_load_section($db, 'waitlist_management', {})->{waitlist_data} } || [];
-    my $pending_requests = eval { Registry::DAO::AdminDashboard->pending_requests($db) } || [];
-    my $notifications = eval { $self->_load_section($db, 'recent_notifications', {})->{notifications} } || [];
-    my $enrollment_alerts = eval { Registry::DAO::AdminDashboard->get_enrollment_alerts($db) } || [];
-    my $waitlist_summary  = eval { Registry::DAO::AdminDashboard->get_waitlist_summary($db) } || [];
+    my $programs          = $self->_load_section($db, 'program_overview', {}, $finances)->{programs};
+    my $waitlist_data     = $self->_load_section($db, 'waitlist_management', {})->{waitlist_data};
+    my $pending_requests  = $self->_load_section($db, 'pending_requests', {})->{pending_requests};
+    my $notifications     = $self->_load_section($db, 'recent_notifications', {})->{notifications};
+    my $enrollment_alerts = $self->_panel( $db, 'enrollment alerts', [], sub { Registry::DAO::AdminDashboard->get_enrollment_alerts($db) } );
+    my $waitlist_summary  = $self->_panel( $db, 'waitlist summary', [], sub { Registry::DAO::AdminDashboard->get_waitlist_summary($db) } );
 
     return {
         overview_stats    => $overview_stats,
@@ -133,7 +147,8 @@ method _load_section ($db, $section, $params, $finances = 0) {
         require Registry::DAO::AdminDashboard;
         my $range = $params->{range} || 'current';
         return {
-            programs   => eval { Registry::DAO::AdminDashboard->program_overview($db, $range, finances => $finances) } || [],
+            programs   => $self->_panel( $db, 'programs', [],
+                sub { Registry::DAO::AdminDashboard->program_overview($db, $range, finances => $finances) } ),
             time_range => $range,
             _section   => 'program_overview',
         };
@@ -142,7 +157,7 @@ method _load_section ($db, $section, $params, $finances = 0) {
         require Registry::DAO::AdminDashboard;
         my $status = $params->{status} || 'all';
         return {
-            waitlist_data => eval { Registry::DAO::AdminDashboard->waitlist($db, $status) } || [],
+            waitlist_data => $self->_panel( $db, 'waitlist', [], sub { Registry::DAO::AdminDashboard->waitlist($db, $status) } ),
             status_filter => $status,
             _section      => 'waitlist_management',
         };
@@ -152,7 +167,8 @@ method _load_section ($db, $section, $params, $finances = 0) {
         my $type   = $params->{type}  || 'all';
         my $limit  = $params->{limit} || 10;
         return {
-            notifications => eval { Registry::DAO::Notification->get_recent_for_admin($db, $limit, $type) } || [],
+            notifications => $self->_panel( $db, 'recent notifications', [],
+                sub { Registry::DAO::Notification->get_recent_for_admin($db, $limit, $type) } ),
             type_filter   => $type,
             _section      => 'recent_notifications',
         };
@@ -160,7 +176,7 @@ method _load_section ($db, $section, $params, $finances = 0) {
     elsif ($section eq 'pending_requests') {
         require Registry::DAO::AdminDashboard;
         return {
-            pending_requests => eval { Registry::DAO::AdminDashboard->pending_requests($db) } || [],
+            pending_requests => $self->_panel( $db, 'pending requests', [], sub { Registry::DAO::AdminDashboard->pending_requests($db) } ),
             _section         => 'pending_requests',
         };
     }
