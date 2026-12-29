@@ -348,6 +348,25 @@ subtest 'Back to the page of the first of three instalments' => sub {
     says( qr/went through\. There is nothing more to pay\./, 'and then nothing' );
 };
 
+subtest 'three presses at once, paid while the cancel runs, and the seats are gone' => sub {
+    for my $case ( [ \&cart, 15000 ], [ \&booking, 3000 ] ) {
+        my ( $make, $cents ) = @$case;
+        my $c      = $make->();
+        my $intent = started($c);
+        $t->get_ok( $c->{at} )->status_is(200);
+        lapse($c);
+        fill($c);
+        $stripe->set( slow => 'cancel', slow_for => 1 );
+        my @pages;
+        together( ( map { pressing($c)->then( sub (@) { push @pages, shown() } ) } 1 .. 3 ),
+            in_a_moment( sub { $stripe->set( intent => $intent, status => 'succeeded' ) } ) );
+        $stripe->set( slow => '' );
+        is scalar( grep {/refunded/} @pages ), 3, 'all three say that it is refunded' or diag explain \@pages;
+        is scalar( grep {/get in touch/} @pages ), 0, 'and none to get in touch';
+        refunded_once( $c, $cents );
+    }
+};
+
 subtest 'the payer paid in another tab and has another email address now' => sub {
     my $c      = cart();
     my $intent = started($c);

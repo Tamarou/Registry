@@ -8,6 +8,7 @@ class Registry::DAO::WorkflowSteps::OneTimePayment :isa(Registry::DAO::WorkflowS
 
 use Registry::DAO::Entitlement;
 use Registry::DAO::Payment;
+use Registry::DAO::WorkflowRun;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
 use Registry::PriceOps::Hold;
@@ -108,16 +109,20 @@ method _pay ( $db, $run ) {
     my $payment = $self->_run_payment( $db, $run );
     return $self->_charge( $db, $run ) unless $payment && defined $payment->stripe_payment_intent_id;
     return $self->_ask( $db, $run, $payment )->then(
-        sub ($unpaid) { $unpaid ? $self->_charge( $db, $run, $payment, $unpaid ) : {} },
+        sub ($unpaid) { $unpaid ? $self->_charge( $db, $run, $payment, $unpaid ) : $self->_gone_on( $db, $run ) },
         sub ($why)    { $self->_not_known( $run, $why ) },
     );
 }
+
+# What a press answers whose payment is made: {}, with which the run goes on, or, when another press or the webhook has
+# moved it on meanwhile, the way to where it is.
+method _gone_on ( $db, $run ) { return $self->moved_on( $db, Registry::DAO::WorkflowRun->find( $db, { id => $run->id } ) ) // {} }
 
 # Asks Stripe about $payment, which has an intent. A promise of undef when it is paid and the run goes on, or of the
 # intent when it is not paid; rejected when Stripe did not answer, and with a sentence for the payer when it is neither.
 method _ask ( $db, $run, $payment ) {
     return $payment->ask_stripe_async($db)->then( sub ($intent) {
-        return undef if $self->_paid( $db, $run );
+        return undef if $self->_paid( $db, $run ) || $self->_gone_on( $db, $run )->{redirect};
         my $is = $intent->{status} // '';
         if ( $is eq 'succeeded' ) {
             # Paid as it should be, but that could not be written down: the next press tries again.
@@ -184,7 +189,7 @@ method _charge ( $db, $run, $asked = undef, $intent = undef ) {
     # Another press started this one meanwhile.
     return $self->_pay( $db, $run ) if defined $payment->stripe_payment_intent_id && !$is_asked;
     return $self->_retire_intent( $db, $run, $payment )->then(
-        sub ($paid) { $paid ? {} : $self->_charge( $db, $run ) },
+        sub ($paid) { $paid ? $self->_gone_on( $db, $run ) : $self->_charge( $db, $run ) },
         sub ($why)  { $self->_not_known( $run, $why ) },
     ) if $owed->{is_declined};
     return $self->_card_form( $payment, $intent ) if $is_asked;
@@ -225,7 +230,7 @@ method _refuse ( $db, $run, $asked, $answer ) {
     return $answer unless $payment && $payment->has_open_intent;
     return $self->_pay( $db, $run ) unless $asked && $asked->id eq $payment->id;
     return $self->_retire_intent( $db, $run, $payment )->then(
-        sub ($paid) { $paid ? {} : $answer },
+        sub ($paid) { $paid ? $self->_gone_on( $db, $run ) : $answer },
         sub ($why)  { $self->_not_known( $run, $why ) },
     );
 }
@@ -440,7 +445,7 @@ method _returned ( $db, $run, $intent_id ) {
 
     return $self->_ask( $db, $run, $payment )->then(
         sub ($unpaid) {
-            return {} unless $unpaid;
+            return $self->_gone_on( $db, $run ) unless $unpaid;
             # A decline is in the words that Stripe writes for the payer.
             my $declined = ( $unpaid->{last_payment_error} // {} )->{message};
             $payment->record_decline( $db, $declined ) if defined $declined;
