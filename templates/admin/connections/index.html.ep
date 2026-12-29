@@ -10,7 +10,7 @@
         <div class="admin-header-content">
             <div class="admin-title-section">
                 <h1>Connected apps</h1>
-                <p class="form-help">Apps you have allowed to read this organization's data on your behalf</p>
+                <p class="form-help">Apps you have allowed to use this organization's data on your behalf</p>
             </div>
         </div>
     </div>
@@ -45,7 +45,7 @@
                         <td>
                             % my $has_pages = Registry::MCP::Scopes->has_pages($g->{scopes});
                             <%= $has_pages ? 'Figures and pages' : 'Figures only' %>
-                            <div class="item-meta">Read-only</div>
+                            <div class="item-meta"><%= Registry::MCP::Scopes->has_write($g->{scopes}) ? 'Can make changes' : 'Read-only' %></div>
                             % if (!$has_pages) {
                             <div class="item-meta">Connect again to let this app read your pages.</div>
                             % }

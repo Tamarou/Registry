@@ -27,7 +27,7 @@ subtest 'the protected-resource document names the tenant\'s canonical host' => 
     $t->get_ok( '/.well-known/oauth-protected-resource' => $host )->status_is(200)
       ->json_is( '/resource' => 'http://sacp.localhost/mcp' )
       ->json_is( '/authorization_servers/0' => 'http://sacp.localhost' )
-      ->json_is( '/scopes_supported' => [qw( registry:pages registry:read )] )
+      ->json_is( '/scopes_supported' => [qw( registry:pages registry:read registry:write )] )
       ->json_is( '/bearer_methods_supported' => ['header'] )
       ->header_is( 'Access-Control-Allow-Origin' => '*' )->header_is( 'Cache-Control' => 'no-store' );
     $t->get_ok( '/.well-known/oauth-protected-resource/mcp' => $host )->status_is(200)
@@ -43,7 +43,7 @@ subtest 'the authorization-server document offers S256 only' => sub {
       ->json_is( '/registration_endpoint' => 'http://sacp.localhost/oauth/register' )
       ->json_is( '/revocation_endpoint' => 'http://sacp.localhost/oauth/revoke' )
       ->json_is( '/token_endpoint_auth_methods_supported' => ['none'] )
-      ->json_is( '/scopes_supported' => [qw( registry:pages registry:read )] )
+      ->json_is( '/scopes_supported' => [qw( registry:pages registry:read registry:write )] )
       ->json_is( '/grant_types_supported' => [qw( authorization_code refresh_token )] )
       ->header_is( 'Access-Control-Allow-Origin' => '*' )->header_is( 'Cache-Control' => 'no-store' );
 };

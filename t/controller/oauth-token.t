@@ -15,7 +15,8 @@ use Digest::SHA qw( sha256_hex );
 use Test::Registry::DB;
 use Test::Registry::Mojo;
 use Test::Registry::Fork qw( forget_inherited_handles reap );
-use Test::Registry::Connector qw( connector_tenant connected_client authorize_code rotated_seconds_ago );
+use Test::Registry::Connector qw( connector_tenant connected_client authorize_code rotated_seconds_ago mcp );
+use Registry::MCP;
 use Registry::DAO::OAuthToken;
 
 local $ENV{REGISTRY_BASE_DOMAINS}        = 'localhost';
@@ -253,6 +254,71 @@ subtest 'a mismatched resource and a missing verifier are invalid_grant' => sub 
     exchange( $c, fresh_code($c), resource => 'http://sacp.localhost/other' )->status_is(400)->json_is( '/error' => 'invalid_grant' );
     token( { grant_type => 'authorization_code', code => fresh_code($c), redirect_uri => $c->{redirect_uri}, client_id => $c->{client_id} } )
       ->status_is(400)->json_is( '/error' => 'invalid_grant' );
+};
+
+subtest 'the code and the renewed token keep the scopes' => sub {
+    my $asked  = 'registry:write registry:read registry:pages';
+    my $scopes = sub ($plain) { join ' ', $db->query( 'SELECT scopes FROM oauth_tokens WHERE token_hash = ?', sha256_hex($plain) )->hash->{scopes}->@* };
+    for my $of (
+        [ admin => $asked,           'write', 'registry:pages registry:read registry:write' ],
+        [ admin => 'registry:write', 'write', 'registry:pages registry:read registry:write' ],
+        [ admin => $asked,           'read',  'registry:pages registry:read' ],
+        [ admin => $asked,           undef,   'registry:pages registry:read' ],
+        [ staff => $asked,           'write', 'registry:pages registry:read' ],
+    ) {
+        my ( $who, $scope, $access, $granted ) = @$of;
+        my $c = connected_client( Test::Registry::Mojo->new('Registry'), 'sacp.localhost', $p->{$who}, $scope, $access );
+        is $c->{scope}, $granted, "$who, " . ( $access // 'no answer' ) . ': the answer names what was granted';
+
+        # A client cannot get more by asking for it when it renews.
+        for my $more ( {}, { scope => $asked, access => 'write' } ) {
+            token( { grant_type => 'refresh_token', refresh_token => $c->{refresh_token}, client_id => $c->{client_id}, %$more } )
+              ->status_is(200)->json_is( '/scope' => $granted, 'and so does the next' );
+            $c->{$_} = $anon->tx->res->json("/$_") for qw( access_token refresh_token );
+            is $scopes->( $c->{$_} ), $granted, "which are those of the $_" for qw( access_token refresh_token );
+        }
+    }
+
+    # Nor when it exchanges the code.
+    my $c = connect_one();
+    exchange( $c, authorize_code( $admin, 'sacp.localhost', $c->{client_id}, $c->{redirect_uri}, $v, $asked, 'read' ), scope => $asked, access => 'write' )
+      ->status_is(200)->json_is( '/scope' => 'registry:pages registry:read', 'the exchange gives what was chosen' );
+};
+
+subtest 'an admin who becomes staff loses writing at once' => sub {
+    # No tool of Registry asks for the scope yet, so the test plants one.
+    my $server = Registry::MCP->server;
+    my @shipped = $server->tools->@*;
+    defer { $server->tools( \@shipped ) }
+    my $written = 0;
+    $server->tool( name => 'planted_writer', description => 'Counts its calls.', scopes => ['registry:write'], code => sub { $written++; 'written' } );
+
+    my $writes = sub ($c) { mcp( $anon, 'sacp.localhost', $c->{access_token}, 'tools/call', { name => 'planted_writer', arguments => {} } ); $anon->tx->res->code };
+    my $reads  = sub ($c) { mcp( $anon, 'sacp.localhost', $c->{access_token}, 'tools/call', { name => 'waitlists', arguments => {} } ); $anon->tx->res->code };
+    my $offers = sub ($c) { scalar grep { $_->{name} eq 'planted_writer' } mcp( $anon, 'sacp.localhost', $c->{access_token}, 'tools/list' )->{result}{tools}->@* };
+    my $role   = sub ($to) { $dao->db->query( 'UPDATE registry.tenant_users SET role = ? WHERE tenant_id = ? AND user_id = ?', $to, $tid, $p->{admin}->id ) };
+    my $all    = 'registry:pages registry:read registry:write';
+
+    my $reader = connected_client( Test::Registry::Mojo->new('Registry'), 'sacp.localhost', $p->{admin}, $all, 'read' );
+    is $writes->($reader), 403, 'an app that was given reading cannot write for an admin';
+    is $offers->($reader), 0, 'and is not offered it';
+
+    my $c = connected_client( Test::Registry::Mojo->new('Registry'), 'sacp.localhost', $p->{admin}, $all, 'write' );
+    is_deeply [ $writes->($c), $reads->($c), $offers->($c), $written ], [ 200, 200, 1, 1 ], 'one that was given writing can';
+
+    $role->('staff');
+    is_deeply [ $writes->($c), $written ], [ 403, 1 ], 'the next call is refused, and nothing ran';
+    $anon->header_like( 'WWW-Authenticate' => qr/error="insufficient_scope".*scope="registry:write"/ );
+    is_deeply [ $reads->($c), $offers->($c) ], [ 200, 0 ], 'the same token reads, and is not offered writing';
+    refresh($c)->status_is(200);
+    $c->{$_} = $anon->tx->res->json("/$_") for qw( access_token refresh_token );
+    is_deeply [ $writes->($c), $reads->($c), $written ], [ 403, 200, 1 ], 'a renewed one is no way round it';
+
+    $role->('parent');
+    is_deeply [ $writes->($c), $reads->($c), $written ], [ 401, 401, 1 ], 'a parent does neither';
+
+    $role->('admin');
+    is_deeply [ $writes->($c), $written ], [ 200, 2 ], 'and it writes again once they are an admin';
 };
 
 done_testing;

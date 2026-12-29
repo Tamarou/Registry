@@ -28,6 +28,7 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
             resource                 => "$origin/mcp",
             authorization_servers    => [$origin],
             bearer_methods_supported => ['header'],
+            scopes_supported         => [ Registry::MCP::Scopes->all ],
         ) );
     }
 
@@ -76,10 +77,10 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
         $self->redirect_to( $url->to_string );
     }
 
-    # Everything GET and POST must agree on. Returns { params, client, tenant, resource, scopes } when the request is
-    # good, { page => [ $status, $sentence ] } when it must not be redirected anywhere, or
+    # Everything GET and POST must agree on. $write is true when the person chose that the app may make changes. Returns
+    # { params, client, tenant, resource, scopes, has_choice } when the request is good, { page => [ $status, $sentence ] } when it must not be redirected anywhere, or
     # { error => $code, redirect_uri, state } when the client may be told.
-    method _authorize_request ($src) {
+    method _authorize_request ( $src, $write = 0 ) {
         my %all = map { $_ => $src->every_param($_) } @FIELDS;
         my %in  = map { $_ => $all{$_}[-1] } @FIELDS;
         # RFC 6749 3.1: a parameter must not repeat. These two decide where we may redirect, so no guessing.
@@ -92,7 +93,7 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
         my $resource = $self->connector_origin . '/mcp';
         my $asked    = Registry::MCP::Scopes->asked( $in{scope} );
         my $error =
-              grep( { @{ $all{$_} } > 1 } @FIELDS ) || @{ $src->every_param('decision') } > 1       ? 'invalid_request'
+              grep( { @{ $src->every_param($_) } > 1 } @FIELDS, qw( decision access ) )              ? 'invalid_request'
             : ( $in{response_type} // '' ) ne 'code'                                        ? 'unsupported_response_type'
             : ( $in{code_challenge_method} // '' ) ne 'S256' || !length( $in{code_challenge} // '' ) ? 'invalid_request'
             : !$asked                                                                        ? 'invalid_scope'
@@ -102,8 +103,10 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
 
         my $tenant = Registry::DAO::Tenant->find( $self->dao('registry')->db, { slug => $self->tenant } )
             or return { page => [ 400, 'This tenant cannot be found.' ] };
+        my $role = $self->tenant_role;
         return { params => \%in, client => $client, tenant => $tenant, resource => $resource,
-            scopes => Registry::MCP::Scopes->granted( $asked, { role => $self->tenant_role } ) };
+            scopes     => Registry::MCP::Scopes->granted( $asked, { role => $role, write => $write } ),
+            has_choice => Registry::MCP::Scopes->has_write( Registry::MCP::Scopes->granted( $asked, { role => $role, write => 1 } ) ) };
     }
 
     # Shared by GET and POST: a signed-in staff member or admin, else the page or redirect to send.
@@ -127,7 +130,7 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
         return $self->_error_page( @{ $r->{page} } ) if $r->{page};
         return $self->_redirect_with( $r->{redirect_uri}, error => $r->{error}, state => $r->{state} ) if $r->{error};
         $self->render(
-            template => 'oauth/consent', client => $r->{client}, tenant => $r->{tenant}, person => $user,
+            template => 'oauth/consent', client => $r->{client}, tenant => $r->{tenant}, person => $user, has_choice => $r->{has_choice},
             fields => [ map { [ $_ => $r->{params}{$_} ] } grep { defined $r->{params}{$_} } @FIELDS ],
             words => [ Registry::MCP::Scopes->words( $r->{scopes},
                 Registry::DAO::Tenant->can_see_finances( $self->dao('registry')->db, $self->tenant, $user->{id} ) ) ],
@@ -139,10 +142,11 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
         my $user = $self->_consenting_person;
         return if defined $user && !$user;
         return $self->redirect_to('/auth/login') unless $user;
-        my $r = $self->_authorize_request( $self->req->body_params );
+        my $body = $self->req->body_params;
+        my $r    = $self->_authorize_request( $body, ( $body->param('access') // '' ) eq 'write' );
         return $self->_error_page( @{ $r->{page} } ) if $r->{page};
         return $self->_redirect_with( $r->{redirect_uri}, error => $r->{error}, state => $r->{state} ) if $r->{error};
-        my ( $p, $decision ) = ( $r->{params}, $self->req->body_params->param('decision') // '' );
+        my ( $p, $decision ) = ( $r->{params}, $body->param('decision') // '' );
         return $self->_redirect_with( $p->{redirect_uri}, error => 'access_denied', state => $p->{state} ) if $decision eq 'deny';
         return $self->_redirect_with( $p->{redirect_uri}, error => 'invalid_request', state => $p->{state} ) unless $decision eq 'approve';
         my $code = Registry::DAO::OAuthAuthorizationCode->issue( $self->dao->db, {
