@@ -192,8 +192,8 @@ subtest 'initialize, tools/list and tools/call as a 2025-11-25 client' => sub {
     $claude->post_ok( $mcp_path => \%next => json => { jsonrpc => '2.0', id => 2, method => 'tools/list' } )->status_is(200);
     my @names = sort map { $_->{name} } $claude->tx->res->json('/result/tools')->@*;
     is_deeply \@names, [ sort qw( tenant_overview revenue_summary outstanding_instalments booked_revenue capacity_and_pricing
-        list_programs get_program enrollment_trends waitlists upcoming_events list_workflows read_page ) ],
-        'for Jordan, who may see the money, the ten tools of figures and the two that read pages';
+        list_programs get_program enrollment_trends waitlists upcoming_events list_workflows read_page run_status ) ],
+        'for Jordan, who may see the money, the ten tools of figures and the three that read pages and runs';
 
     $claude->post_ok( $mcp_path => \%next => json => { jsonrpc => '2.0', id => 3, method => 'tools/call', params => { name => 'tenant_overview', arguments => {} } } )
       ->status_is(200);
@@ -241,7 +241,7 @@ subtest 'refresh rotates, the old access token stops working and the new one wor
     isnt $new_refresh, $refresh, 'the refresh token rotated';
     $claude->post_ok( $mcp_path => { %$mcp, Authorization => "Bearer $access", 'MCP-Protocol-Version' => '2025-11-25' } => json => { jsonrpc => '2.0', id => 4, method => 'tools/list' } )->status_is(401);
     $claude->post_ok( $mcp_path => { %$mcp, Authorization => "Bearer $new_access", 'MCP-Protocol-Version' => '2025-11-25' } => json => { jsonrpc => '2.0', id => 5, method => 'tools/list' } )->status_is(200);
-    is scalar $claude->tx->res->json('/result/tools')->@*, 12, 'and offers what it did';
+    is scalar $claude->tx->res->json('/result/tools')->@*, 13, 'and offers what it did';
 };
 
 subtest 'revoke ends the connection: /mcp answers 401 and /admin/connections lists nothing' => sub {
