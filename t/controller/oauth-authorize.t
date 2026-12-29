@@ -186,7 +186,7 @@ subtest 'a client name holding markup is shown as text' => sub {
 subtest 'the scopes a person is asked for' => sub {
     my $figures = 'Read your programs, classes, sessions and schedule';
     my $money   = 'Read your revenue, refunds, money owed and prices';
-    my $pages   = q{Read the pages you can open here, with the names and email addresses of your staff. Children's and families' details are left out.};
+    my $pages   = q{Read the pages you can open here, with the names and email addresses of the staff and admins listed there. Children's and families' details are left out.};
     my $told    = sub ( $t, %asked ) {
         $t->get_ok( '/oauth/authorize?' . query( %params, %asked ) => $h )->status_is(200)->content_like( qr/It cannot change anything in Registry\./, 'nothing can be changed' );
         return $t->tx->res->dom->find('.card li')->map('text')->to_array;

@@ -44,7 +44,7 @@ Choose **Disconnect** there, then connect again from claude.ai.
   what is still owed, and your prices.
 - Your pages, if you may open them: the dashboard, **Program Setup**,
   **People**, **Payments** and your public page of programs. **People** shows
-  the names and email addresses of your staff.
+  the names and email addresses of the staff and admins listed there.
 
 Claude can also tell you which tasks there are in Registry, such as adding a
 location. You carry them out in Registry yourself.
