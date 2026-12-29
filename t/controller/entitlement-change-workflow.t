@@ -9,6 +9,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
+use Test::Registry::FakeStripe;
 use Test::Registry::Change qw( paid_for );
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows join_tenant );
@@ -36,6 +37,8 @@ Test::Registry::Fixtures::platform_seller($db);
 $db->query( q{UPDATE registry.tenants SET stripe_charges_enabled = true, stripe_details_submitted = true
                WHERE slug = 'registry'} );
 give_tenant_terms( $db, 'registry', { rate => '0.025' } );
+
+my $stripe = Test::Registry::FakeStripe->new( seconds => 0 );    # no request leaves this machine
 
 my $made = 0;
 
