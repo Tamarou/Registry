@@ -131,7 +131,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
 
     # The runs of the person with this id, by what the data of a run says. user_id is empty, because an operator who acts
     # for a tenant is not among its users. A run that also names somebody else as its user_id is nobody's. The first
-    # line has an index.
+    # condition has an index.
     my $OF_PERSON = q{r.data->'user'->>'id' = ? AND COALESCE( NULLIF( r.data->>'user_id', '' ), r.data->'user'->>'id' ) = r.data->'user'->>'id'};
 
     # The runs that this person can go on with, begun in the browser or by an app, the newest $limit, newest first. Not
