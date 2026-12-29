@@ -184,6 +184,35 @@ subtest 'each person is told of what they may use' => sub {
     $db->query( q{UPDATE workflow_steps SET class = 'Registry::DAO::WorkflowSteps::ProgramTypeSelection' WHERE class LIKE '%::Gone'} );
 };
 
+subtest 'the list costs the same however many workflows there are' => sub {
+    my ( $queries, $connections );
+    my $ask = sub ($who) {
+        my ( $query, $connect ) = ( \&Mojo::Pg::Database::query, \&DBI::connect );
+        ( $queries, $connections ) = ( 0, 0 );
+        no warnings 'redefine';
+        local *Mojo::Pg::Database::query = sub { $queries++;     goto &$query };
+        local *DBI::connect              = sub { $connections++; goto &$connect };
+        return scalar given( $who => 'list_workflows' )->{workflows}->@*;
+    };
+    for my $of ( [ platform => 19 ], [ admin => 12 ], [ staff => 7 ] ) {
+        my ( $who, $many ) = @$of;
+        is $ask->($who), $many, "$who: $many workflows";
+        cmp_ok $queries, '<=', 30, "for at most 30 queries" or diag $queries;
+        cmp_ok $connections, '<=', 25, 'on at most 25 connections' or diag $connections;
+    }
+
+    # Those that a tenant built are looked through too.
+    $ask->('admin');
+    my $before = $queries;
+    for my $n ( 1 .. 5 ) {
+        my $own = Registry::DAO::Workflow->create( $db, { slug => "one-more-$n", name => "One more $n", roles => ['admin'] } );
+        own_run_right( $db, $own );
+        $own->add_step( $db, { slug => $_, description => $_, class => 'Registry::DAO::WorkflowSteps::ProgramTypeList' } ) for qw( one two three );
+    }
+    $ask->('admin');
+    is $queries, $before, 'five more with three steps each cost no query';
+};
+
 subtest 'a page is read with its filters and in parts' => sub {
     my $page = given( admin => 'read_page', { page => 'admin-dashboard' } );
     is_deeply [ sort keys %$page ], [qw( filters page panels part parts text )], 'a page is these';
@@ -374,7 +403,16 @@ subtest 'over the limit the answer is a sentence' => sub {
     is_deeply $rows->(), $before, 'no run is begun, and it is not metered';
     my $overview = mcp( $t, $WHO{admin}->@{qw( host token )}, 'tools/call', { name => 'tenant_overview', arguments => {} } );
     ok $overview->{result} && !$overview->{result}{isError}, 'the other tools still answer';
-    ok !$read->('staff')->{result}{isError}, 'and another person still reads';
+
+    # The list of them is of the same allowance.
+    my $list = sub ($who) { return mcp( $t, $WHO{$who}->@{qw( host token )}, 'tools/call', { name => 'list_workflows', arguments => {} } )->{result} };
+    my $told = $list->('admin');
+    ok $told->{isError}, 'the list is refused too';
+    like $told->{content}[0]{text}, qr/\AYou can read 30 pages a minute\. /, 'with the same sentence';
+    is_deeply $rows->(), [ $before->[0], $before->[1] + 1 ], 'and only the other tool was metered';
+    ok !$list->('staff')->{isError}, 'another person has theirs' for 1 .. 29;
+    ok !$read->('staff')->{result}{isError}, 'and reads as the thirtieth';
+    ok $read->('staff')->{result}{isError}, 'and no more';
 };
 
 subtest 'who the person is now decides, at each call' => sub {
