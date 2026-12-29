@@ -103,23 +103,22 @@ method _log ( $run, $what, $why ) {
 
 # _retire_intent($db, $run, $payment) -> Promise(paid?)
 #
-# Cancels $payment's intent on the seller's account, under one key per
-# intent. It gives false only once Stripe says that it is cancelled. Stripe
-# refuses to cancel one that succeeded or is settling; then it is asked: a
-# succeeded intent settles $payment (paid, so nothing new is charged), and
-# any other that is not cancelled rejects the promise.
+# Cancels $payment's intent on the seller's account. No idempotency key is
+# sent: a cancel does no more when it comes twice, and under a key Stripe
+# would give an answer of an error again for a day. It gives false only once
+# Stripe says that it is cancelled. On any other answer the intent is asked
+# about: a succeeded one settles $payment (paid, so nothing new is charged),
+# and any other that is not cancelled rejects the promise.
 method _retire_intent ( $db, $run, $payment ) {
     my $intent_id = $payment->stripe_payment_intent_id;
-    return $payment->stripe_client->cancel_payment_intent_async( $intent_id, { _idempotency_key => "pi-cancel:$intent_id" } )->then(
-        sub (@) { $payment->record_cancelled($db); 0 },
-        sub (@) {
-            $self->_ask( $db, $run, $payment )->then( sub ($unpaid) {
-                return 1 unless $unpaid;
-                die "$NOT_STOPPED\n" if ( $unpaid->{status} // '' ) ne 'canceled';
-                return 0;
-            } );
-        },
-    );
+    return $payment->stripe_client->cancel_payment_intent_async($intent_id)->catch( sub (@) { {} } )->then( sub ($intent) {
+        if ( ( $intent->{status} // '' ) eq 'canceled' ) { $payment->record_cancelled($db); return 0 }
+        return $self->_ask( $db, $run, $payment )->then( sub ($unpaid) {
+            return 1 unless $unpaid;
+            die "$NOT_STOPPED\n" if ( $unpaid->{status} // '' ) ne 'canceled';
+            return 0;
+        } );
+    } );
 }
 
 # before_charge($db, $run) -> undef, or what the step answers instead of charging.

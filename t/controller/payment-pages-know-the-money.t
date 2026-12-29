@@ -251,6 +251,19 @@ for my $kind ( [ 'a cart', \&cart, 15000 ], [ 'a booking', \&booking, 3000 ] ) {
     }
 }
 
+subtest 'a cancel that Stripe answered with an error of its own' => sub {
+    my $c      = cart();
+    my $intent = started($c);
+    lapse($c);
+    $stripe->set( broken => 'cancel' );
+    press($c);
+    says( qr/could not be stopped just now/, 'the payer is told so' );
+    $stripe->set( broken => '' );
+    press($c);
+    says( qr/Nothing has been charged/, 'and the next press cancels it' );
+    is cancels($intent), 1, 'at Stripe';
+};
+
 subtest 'the payer paid in another tab and has another email address now' => sub {
     my $c      = cart();
     my $intent = started($c);

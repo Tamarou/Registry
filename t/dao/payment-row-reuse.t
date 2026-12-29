@@ -36,7 +36,7 @@ sub charge ( $run, $pay, $is_paid = 0 ) {
     no warnings 'redefine';
     local *Registry::Service::Stripe::create_payment_intent_async =
         sub { $n++; Mojo::Promise->resolve( { id => "pi_reuse_$n", client_secret => 'cs' } ) };
-    local *Registry::Service::Stripe::cancel_payment_intent_async = sub { Mojo::Promise->resolve( {} ) };
+    local *Registry::Service::Stripe::cancel_payment_intent_async = sub ( $s, $id, @ ) { Mojo::Promise->resolve( { id => $id, status => 'canceled' } ) };
     local *Registry::Service::Stripe::retrieve_payment_intent_async = sub ( $s, $id ) {
         Mojo::Promise->resolve( { id => $id, client_secret => 'cs', status => $is_paid ? 'succeeded' : 'requires_payment_method' } ) };
     my $fresh = Registry::DAO::WorkflowRun->find( $db, { id => $run->id } );
