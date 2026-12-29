@@ -464,6 +464,10 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
     # There is no limit in time. Letting go of a step that is still at work would let a second call do the work twice, so
     # what a step waits for has to have a limit itself, as a request to Stripe has. A promise that nobody holds any more
     # is freed, and the lock with it.
+    #
+    # Never call it in a transaction: the lock goes when $code ends and not when the caller commits, so the next call
+    # would read what was there before. And when its connection is lost during the work, a second call can get in: what
+    # must not happen twice needs a check of its own in $code, as the count of processed steps is.
     my $ALONE_LOCK = q{SELECT %s(hashtextextended('workflow_run_alone:' || ?, 0))};
 
     method alone ( $db, $code ) {
