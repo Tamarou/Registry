@@ -121,7 +121,11 @@ subtest 'an old connection keeps the ten tools and no more' => sub {
     $has->( $t->tx->res->json('/access_token'), 'after it' );
 
     my $new = [ sort map { $_->{name} } mcp( $m, $WHO{admin}->@{qw( host token )}, 'tools/list' )->{result}{tools}->@* ];
-    is_deeply $new, [ sort @ten, qw( list_workflows read_page ) ], 'a new connection has two more';
+    is_deeply $new, [ sort @ten, qw( list_workflows read_page run_status ) ], 'a new connection that reads has three more';
+
+    my $writer = connected_client( fresh(), 'sacp.localhost', $members->{admin}, "$BOTH registry:write", 'write' )->{access_token};
+    my $writes = [ sort map { $_->{name} } mcp( $m, 'sacp.localhost', $writer, 'tools/list' )->{result}{tools}->@* ];
+    is_deeply $writes, [ sort @ten, qw( list_workflows read_page run_status start_run ) ], 'and one that makes changes has four';
 };
 
 # What list_workflows says to $who, by slug.
