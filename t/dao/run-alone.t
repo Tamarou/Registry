@@ -171,10 +171,13 @@ subtest 'the lock is gone whatever happens' => sub {
     $is_free->('that step');
 
     # The lock's connection is lost while the code works.
+    my @warned;
+    local $SIG{__WARN__} = sub { push @warned, @_ };
     is $run->alone( $db, sub ($) { $watch->query( 'SELECT pg_terminate_backend(?)', holders()->[0] ); 'saved' } ), 'saved',
         'what was saved is not answered with an error when the connection of the lock is lost';
     is $run->alone( $db, sub ($) { 'again' } ), 'again', 'and that connection is not used again';
     $is_free->('a lost connection');
+    is_deeply \@warned, [], 'nor is anything written about it';
 
     # A process that the code starts, as one that reads a page, takes nothing away when it ends.
     my $me = $$;
@@ -190,6 +193,24 @@ subtest 'the lock is gone whatever happens' => sub {
     POSIX::_exit(0) if $$ != $me;
     is $@, '', 'nor does it disturb the connection';
     $is_free->('a process of the code');
+
+    # A server that is stopped while a step is at work.
+    my $program = <<~'PERL';
+        use 5.42.0;
+        use Mojo::Promise;
+        use Registry::DAO;
+        my ( $url, $id ) = @ARGV;
+        our $dao     = Registry::DAO->new( url => $url );
+        our $step    = Mojo::Promise->new;
+        our $waiting = Registry::DAO::WorkflowRun->find( $dao->db, { id => $id } )->alone( $dao, sub ($) { $step } );
+        print defined $waiting ? 'at work' : 'shut out';
+        PERL
+    open my $server, '-|', 'sh', '-c', 'exec "$@" 2>&1', 'sh', $^X, '-Ilib', '-e', $program, $test_db->uri, $run->id or die "sh: $!";
+    is do { local $/; <$server> }, 'at work', 'a process that ends with a step at work says nothing of it';
+    close $server;
+    is $?, 0, 'and ends well';
+    until_so( sub { !holders()->@* } );
+    $is_free->('a process that ended');
 
     # A process that is killed at work.
     pipe( my $reads, my $writes ) or die "pipe: $!";

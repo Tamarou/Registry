@@ -473,8 +473,8 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
 
         my $pid  = $$;
         my $lock = scope_guard sub {
-            # A process that $code started has a copy of this, and shares the connection.
-            return if $$ != $pid;
+            # A process that $code started has a copy of this, and shares the connection. One that ends closes it anyway.
+            return if $$ != $pid || ${^GLOBAL_PHASE} eq 'DESTRUCT';
             try { $own->query( sprintf( $ALONE_LOCK, 'pg_advisory_unlock' ), $id ) }
             # Never back to the pool with the lock. What $code did stands, so this is no error of the call.
             catch ($e) { $own->disconnect }
