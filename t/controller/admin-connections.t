@@ -69,7 +69,8 @@ subtest 'the list says which app can make changes' => sub {
     connected_client( Test::Registry::Mojo->new('Registry'), 'sacp.localhost', $person, $all, $_ ) for qw( read write );
     is_deeply $rows->(), [ 'Figures and pages Can make changes', 'Figures and pages Read-only' ], 'one can, and the other only reads';
     $role->('staff');
-    is_deeply $rows->(), [ ('Figures and pages Read-only') x 2 ], 'neither can for a member of the staff';
+    is_deeply $rows->(), [ 'Figures and pages Read-only It can make changes again if you become an admin.', 'Figures and pages Read-only' ],
+      'neither can for a member of the staff, and it is said which could again';
     $role->('admin');
     is_deeply $rows->(), [ 'Figures and pages Can make changes', 'Figures and pages Read-only' ], 'and one can again for an admin';
 };

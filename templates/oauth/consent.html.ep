@@ -33,7 +33,7 @@
             <legend>Choose what it may do</legend>
             % for my $of (
             %     [ read  => 'Only read', $only_reads ],
-            %     [ write => 'Read and make changes', 'It can set up programs, classes, sessions, locations and offers as you, and publish them. It cannot take payments, make refunds, add people or accept terms.' ],
+            %     [ write => 'Read and make changes', 'It can set up programs, classes, sessions, locations and offers in your name, and publish them. It cannot take payments, make refunds, add people or accept terms.' ],
             % ) {
             <label class="choice-card">
                 <input type="radio" name="access" value="<%= $of->[0] %>" required>
@@ -44,6 +44,11 @@
             </label>
             % }
         </fieldset>
+        % }
+        % if ($has_earlier_writer) {
+        <div class="alert alert-warning">
+            <p>An earlier connection of this app can still make changes. Disconnect it under <a href="/admin/connections">Connected apps</a>.</p>
+        </div>
         % }
         <div class="form-actions">
             <button type="submit" name="decision" value="approve" class="btn btn-primary">Approve</button>

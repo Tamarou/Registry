@@ -13,7 +13,11 @@ class Registry::Controller::Connections :isa(Registry::Controller) {
         my $grants = Registry::DAO::OAuthToken->grants_for_user( $self->dao->db, $me->{id} );
         # What each may do today: one that an admin let make changes cannot while they are staff.
         my $who = { role => $self->tenant_role, write => 1 };
-        $_->{scopes} = Registry::MCP::Scopes->granted( $_->{scopes}, $who ) for @$grants;
+        for my $g (@$grants) {
+            my $had_write = Registry::MCP::Scopes->has_write( $g->{scopes} );
+            $g->{scopes}       = Registry::MCP::Scopes->granted( $g->{scopes}, $who );
+            $g->{writes_again} = $had_write && !Registry::MCP::Scopes->has_write( $g->{scopes} );
+        }
         $self->render( template => 'admin/connections/index', grants => $grants );
     }
 

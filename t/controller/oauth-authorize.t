@@ -13,8 +13,9 @@ use MIME::Base64 qw( encode_base64url );
 use Test::Registry::DB;
 use Test::Registry::Mojo;
 use Test::Registry::Helpers qw( authenticate_as join_tenant );
-use Test::Registry::Connector qw( connector_tenant );
+use Test::Registry::Connector qw( connector_tenant connected_client );
 use Registry::DAO::OAuthClient;
+use Registry::DAO::OAuthToken;
 use Registry::DAO::User;
 use Registry::MCP::Scopes;
 
@@ -260,7 +261,7 @@ subtest 'the scopes a person is asked for' => sub {
 my @reading  = qw( registry:pages registry:read );
 my @all      = ( @reading, 'registry:write' );
 my $nothing  = 'It cannot change anything in Registry.';
-my $changes  = 'It can set up programs, classes, sessions, locations and offers as you, and publish them. It cannot take payments, make refunds, add people or accept terms.';
+my $changes  = 'It can set up programs, classes, sessions, locations and offers in your name, and publish them. It cannot take payments, make refunds, add people or accept terms.';
 sub consent_page ( $t, %asked ) { $t->get_ok( '/oauth/authorize?' . query( %params, %asked ) => $h )->status_is(200)->tx->res->dom }
 sub words_of ($dom) { $dom->all_text =~ s/\s+/ /gr =~ s/\A | \z//gr }
 
@@ -370,6 +371,33 @@ subtest 'the page says what the app can do' => sub {
     # The list is of what both answers give, so an app that asks for writing alone is told of with figures and pages.
     is_deeply consent_page( $admin, scope => $_ )->find('.card li')->map('text')->to_array,
       [ Registry::MCP::Scopes->words( \@reading, 1 ) ], "what it reads: $_" for "@all", 'registry:write';
+};
+
+subtest 'the page says when an earlier connection can still make changes' => sub {
+    my $told    = 'An earlier connection of this app can still make changes. Disconnect it under Connected apps.';
+    my $connect = sub ( $access, $user = $p->{admin} ) { connected_client( Test::Registry::Mojo->new('Registry'), 'sacp.localhost', $user, "@all", $access ) };
+    my $says    = sub ( $t, %asked ) { scalar( words_of( consent_page( $t, scope => "@all", %asked ) ) =~ /\Q$told\E/ ) || 0 };
+    my $app     = sub (%meta) { ( client_id => Registry::DAO::OAuthClient->register( $db, { client_name => 'Claude', redirect_uris => [$cb], %meta } )->id ) };
+
+    $connect->('read');
+    is $says->($admin), 0, 'not of one that only reads';
+    my $c = $connect->('write');
+    is $says->( $admin, client_id => $c->{client_id} ), 1, 'of one of the same app';
+    is $says->( $admin, client_id => $c->{client_id}, scope => 'registry:read' ), 1, 'also when it asks for reading alone';
+    is $says->( $admin, $app->() ), 1, 'and when the app has registered again';
+    is consent_page( $admin, client_id => $c->{client_id} )->at('.alert a')->{href}, '/admin/connections', 'with the way there';
+
+    my $elsewhere = 'https://evil.example/cb';
+    is $says->( $admin, $app->( redirect_uris => [$elsewhere] ), redirect_uri => $elsewhere ), 0, 'not of another app with its name';
+    is $says->( $admin, $app->( client_name => 'Another' ) ), 0, 'nor of one with another name';
+    is $says->( as( $p->{finance_staff} ), client_id => $c->{client_id} ), 0, 'nor of another person\'s';
+
+    $dao->db->query( 'UPDATE registry.tenant_users SET role = ? WHERE tenant_id = ? AND user_id = ?', 'staff', $p->{tenant}->id, $p->{admin}->id );
+    is $says->( $admin, client_id => $c->{client_id} ), 0, 'nor while its owner is staff, when it cannot';
+    $dao->db->query( 'UPDATE registry.tenant_users SET role = ? WHERE tenant_id = ? AND user_id = ?', 'admin', $p->{tenant}->id, $p->{admin}->id );
+
+    Registry::DAO::OAuthToken->revoke_presented( $db, $c->{refresh_token}, $c->{client_id} );
+    is $says->( $admin, client_id => $c->{client_id} ), 0, 'nor once it is disconnected';
 };
 
 subtest 'a wrong resource is refused' => sub {

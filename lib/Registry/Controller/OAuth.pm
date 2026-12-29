@@ -119,6 +119,15 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
         return 0;
     }
 
+    # Whether an earlier connection of the app of $r to this person can make changes today. A new answer does not end it.
+    method _has_earlier_writer ( $user, $r ) {
+        my $who = { role => $self->tenant_role, write => 1 };
+        return scalar grep {
+            $r->{client}->has_grant( $_, $r->{params}{redirect_uri} )
+                && Registry::MCP::Scopes->has_write( Registry::MCP::Scopes->granted( $_->{scopes}, $who ) )
+        } Registry::DAO::OAuthToken->grants_for_user( $self->dao->db, $user->{id} )->@*;
+    }
+
     method authorize {
         $self->res->headers->cache_control('no-store');
         my $user = $self->_consenting_person;
@@ -133,6 +142,7 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
         $self->render(
             template => 'oauth/consent', client => $r->{client}, tenant => $r->{tenant}, person => $user, has_choice => $r->{has_choice},
             answers_go_to => $r->{client}->answers_go_to( $r->{params}{redirect_uri} ),
+            has_earlier_writer => $self->_has_earlier_writer( $user, $r ),
             fields => [ map { [ $_ => $r->{params}{$_} ] } grep { defined $r->{params}{$_} } @FIELDS ],
             words => [ Registry::MCP::Scopes->words( $r->{scopes},
                 Registry::DAO::Tenant->can_see_finances( $self->dao('registry')->db, $self->tenant, $user->{id} ) ) ],

@@ -46,6 +46,9 @@
                             % my $has_pages = Registry::MCP::Scopes->has_pages($g->{scopes});
                             <%= $has_pages ? 'Figures and pages' : 'Figures only' %>
                             <div class="item-meta"><%= Registry::MCP::Scopes->has_write($g->{scopes}) ? 'Can make changes' : 'Read-only' %></div>
+                            % if ($g->{writes_again}) {
+                            <div class="item-meta">It can make changes again if you become an admin.</div>
+                            % }
                             % if (!$has_pages) {
                             <div class="item-meta">Connect again to let this app read your pages.</div>
                             % }

@@ -52,12 +52,13 @@ is chosen for you:
 
 - **Only read**: Claude cannot change anything in Registry.
 - **Read and make changes**: Claude can set up programs, classes, sessions,
-  locations and offers as you, and publish them. It cannot take payments, make
-  refunds, add people or accept terms.
+  locations and offers in your name, and publish them. It cannot take payments,
+  make refunds, add people or accept terms.
 
 If you are not sure, choose **Only read**. To change your answer later,
 disconnect Claude as described below, then connect it again. Disconnect first: an
-earlier connection keeps the answer it was given.
+earlier connection keeps the answer it was given. The page **Connect an app**
+tells you when one can still make changes.
 
 If you stop being an admin, Claude can no longer make changes from that moment.
 If you become one again, it can again, until you disconnect it.
