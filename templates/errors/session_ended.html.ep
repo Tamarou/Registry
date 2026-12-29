@@ -26,5 +26,6 @@
             </section>
         </main>
     </div>
+    <script src="<%= static_url %>/js/pages/refused.js"></script>
 </body>
 </html>

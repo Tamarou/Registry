@@ -76,12 +76,12 @@ my sub safe_ok ( $t, $what ) {
 my sub page_ok ( $t, $what, $why ) {
     $t->content_type_like(qr{\Atext/html})->text_is( 'main h1' => 'Nothing was saved' )->element_exists('[data-brand]');
     like words($t), $why, "$what: it says why";
-    like words($t), qr/What you typed is not lost\. Press Back to see it, and copy what you want to keep\./, "$what: and how to get the text back";
+    like words($t), qr/If you typed something, press Back to see it, and copy what you want to keep\./, "$what: and how to get the text back";
     safe_ok( $t, $what );
     return;
 }
 my $ENDED   = qr/Your session had ended when you sent this, so we could not take it\./;
-my $CHANGED = qr/You have signed in again since you opened this page/;
+my $OTHER   = qr/We could not match what you sent to your session, so we did not take it\. That can happen when a page was opened before you last signed in or out\./;
 my $STRANGE = qr/We could not tell that this came from a page of this site/;
 
 subtest 'a visitor in the middle of signup starts again, because their run was their session\'s' => sub {
@@ -114,11 +114,27 @@ for my $case (
         $t->get_ok( $sign_in => { Host => $form->{host} } )->status_is( 200, 'the sign-in opens' );
 
         $t->get_ok( "/sign-in-probe/$who" => { Host => $form->{host} } );
-        page_ok( send_form( $t, $form ), "$who, signed in again", $CHANGED );
+        page_ok( send_form( $t, $form ), "$who, signed in again", $OTHER );
         is_deeply links($t), { 'Load the page again' => $form->{url} }, 'then the page is all there is to load';
         $t->get_ok( $form->{url} => { Host => $form->{host} } )->status_is( 200, 'and it opens' );
     };
 }
+
+subtest 'a wrong token in a good session is told only that' => sub {
+    my ( $t, $form ) = opened( 'visitor, platform', '/tenant-signup' );
+    $t->post_ok( $form->{action} => { Host => $form->{host} } => form => { csrf_token => $form->{token} } )->status_is(302);
+    $form->{url} = $form->{action} = Mojo::URL->new( $t->tx->res->headers->location )->path_query;
+    $form->{token} = 'wrong';
+    page_ok( send_form( $t, $form ), 'visitor', $OTHER );
+    is links($t)->{'Load the page again'}, $form->{url}, 'the run is still theirs, so its page is loaded again';
+    $t->get_ok( $form->{url} => { Host => $form->{host} } )->status_is(200);
+
+    ( $t, $form ) = opened( 'tenant admin', '/location-management' );
+    $form->{token} = 'wrong';
+    page_ok( send_form( $t, $form ), 'admin', $OTHER );
+    send_form( $t, $form, Accept => 'application/json' )
+      ->json_is( { error => 'This could not be matched to your session, so nothing was saved. Load the page again.' } );
+};
 
 subtest 'the sign-in page itself, open too long' => sub {
     my ( $t, $form ) = opened( 'visitor, tenant', '/auth/login' );
@@ -132,7 +148,7 @@ subtest 'htmx gets a piece for the page it is on, and a script gets JSON' => sub
     $t->reset_session;
     send_form( $t, $form, 'HX-Request' => 'true', 'Sec-Fetch-Dest' => 'empty' )->content_type_like(qr{\Atext/html});
     $t->content_unlike( qr/<html|<h1|<script/i, 'a piece, not a page' )->element_exists('[data-refusal=session][role=alert]');
-    like words($t), qr/Nothing was saved\..*What you typed is still on this page/, 'which says that the text is still there';
+    like words($t), qr/Nothing was saved\..*Anything you typed is still on this page/, 'which says that the text is still there';
     ok $t->tx->res->dom->at(qq{a[href="$_"]}), "with the way to $_" for '/auth/login?return_to=' . url_escape( $form->{url} ), $form->{url};
     $t->content_unlike( qr/$MARK/, 'and nothing of what was sent' )->header_is( 'Set-Cookie' => undef );
 

@@ -983,7 +983,8 @@ class Registry :isa(Mojolicious) {
                 # Not no-store: Forward, after Back for the text, must find this page again.
                 $c->res->headers->cache_control('private');
 
-                my %refused = ( why => $c->req->is_limit_exceeded ? 'too_long' : !$c->is_from_here ? 'elsewhere' : $user ? 'changed' : 'ended' );
+                my %refused = ( why => $c->req->is_limit_exceeded ? 'too_long' : !$c->is_from_here ? 'elsewhere'
+                    : $user || defined $c->session->{csrf_token} ? 'unmatched' : 'ended' );
                 my $page = $c->is_from_here && $headers->referrer
                     ? Registry::Utility::ReturnTo::safe( Mojo::URL->new( $headers->referrer )->path_query ) : undef;
                 if ( defined $page ) {
@@ -1003,7 +1004,7 @@ class Registry :isa(Mojolicious) {
                     || ( $headers->content_type // '' ) =~ m{\Aapplication/json\b}
                     || ( !$is_htmx && ( $headers->header('Sec-Fetch-Dest') // '' ) eq 'empty' ) )    # a script's fetch
                 {
-                    my $why = { ended => 'Your session has ended, so nothing was saved.', changed => 'You have signed in again since you opened this page, so nothing was saved.' }->{ $refused{why} }
+                    my $why = { ended => 'Your session has ended, so nothing was saved.', unmatched => 'This could not be matched to your session, so nothing was saved.' }->{ $refused{why} }
                         // 'This could not be taken, so nothing was saved.';
                     return $c->render( json => { error => "$why Load the page again." }, status => 403 );
                 }
