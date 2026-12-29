@@ -139,11 +139,15 @@ subtest 'halted run alerts tenant admins' => sub {
     my $retried = parked_run( payment_workflow(), \%dies_at_payment );
     $minion->perform_jobs( { id => enqueue($retried) } );
     is halt_alerts($retried), 0, 'a failed attempt with retries left alerts nobody';
+    $adb->query( q{UPDATE minion_jobs SET delayed = now() WHERE args->0->>'run_id' = ?}, $retried->id );
+    $minion->perform_jobs( { id => $adb->query( q{SELECT id FROM minion_jobs WHERE args->0->>'run_id' = ?}, $retried->id )->array->[0] } );
+    is halt_alerts($retried), 0, 'nor does the second of three';
+    ok !exists reload($retried)->data->{__driver}{state}, 'and the run is not halted yet';
 
     my $run = parked_run( payment_workflow(), \%dies_at_payment );
     retry_at_once( enqueue($run) );
     is reload($run)->data->{__driver}{state}, 'halted', 'the last attempt halts the run';
-    ok halt_alerts($run) >= 1, "and alerts the tenant's admins";
+    is halt_alerts($run), 1, "and only that one alerts the tenant's admin";
     my $note = $adb->query( q{SELECT subject, message FROM notifications WHERE metadata->>'workflow_run_id' = ?},
         $run->id )->hash;
     like $note->{message}, qr/\Q@{[ $run->id ]}\E.*payment|payment.*\Q@{[ $run->id ]}\E/s,

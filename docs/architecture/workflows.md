@@ -433,9 +433,15 @@ The outcome is the first of these that is true:
 1. The step died, or its promise was rejected: `failed`.
 2. The step returned `step_outcome`: that, which is `refused` or `stayed`.
 3. It returned `errors` or `_validation_errors`, or `template_data` with a filled `errors`: `refused`.
-4. It answered `stay` (or `redirect`, or itself as `next_step`): `stayed`, also when the run stood on it already.
+4. It answered `stay`, or `retry` (or `redirect`, or itself as `next_step`): `stayed`, also when the run stood on it already.
 5. The run now stands on the step: `moved`.
 6. Otherwise `stayed`: the run was moved on by somebody else while the step worked.
+
+A step that did its part but could not finish its work at Stripe returns `retry => "why"`. What else it gave is saved, the
+run stays on it, and `process` returns `retry` to its caller: the controller queues `continue_workflow_run`, and an attempt
+of that job fails, so that Minion makes another. With `errors` it is a refusal, of which nothing is saved, and `retry` is
+returned all the same. The step is processed again from the start, so whatever it asks of Stripe has an idempotency key.
+`revise` has no retry: a step that needs one must not be named by `revises`.
 
 A step whose page shows a refusal in any other way than `errors` returns `step_outcome => 'refused'`, as `SignupPlace`
 and `PageEditor` do. No form can send that name, no run stores it, and a step that returns another word dies.
@@ -473,6 +479,10 @@ its smaller methods, because the order of what they do matters:
 | `create_run( $workflow, { continuation_id } )`, then `begin( $run, { sent, is_form } )` | Starts a run. Between the two the caller notes whose run it is |
 | `submit( $run, $step, \%answers, { page } )` | Gives the answers to the step, queues what has to follow, and passes over the steps that have nothing to ask |
 | `revise( $run, $at, $slug, \%answers, { page } )` | Answers an earlier step again, if the step `$at`, where the run waits, allows it |
+
+Two questions come first, and the caller asks them. **May this person run the workflow?** `may_start_workflow`, before
+`create_run` and before any call for a run: the runner cannot tell whether it was asked. **Is it their run?** `find_run`,
+or `may_act_on`: `begin`, `submit` and `revise` die for a run that this runner neither made nor admitted so.
 
 `page` is the theme's page that the form came from, or undef. It has to be given: without it, answers that the page does
 not show would be erased.
@@ -532,9 +542,9 @@ run where the first left it.
 
 When a step dies, the job records on the run, under the server-owned key
 `__driver`, `{ step, attempt, error, at }`, and fails, and Minion retries it
-(enqueue it with `attempts => 3`). The last failed attempt also records
+(queue it with `Registry::Job::ContinueWorkflowRun->enqueue`: ten attempts, and one job waiting per run). The last failed attempt also records
 `state => 'halted'`. A drive that ends without dying clears `__driver`. Clients
-cannot write `__driver`: the workflow controller strips it from every form.
+cannot write `__driver`: `Registry::WorkflowRunner` strips it from every form.
 
 **A half-finished run** is one parked at `latest_step_id` with
 `__driver.state = 'halted'`. Every step up to and including `latest_step_id` has
@@ -550,6 +560,10 @@ rather than moving the money again.
 To resume a halted run, an admin fixes what `__driver.error` names, then
 enqueues `continue_workflow_run` again with the same arguments. The driver
 starts at the halted step, not the first one.
+
+A step with `stopped_alert` words the alert of its halt itself. `CompleteChange` does: its alert leads an admin to
+`/entitlement-decision?change=<run id>`, where they have it tried again or say that they made the refund by hand
+(`Registry::DAO::UnfinishedChange`).
 
 The `attendance_check` sweep (`lib/Registry/Job/AttendanceCheck.pm`) uses the
 same driver in-process: each check starts an `attendance-check` run in the

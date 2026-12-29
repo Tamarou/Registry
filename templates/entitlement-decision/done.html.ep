@@ -5,7 +5,15 @@
 % my $data = $run ? $run->data : {};
 
 <section class="card">
+  % if (( $data->{decision_state} // '' ) eq 'trying') {
+  <h2>Registry is trying again</h2>
+  <p>You do not need to do anything. If it does not work this time either, you will be told again.</p>
+  % } elsif (( $data->{decision_state} // '' ) eq 'given_back') {
+  <h2>The refund is recorded</h2>
+  <p>It counts as made, and Registry will not send it. The change now finishes by itself.</p>
+  % } else {
   <h2>Request <%= ( $data->{decision_state} // '' ) eq 'declined' ? 'declined' : 'approved' %></h2>
   <p>The family has been told. What the request was waiting on goes on by itself; there is nothing more to do.</p>
+  % }
   <p><a class="btn btn-secondary" href="<%= url_for('workflow_index', workflow => 'entitlement-decision') %>">Back to the queue</a></p>
 </section>

@@ -9,6 +9,7 @@ class Registry::WorkflowRunner :strict(params) {
     use Mojo::Promise ();
     use Registry::DAO::WorkflowStep;
     use Registry::FormNote;
+    use Registry::Job::ContinueWorkflowRun;
     use Registry::WorkflowRunner::Result;
 
     field $app            :param;                 # its log and its minion
@@ -17,9 +18,15 @@ class Registry::WorkflowRunner :strict(params) {
     field $user           :param = undef;         # { id, username, name, email, user_type, role }
     field $started_by     :param = 'anonymous';
     field $remote_address :param = undef;
+    field %is_admitted;                           # ids of the runs that this person made here or may act on
 
     # An id that cannot be one names no run, and never reaches a query: there a hash would be an operator.
     my $RUN_ID = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
+
+    # A caller that never asked whose run it is dies, before anything is read or stored.
+    method _needs_admitted ($run) {
+        croak 'ask find_run or may_act_on first whether this person may act on the run' unless $is_admitted{ $run->id };
+    }
 
     # A slip of the caller dies: a name that $method does not know, and one it needs that is missing.
     my sub check_options ( $method, $given, $needed, $optional = [] ) {
@@ -43,7 +50,9 @@ class Registry::WorkflowRunner :strict(params) {
 
         # The person whose own right may admit the run; not the user_id column, which is a key into
         # this schema's users (see WorkflowRun->create).
-        return $workflow->new_run( $dao->db, { %$opt, started_by => $started_by, runner_user_id => $user ? $user->{id} : undef } );
+        my $run = $workflow->new_run( $dao->db, { %$opt, started_by => $started_by, runner_user_id => $user ? $user->{id} : undef } );
+        $is_admitted{ $run->id } = 1;
+        return $run;
     }
 
     # Processes the first step of a run that create_run made, with { sent => \%params, is_form => $bool }.
@@ -53,6 +62,7 @@ class Registry::WorkflowRunner :strict(params) {
     # over, and no job is queued.
     method begin ( $run, $opt ) {
         check_options( begin => $opt, [qw( sent is_form )] );
+        $self->_needs_admitted($run);
         croak 'begin is for a run that has not begun' if $run->latest_step( $dao->db );
         my $first = $run->workflow( $dao->db )->first_step( $dao->db );
         my $sent  = { $opt->{sent}->%* };
@@ -72,6 +82,7 @@ class Registry::WorkflowRunner :strict(params) {
     # Gives a Result or a promise of one, which is rejected with what the step died of. $answers stays as it is.
     method submit ( $run, $step, $answers, $opt = {} ) {
         check_options( submit => $opt, ['page'], ['is_return'] );
+        $self->_needs_admitted($run);
         my $is_return = $opt->{is_return} && $step && $step->can('handle_payment_callback');
         my $not_taken = $is_return ? undef : $self->_not_taken( $run, $step );
         return $self->_result( $run, 'stayed', {}, not_taken => $not_taken ) if $not_taken;
@@ -87,6 +98,7 @@ class Registry::WorkflowRunner :strict(params) {
     # there. "page" is as submit has it. Gives a Result.
     method revise ( $run, $at, $slug, $answers, $opt = {} ) {
         check_options( revise => $opt, ['page'] );
+        $self->_needs_admitted($run);
         my $db        = $dao->db;
         my $elsewhere = sub { $self->_result( $run, 'stayed', {}, not_taken => 'elsewhere' ) };
         return $elsewhere->() unless $at->can('revises') && grep { $_ eq $slug } $at->revises($run);
@@ -228,11 +240,11 @@ class Registry::WorkflowRunner :strict(params) {
 
         if (@owners) {
             my $me = $user ? $user->{id} : undef;
-            return 0 unless defined $me;
-            return !grep { $_ ne $me } @owners;
+            return $is_admitted{ $run->id } = 0 unless defined $me;
+            return $is_admitted{ $run->id } = !grep { $_ ne $me } @owners;
         }
 
-        return !!grep { $_ eq $run->id } @$session_runs;
+        return $is_admitted{ $run->id } = !!grep { $_ eq $run->id } @$session_runs;
     }
 
     # Request params are merged into a run's data verbatim, on every step, so
@@ -273,7 +285,7 @@ class Registry::WorkflowRunner :strict(params) {
         # as already provisioned and hand the run someone else's tenant.
         # change_hold, change_entitlement_id, change_destination_id and change_targets are what the
         # change steps decide; the charge reads change_hold.charge_cents as the amount owed. change_outcome
-        # is what decide worked out, and change_refund what complete-change asks Stripe to give back.
+        # is what decide worked out, and change_refund and change_resettle what complete-change asks of Stripe.
         # change_needs_admin marks a paid change an admin must settle.
         # refund_entitlement_id is the booking a refund is asked of; only the
         # refund chooser writes it, once the booking is the asker's. The refund's
@@ -303,7 +315,7 @@ class Registry::WorkflowRunner :strict(params) {
         # _must_wait says that a form was sent too often; only what counts the sending sets it.
         for my $key ( keys %$data ) {
             delete $data->{$key}
-                if $key =~ /\A(?:user|user_id|payment_user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|change_approved|change_declined|change_refused|decision_state|decision_run_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome|waitlist_entry_id|offered_line|checkout_requeued|subscription|setup_intent_id|payment_method_id|payment_attempts|redirect|stay|next_step|errors|field_errors|_validation_errors|template_data|step_outcome|_page_note|_must_wait)(?:\[|\z)/;
+                if $key =~ /\A(?:user|user_id|payment_user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_resettle|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|change_approved|change_declined|change_refused|decision_state|decision_run_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome|waitlist_entry_id|offered_line|checkout_requeued|subscription|setup_intent_id|payment_method_id|payment_attempts|redirect|stay|next_step|errors|field_errors|_validation_errors|template_data|step_outcome|_page_note|_must_wait)(?:\[|\z)/;
         }
 
         # Mojolicious fills remote_address from X-Forwarded-For only in
@@ -408,14 +420,13 @@ class Registry::WorkflowRunner :strict(params) {
     }
 
     # Queues the run's driver (Job::ContinueWorkflowRun) to carry it on with
-    # nobody present, with the attempts the Connect webhook gives it. A queue
+    # nobody present; one job waits per run. A queue
     # that refuses is logged and put before the tenant's admins.
     method drive_later ( $run, $what = 'checkout' ) {
         # The tenant being served: the run is one of its own, whatever its data says.
         my $slug = $tenant // 'registry';
         try {
-            $app->minion->enqueue( continue_workflow_run =>
-                [ { tenant => $slug, run_id => $run->id } ], { attempts => 3 } );
+            Registry::Job::ContinueWorkflowRun->enqueue( $app->minion, $slug, $run->id, now => $what eq 'decision' );
         }
         catch ($e) {
             $app->log->error( 'Workflow: could not queue continue_workflow_run for run '

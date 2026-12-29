@@ -123,6 +123,7 @@ my @MOVED = (
     # The workflow step templates and the outcome form
     qw(
       templates/entitlement-change/_errors.html.ep
+      templates/entitlement-change/_outcome.html.ep
       templates/entitlement-change/await-approval.html.ep
       templates/entitlement-change/choose-destination.html.ep
       templates/entitlement-change/choose-target.html.ep
@@ -131,6 +132,7 @@ my @MOVED = (
       templates/entitlement-change/done.html.ep
       templates/entitlement-change/hold-target.html.ep
       templates/entitlement-change/pay.html.ep
+      templates/entitlement-decision/_change.html.ep
       templates/entitlement-decision/_errors.html.ep
       templates/entitlement-decision/decide.html.ep
       templates/entitlement-decision/done.html.ep

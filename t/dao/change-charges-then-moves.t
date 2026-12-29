@@ -341,7 +341,6 @@ subtest 'succeeded charge with full target needs admin' => sub {
     is_deeply $e->units( $studio, $to->id ), [], 'and has none of the target';
     my $data = reload($run)->data;
     is $data->{change_needs_admin}{payment_id}, $payment->id, 'the run records the paid change as needing an admin';
-    like $data->{__driver}{error}, qr/admin/, 'the driver records why it stopped';
     is admin_alerts($run), 1, 'and one alert goes to the studio admin';
     ok !reload($run)->completed($studio), 'the run is not complete';
     is Registry::DAO::Payment->find( $studio, { id => $payment->id } )->status, 'completed',
@@ -350,7 +349,8 @@ subtest 'succeeded charge with full target needs admin' => sub {
     my $id = $minion->enqueue( continue_workflow_run => [ { tenant => $SLUG, run_id => $run->id } ],
         { attempts => 1 } );
     $minion->perform_jobs( { id => $id } );
-    is reload($run)->data->{__driver}{state}, 'halted', 'its last attempt halts the run for an admin';
+    is $minion->job($id)->info->{result}{reason}, 'needs_person', 'a later job leaves it with the admins';
+    is admin_alerts($run), 1, 'and tells them nothing twice';
 };
 
 subtest 'paid change of ended entitlement needs admin' => sub {
@@ -375,7 +375,8 @@ subtest 'paid change of ended entitlement needs admin' => sub {
     my $id = $minion->enqueue( continue_workflow_run => [ { tenant => $SLUG, run_id => $run->id } ],
         { attempts => 1 } );
     $minion->perform_jobs( { id => $id } );
-    is reload($run)->data->{__driver}{state}, 'halted', 'its last attempt halts the run for an admin';
+    is $minion->job($id)->info->{result}{reason}, 'needs_person', 'a later job leaves it with the admins';
+    is admin_alerts($run), 1, 'and tells them nothing twice';
 };
 
 # The fee payment, completed as the Connect webhook completes it.

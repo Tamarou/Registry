@@ -1,5 +1,6 @@
 # ABOUTME: entitlement-decision step: an admin approves or declines one pending refund or change request, once.
 # ABOUTME: The winner tells the payer and the admins and names the parked run to continue; a loser is told who decided.
+# ABOUTME: The same page finishes a change that Registry could not (UnfinishedChange): have it try again, or say that the refund was made by hand.
 use 5.42.0;
 use utf8;
 
@@ -10,6 +11,7 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
     use Registry::DAO::Entitlement;
     use Registry::DAO::EntitlementRequest;
     use Registry::DAO::Notification;
+    use Registry::DAO::UnfinishedChange;
     use Registry::DAO::User;
     use Registry::DAO::WorkflowRun;
 
@@ -57,8 +59,10 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
     # queue of pending requests. Only the URL names it: nothing the run remembers does.
     method prepare_template_data ( $db, $run, $params = {} ) {
         $db = $db->db if $db isa Registry::DAO;
+        return $self->_change_page( $db, $params->{change} ) if defined $params->{change};
         my $request = _request( $db, $params->{request_id} )
             or return {
+                stopped => Registry::DAO::UnfinishedChange->halted($db),
                 request => undef,
                 # Requests whose booking has ended have nothing to decide: they leave the queue, and
                 # the runs waiting on them are named for the controller to queue.
@@ -68,9 +72,33 @@ class Registry::DAO::WorkflowSteps::DecideRequest :isa(Registry::DAO::WorkflowSt
         return $self->_page( $db, $request );
     }
 
+    # What the page shows of the change of run $id: that change, or that there is none.
+    method _change_page ( $db, $id, @more ) {
+        return { request => undef, change => Registry::DAO::UnfinishedChange->described( $db, $id ) // { state => 'unknown' }, @more };
+    }
+
+    # An admin's choice for a change that Registry could not finish. What stands in the way is said on the page.
+    method _finish_change ( $db, $form ) {
+        my $id     = $form->{change};
+        my $choice = $form->{choice} // '';
+        my $known  = Registry::DAO::UnfinishedChange->described( $db, $id );
+        my $answer = sub ( $no, $as = '' ) {
+            return { decision_state => $as, decision_run_id => $known->{id} } unless $no;
+            return { stay => 1, step_outcome => 'refused', template_data => $self->_change_page( $db, $id,
+                errors => [ $no->{wrong} ], tick => $no->{ask} // '', others => $no->{others} // [] ) };
+        };
+        return $answer->( { wrong => 'Choose a change to finish' } ) unless $known;
+        my @not_this = grep { !ref && length } split /,/, ref $form->{not_this} ? '' : $form->{not_this} // '';
+        return Registry::DAO::UnfinishedChange->try_again( $db, $id, \@not_this )->then( sub ($no) { $answer->( $no, 'trying' ) } ) if $choice eq 'again';
+        return Registry::DAO::UnfinishedChange->given_back( $db, $id, { map { $_ => $form->{$_} ? 1 : 0 } qw( sure included ) } )
+            ->then( sub ($no) { $answer->( $no, 'given_back' ) } ) if $choice eq 'given_back';
+        return $answer->( { wrong => 'Choose what to do' } );
+    }
+
     # Only a posted form gets here: opening the page (open) reads nothing from the request.
     method process ( $db, $form_data, $run = undef ) {
         $db = $db->db if $db isa Registry::DAO;
+        return $self->_finish_change( $db, $form_data ) if defined $form_data->{change};
         my $request = _request( $db, $form_data->{request_id} );
         # Handed back on the page, never flashed to a redirect: the redirect would lose which request this was.
         my sub again ( @errors ) {

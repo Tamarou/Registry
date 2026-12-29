@@ -1097,6 +1097,7 @@ their failures. It keeps its units and stays in effect while past due.
         # Another event reporting the same refund or dispute adds nothing.
         return [] if $db->query( 'SELECT 1 FROM entitlement_refunds WHERE stripe_refund_id = ? AND entitlement_id = ANY (?)',
             $sid, [ map { $_->id } @entitlements ] )->rows;
+        return [] if !length $key && Registry::DAO::Payment->take_as_by_hand( $db, $payment->{id}, $sid, $amount );
 
         my @left  = map {
             my $l = ( $payment->{entitlement_id} ? $payment->{amount_cents} : $_->payment_share_cents )
