@@ -146,7 +146,7 @@ sub money_keys ($data) {
 
 # Seeds $db with the family a connector tool must never reveal: a child Zephyrine Quillfeather, a parent, an emergency contact and a
 # medical note, with the child enrolled in a program named $program with events ahead, waiting for a full class, and owing an instalment.
-# Returns { program_id, medical_note }.
+# Returns { program_id, medical_note, parent, booking, payment }.
 sub family_seed ( $db, $program = 'Only In A' ) {
     my $day = sub ($n) { DateTime->now( time_zone => 'America/New_York' )->add( days => $n )->ymd };
     my $note = 'Carries an epinephrine pen for peanuts';
@@ -155,7 +155,7 @@ sub family_seed ( $db, $program = 'Only In A' ) {
         child_extra => { medical_info => { -json => { notes => $note } }, emergency_contact => { -json => { name => 'Ottoline Brack', phone => '555-0142' } } } );
     my $project = Test::Registry::Fixtures::create_project( $db, { name => $program, slug => 'only-in-' . lc( $program =~ s/\W+/-/gr ) } );
     my $s = make_session( $db, project_id => $project->id, days => [ $day->(0), $day->(3), $day->(4) ], capacity => 3, waitlist => { kind => 'queue', offer_hold_hours => 24 } );
-    my ($e) = paid_booking( $db, $s, session_offer( $db, $s, price_cents => 30000 ), $parent, $child, 12345, ends_at => '2099-01-01T00:00:00Z' );
+    my ( $e, $payment ) = paid_booking( $db, $s, session_offer( $db, $s, price_cents => 30000 ), $parent, $child, 12345, ends_at => '2099-01-01T00:00:00Z' );
     instalment_row( $db, $e, $parent, 1, 'pending', due => $day->(20), cents => 10000 );
     instalment_row( $db, $e, $parent, 2, 'failed', due => $day->(-5), cents => 10000 );
     my $full = make_session( $db, name => "$program Full", capacity => 1, waitlist => { kind => 'queue', offer_hold_hours => 24 }, days => [ $day->(5) ] );
@@ -163,7 +163,7 @@ sub family_seed ( $db, $program = 'Only In A' ) {
     my ( $op, $oc ) = family_with_child($db);
     book_child( $db, $full, $v, $op->id, $oc->id );
     Registry::DAO::WaitlistEntry->join( $db, { resource_id => $full->id, family_member_id => $child->id, payer_user_id => $parent->id } );
-    return { program_id => $project->id, medical_note => $note };
+    return { program_id => $project->id, medical_note => $note, parent => $parent, booking => $e, payment => $payment };
 }
 
 1;
