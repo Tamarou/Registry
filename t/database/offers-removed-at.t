@@ -24,7 +24,7 @@ my sub sqitch_ok ( $what, @args ) {
     my ( $ok, $said ) = sqitch(@args);
     ok $ok, $what or diag $said;
 }
-my @DEPLOY = ( 'deploy', '--to', $CHANGE );
+my @DEPLOY = ( 'deploy', '--verify', '--to', $CHANGE );
 my @REVERT = ( 'revert', '--to', "$CHANGE^", '-y' );
 # This change alone: a schema without tables lacks what verify of older changes asks for.
 my @VERIFY = ( 'verify', '--from', $CHANGE, '--to', $CHANGE );
@@ -108,46 +108,49 @@ subtest 'it reverts and deploys again' => sub {
     is_deeply offers_in($_), $was{$_}, "$_: the offers are those there were" for qw( registry was_there );
 };
 
-# The deploy in a process of its own, while $before has been done in a transaction and $after follows in it.
-# The deploy must have come to wait for the table $table in between.
-my sub deploys_beside ( $table, $before, $after ) {
-    sqitch_ok( 'the change is not there yet', @REVERT );
+# Sqitch in a process of its own, while $before has been done in a transaction and $after follows in it.
+# It must have come to wait for the table $table in between.
+my sub runs_beside ( $command, $table, $before, $after ) {
+    sqitch_ok( 'the state before it', $command->[0] eq 'deploy' ? @REVERT : @DEPLOY );
     my $uri  = $pg->uri;
     my $open = db();
     my $tx   = $open->begin;
     $before->($open);
-    open my $deploy, '-|', qq{PGOPTIONS='-c lock_timeout=60s' exec "$^X" -MApp::Sqitch -e 'App::Sqitch->new->run(\@ARGV)' sqitch deploy --verify -t '$uri' --to $CHANGE 2>&1}
+    open my $sqitch, '-|', qq{PGOPTIONS='-c lock_timeout=60s' exec "$^X" -MApp::Sqitch -e 'App::Sqitch->new->run(\@ARGV)' sqitch @$command -t '$uri' 2>&1}
         or die "Cannot start sqitch: $!";
     my $watch = db();
     my $end   = time + 60;
     my $waits;
     until ( $waits = $watch->query( 'SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = to_regclass(?)', $table )->array->[0] or time > $end ) { sleep 0.005 }
-    ok $waits, "the deploy waits for $table";
+    ok $waits, "the $command->[0] waits for $table";
     ok( eval { $after->( $open, $watch ); $tx->commit; 1 }, 'which stops nothing' ) or diag $@;
     undef $tx;
-    my $said = join '', <$deploy>;
-    ok( close($deploy), 'and then the deploy ends well, and is verified' ) or diag $said;
+    my $said = join '', <$sqitch>;
+    ok( close($sqitch), "and then the $command->[0] ends well" ) or diag $said;
     return;
 }
 
 # One that is still open has cloned a registry without the column, and the deploy cannot see its tenant yet.
 subtest 'a signup that overlaps the deploy' => sub {
     my sub signs_up ( $db, $slug ) { return Registry::DAO::Tenant->provision( $db, { name => $slug, slug => $slug, users => [] } ) }
-    deploys_beside( 'registry.tenants', sub ($db) { signs_up( $db, 'signing_up' ) }, sub ( $db, $watch ) { } );
+    runs_beside( \@DEPLOY, 'registry.tenants', sub ($db) { signs_up( $db, 'signing_up' ) }, sub ( $db, $watch ) { } );
     ok column_in('signing_up'), 'the new tenant has the column';
 
     # A signup reads the offers before it asks for registry.tenants, and copies registry's offers after that. So the
     # deploy can hold neither while it waits for the other.
-    deploys_beside( 'registry.offers', sub ($db) { $db->query('SELECT count(*) FROM registry.offers') }, sub ( $db, $watch ) { signs_up( $db, 'read_first' ) } );
+    runs_beside( \@DEPLOY, 'registry.offers', sub ($db) { $db->query('SELECT count(*) FROM registry.offers') }, sub ( $db, $watch ) { signs_up( $db, 'read_first' ) } );
     ok column_in('read_first'), 'the new tenant has the column';
 };
 
-subtest 'a booking that overlaps the deploy' => sub {
-    deploys_beside( 'was_there.offers', sub ($db) { $db->query('SELECT count(*) FROM was_there.offers') }, sub ( $db, $watch ) {
+subtest 'a booking that overlaps the deploy or the revert' => sub {
+    my @booking = ( 'was_there.offers', sub ($db) { $db->query('SELECT count(*) FROM was_there.offers') }, sub ( $db, $watch ) {
         cmp_ok $watch->query('SELECT count(*) FROM registry.offers')->array->[0], '>', 0, q{others read the platform's offers while it waits};
         $db->query('SELECT count(*) FROM registry.offers');
     } );
+    runs_beside( \@DEPLOY, @booking );
     ok column_in($_), "$_: the column is there" for qw( registry was_there );
+    runs_beside( \@REVERT, @booking );
+    is column_in($_), undef, "$_: the column is gone" for qw( registry was_there );
 };
 
 done_testing;
