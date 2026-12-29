@@ -1,0 +1,39 @@
+%# ABOUTME: What somebody reads whose form came after their session had gone: why, that nothing was saved, and the ways on.
+%# ABOUTME: In errors/session_ended as a page's words, and alone to an htmx request, whose page is still there around it.
+%# `refused` is render_session_ended's: { why, again, is_start, sign_in }. The two addresses are paths of this site.
+% my %because = (
+%     ended     => 'Your session had ended when you sent this, so we could not take it. That happens when a page stays open for a long time, or when you sign out in another tab.',
+%     changed   => 'You have signed in again since you opened this page, so we could not take what you sent from it.',
+%     elsewhere => 'We could not tell that this came from a page of this site, so we did not take it.',
+%     too_long  => 'What you sent was too large, so we could not take it.',
+% );
+% my $again = $refused->{is_start} ? 'start again' : 'load the page again';
+% if ( $is_fragment ) {
+<div class="alert alert-error stack" role="alert" data-refusal="session">
+<p><strong>Nothing was saved.</strong></p>
+% }
+<p><%= $because{ $refused->{why} } %></p>
+% if ( $is_fragment ) {
+<p>What you typed is still on this page. Copy what you want to keep.</p>
+% } else {
+<p>What you typed is not lost. Press Back to see it, and copy what you want to keep.</p>
+% }
+% if ( $refused->{sign_in} && $refused->{again} ) {
+<p>If you were signed in, sign in again. If not, <%= $again %>.</p>
+% } elsif ( $refused->{again} ) {
+<p>Then <%= $again %>, and send it from there.</p>
+% }
+<div class="error-actions">
+    % if ( $refused->{again} ) {
+    <a class="btn btn-primary" href="<%= $refused->{again} %>"><%= ucfirst $again %></a>
+    % }
+    % if ( $refused->{sign_in} ) {
+    <a class="btn btn-secondary" href="<%= $refused->{sign_in} %>">Sign in again</a>
+    % }
+    % if ( !$refused->{again} ) {
+    %= include 'errors/_home_link'
+    % }
+</div>
+% if ( $is_fragment ) {
+</div>
+% }

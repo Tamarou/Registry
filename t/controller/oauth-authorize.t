@@ -123,7 +123,7 @@ subtest 'the consent POST needs CSRF' => sub {
     $t->ua->max_redirects(0);
     authenticate_as( $t, $p->{admin} );
     my $before = codes();
-    $t->post_ok( '/oauth/authorize' => $h => form => { %params, decision => 'approve' } )->status_is(403)->content_is('CSRF token validation failed');
+    $t->post_ok( '/oauth/authorize' => $h => form => { %params, decision => 'approve' } )->status_is(403)->element_exists('[data-refusal="session"]');
     is codes(), $before, 'no code';
 };
 

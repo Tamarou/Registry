@@ -232,7 +232,7 @@ subtest 'staff refused at offer publishing' => sub {
     my $s      = client($staff);
     $s->get_ok( '/offer-publishing' => \%HOST )->status_is( 403, 'a GET is refused' );
     $s->post_ok( '/offer-publishing' => \%HOST => form => { csrf_token => csrf($s) } )
-        ->status_is( 403, 'and so is a POST' )->content_isnt( 'CSRF token validation failed', 'by its role' );
+        ->status_is( 403, 'and so is a POST' )->element_exists_not( '[data-refusal="session"]', 'by its role' );
     is $runs->(), $before, 'and no run is created';
 };
 
@@ -263,7 +263,7 @@ subtest 'staff post to any step refused' => sub {
             one_time      => 'offered', percentage_of_sales => 'declined', refund => 'none',
             change        => 'none', use => 'none', expiry => 'never', action => 'publish',
         } )->status_is( 403, "a staff POST to $url is refused" )
-            ->content_isnt( 'CSRF token validation failed', 'by its role' );
+            ->element_exists_not( '[data-refusal="session"]', 'by its role' );
     }
     is_deeply $snapshot->(), $before, 'the run is unchanged';
     is version_count(), $versions, 'and nothing is published';
@@ -312,7 +312,7 @@ subtest 'replayed publish creates no second version' => sub {
     is scalar versions_of('Replayed seat')->@*, 1, 'one version is published';
 
     $t->post_ok( $publish => \%HOST => form => { action => 'publish', csrf_token => csrf($t) } );
-    isnt $t->tx->res->body, 'CSRF token validation failed', 'the replay passes the CSRF check';
+    $t->element_exists_not( '[data-refusal="session"]', 'the replay passes the CSRF check' );
     is scalar versions_of('Replayed seat')->@*, 1, 'the replay publishes no second version';
     is $db->query(q{SELECT count(*) FROM offers WHERE name = 'Replayed seat'})->array->[0], 1, 'nor a second offer';
     is version_count(), $versions, 'nor any other version';

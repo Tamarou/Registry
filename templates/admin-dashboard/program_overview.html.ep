@@ -16,6 +16,7 @@
                 <form class="publish-toggle"
                       hx-post="<%= url_for('admin_program_status', id => $program->{program_id}) %>"
                       hx-swap="none"
+                      hx-headers='{"Accept": "application/json"}'
                       hx-trigger="submit">
                     % if ($status eq 'published') {
                         <input type="hidden" name="status" value="draft">
@@ -39,6 +40,7 @@
                                 <form class="publish-toggle-session"
                                       hx-post="<%= url_for('admin_session_status', id => $sess->{id}) %>"
                                       hx-swap="none"
+                                      hx-headers='{"Accept": "application/json"}'
                                       hx-trigger="submit">
                                     % if ($sess_status eq 'published') {
                                         <input type="hidden" name="status" value="draft">

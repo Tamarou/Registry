@@ -19,7 +19,9 @@ my @MOVED = (
       templates/brand/_head.html.ep
       templates/brand/_mark.html.ep
       templates/errors/_home_link.html.ep
+      templates/errors/_session_ended.html.ep
       templates/errors/forbidden.html.ep
+      templates/errors/session_ended.html.ep
       templates/layouts/_menu.html.ep
       templates/layouts/app.html.ep
       templates/layouts/workflow.html.ep

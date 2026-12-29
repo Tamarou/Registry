@@ -349,7 +349,7 @@ subtest 'pressed after the sign-in ended' => sub {
     my $t = browser('admin');
     for my $headers ( {}, { Origin => 'https://elsewhere.test' }, { Origin => 'null' } ) {
         $t->post_ok( '/page-editor/preview' => $headers => form => { form_of($t)->%*, csrf_token => 'old' } )->status_is(403)
-            ->content_is( 'CSRF token validation failed', 'nothing is said to ' . ( $headers->{Origin} // 'who does not say where from' ) );
+            ->element_exists( '[data-refusal="session"]', 'the refusal of every form, to ' . ( $headers->{Origin} // 'who does not say where from' ) )->content_unlike(qr/$MARK/);
     }
 };
 

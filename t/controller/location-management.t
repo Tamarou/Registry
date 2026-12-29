@@ -418,7 +418,7 @@ subtest 'who may open the location form' => sub {
                         $web->ua->max_redirects($follow);
                         $web->$method($path => $htmx => $form ? ( form => {%$form} ) : ());
                         $web->status_is($who eq 'visitor' ? 302 : 403) if !$follow && $where eq 'clayhouse';
-                        $web->content_unlike(qr/SECRET|TYPED|location-details|_page_note|CSRF/, "$who at $where: no location and no form");
+                        $web->content_unlike(qr/SECRET|TYPED|location-details|_page_note|data-refusal="session"/, "$who at $where: no location and no form");
                     }
                 }
             }

@@ -1,0 +1,30 @@
+%# ABOUTME: The 403 page for a form whose CSRF token does not hold (render_session_ended), most often because the session has ended.
+%# ABOUTME: A document of its own: the shell would bring a token, which begins a session, and a form that another site sent must begin none.
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" type="image/svg+xml" href="<%= static_url %>/favicon.svg">
+    <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@300;500;700&family=Chelsea+Market&display=swap" rel="stylesheet">
+    <script src="<%= static_url %>/js/theme.js"></script>
+    <link rel="stylesheet" href="<%= static_url %>/css/theme.css">
+    <link rel="stylesheet" href="<%= static_url %>/css/app.css">
+    <%= include 'brand/_head', brand_page => 'Nothing was saved' %>
+</head>
+<body data-layout="app">
+    <div class="shell">
+        <header class="shell-bar">
+            <a class="shell-brand" href="/" data-brand><%= include 'brand/_mark' %></a>
+        </header>
+        <main class="shell-main" id="main">
+            <section class="error-page stack" data-refusal="session">
+                <h1>Nothing was saved</h1>
+                <%= include 'errors/_session_ended', is_fragment => 0 %>
+            </section>
+        </main>
+    </div>
+</body>
+</html>
