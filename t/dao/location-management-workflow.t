@@ -206,6 +206,15 @@ subtest 'contact step picks an existing user and creates the location' => sub {
         },
     });
 
+    # Only those whom the page offers are taken.
+    my $parent = Registry::DAO::User->create($db, { username => 'contact_parent', name => 'A Parent', email => 'contact_parent@test.local', user_type => 'parent' });
+    ok !( grep { $_->{id} eq $parent->id } $step->prepare_template_data($db, $run)->{candidates}->@* ), 'the page does not offer a parent';
+    for my $other ( $parent->id, '00000000-0000-0000-0000-000000000000', 'junk', '', [ ( $existing_user->id ) x 2 ] ) {
+        my $refused = $step->process($db, { contact_mode => 'existing', contact_id => $other }, $run);
+        is_deeply $refused->{errors}, ['Choose the contact person from the list, or add a new one'], 'anybody else is refused in words';
+        is( Registry::DAO::Location->find($db, { name => 'Studio A' }), undef, 'and no location is saved' );
+    }
+
     my $result = $step->process($db, {
         contact_mode => 'existing',
         contact_id   => $existing_user->id,

@@ -34,11 +34,9 @@ method process ($db, $form_data, $run = undef) {
 
     if (($form_data->{contact_mode} // '') eq 'existing') {
         my $id = $form_data->{contact_id} // '';
-        my $user = $id
-            ? Registry::DAO::User->find($db, { id => $id })
-            : undef;
-        push @errors, 'Selected contact person does not exist' unless $user;
-        $contact_id = $user->id if $user;
+        my ($chosen) = grep { $_->{id} eq $id } $self->_candidates($db)->@*;
+        push @errors, 'Choose the contact person from the list, or add a new one' unless $chosen;
+        $contact_id = $chosen->{id} if $chosen;
     }
     elsif (($form_data->{contact_mode} // '') eq 'new') {
         my $name  = $form_data->{contact_name}  // '';
@@ -117,21 +115,23 @@ method process ($db, $form_data, $run = undef) {
     return { next_step => 'complete' };
 }
 
-method prepare_template_data ($db, $run, $params = {}) {
-    # Offer staff + admin users as candidates for contact person.
+# The staff and admins whom the form offers as contact person, and the only ones whom it takes.
+method _candidates ($db) {
     my $raw = $db isa Registry::DAO ? $db->db : $db;
-    my $rows = $raw->query(
+    return $raw->query(
         q{SELECT u.id, up.name, up.email
           FROM users u
           JOIN user_profiles up ON up.user_id = u.id
           WHERE u.user_type IN ('admin', 'staff')
           ORDER BY up.name}
     )->hashes->to_array;
+}
 
+method prepare_template_data ($db, $run, $params = {}) {
     my $pending = $run->data->{location_pending} // {};
 
     return {
-        candidates    => $rows,
+        candidates    => $self->_candidates($db),
         pending_name  => $pending->{name} // '',
     };
 }
