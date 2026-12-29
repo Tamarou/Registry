@@ -35,7 +35,7 @@ my %BLOCK   = map { $_ => 1 } qw(
     form header hr html label legend li main ol p pre section summary table tbody tfoot thead ul
 );
 my $TIME    = qr/\A(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,3})?)?\z/;
-my %TYPE = ( ( map { $_ => $_ } qw( number date time email ) ), range => 'number' );    # every other is text
+my %TYPE = ( ( map { $_ => $_ } qw( number date time email ) ), range => 'number', 'datetime-local' => 'datetime' );    # every other is text
 
 sub read ( $class, $html, $opt ) {
     my $dom  = Mojo::DOM->new( $html // '' );    # holds the tree, whose own links up are weak

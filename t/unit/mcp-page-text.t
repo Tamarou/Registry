@@ -215,7 +215,7 @@ subtest 'each kind of field' => sub {
             { name => 'n', label => 'What', type => $type, required => 1, value => $value{$type}, min => '1', max => '9', help => 'Some help' }, $type;
     }
     is field_of(qq{<input type="$_->[0]" name="n">})->{type}, $_->[1], "$_->[0] is $_->[1]"
-        for [ range => 'number' ], [ tel => 'text' ], [ url => 'text' ], [ 'datetime-local' => 'text' ], [ NUMBER => 'number' ], [ odd => 'text' ];
+        for [ range => 'number' ], [ tel => 'text' ], [ url => 'text' ], [ 'datetime-local' => 'datetime' ], [ NUMBER => 'number' ], [ odd => 'text' ];
     is_deeply field_of(qq{<textarea name="n" aria-label="Notes">\nOne\n  two</textarea>}),
         { name => 'n', label => 'Notes', type => 'text', required => 0, value => "One\n  two" }, 'a textarea, named by aria-label';
     is field_of('<h2 id="a">First</h2><b id="b">name</b><input name="n" aria-labelledby="a b">')->{label}, 'First name', 'aria-labelledby';

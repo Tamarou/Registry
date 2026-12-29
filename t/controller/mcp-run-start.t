@@ -200,6 +200,10 @@ subtest 'a run is started and waits at its first step' => sub {
     my $sessions = given( admin => 'run_status', { run => in_browser( admin => 'session-setup', { program_mode => 'create', program_name => 'Button Camp', location_id => $hall->id } )->{run} } );
     my ($action) = grep { $_->{name} eq 'action' } $sessions->{fields}->@*;
     is_deeply $action->{choices}, [ { value => 'add', label => 'Add this session' }, { value => 'continue', label => 'Continue', skips_required => 1 } ], 'a button for which the required fields may stay empty says so';
+    my %format = map { $_->{name} => $_->{format} } $sessions->{fields}->@*;
+    is_deeply [ @format{qw( first_day start name )} ], [ 'YYYY-MM-DD', 'HH:MM', undef ], 'a date and a time say how they are written';
+    my $until = given( admin => 'run_status', { run => in_browser( admin => 'session-setup', ( all_of_session_setup() )[ 0 .. 4 ] )->{run} } )->{fields}[1];
+    is_deeply [ @$until{qw( name type format )} ], [ 'early_bird_until', 'datetime', 'YYYY-MM-DDTHH:MM' ], 'and so does a date with a time';
     cmp_ok scalar( grep { $_->{required} } $sessions->{fields}->@* ), '>', 5, 'though the others need them';
 
     # What only the browser can send.

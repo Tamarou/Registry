@@ -44,6 +44,9 @@ my $MOST_IN_A_MINUTE = 30;
 # A list of choices up to this long is given with each field that has it, a longer one once in a form.
 my $FEW_CHOICES = 10;
 
+# How a browser sends the value of these types.
+my %FORMAT = ( date => 'YYYY-MM-DD', time => 'HH:MM', datetime => 'YYYY-MM-DDTHH:MM' );
+
 # How many runs run_status lists.
 my $MOST_RUNS = 20;
 
@@ -494,6 +497,7 @@ sub _of_form ( $form, $link ) {
 
 sub _field ($field) {
     my %told = ( %$field, required => $field->{required} ? true : false );
+    $told{format} = $FORMAT{ $told{type} } if $FORMAT{ $told{type} };
     if ( $told{type} eq 'yes_no' ) {
         $told{value} = defined $told{value} ? true : false;
         delete $told{choices};
