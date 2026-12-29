@@ -14,17 +14,15 @@ method process ($db, $form_data, $run) {
         my $ids = $form_data->{location_ids};
         my @location_ids = ref $ids eq 'ARRAY' ? @$ids : ($ids);
         
-        # Validate all locations exist. One that is sent twice counts once.
+        # Each is one that the form lists. One that is sent twice counts once.
+        my %is_listed = map { $_->id => $_ } Registry::DAO::Location->list($db)->@*;
         my ( @locations, %seen );
         for my $location_id (@location_ids) {
-            my $location = Registry::DAO::Location->find($db, {
-                id => $location_id
-            });
-
+            my $location = $is_listed{$location_id};
             unless ($location) {
                 return {
                     next_step => $self->id,
-                    errors => ["Invalid location selected: $location_id"],
+                    errors => ['Choose only from the locations listed here'],
                     data => $self->prepare_data($db, $run)
                 };
             }

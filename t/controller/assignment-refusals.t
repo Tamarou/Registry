@@ -63,6 +63,18 @@ subtest 'a teacher for a place that is not in the run is refused' => sub {
     is page(), 'complete', 'a blank one says nothing, and is no fault';
 };
 
+subtest 'a place that is none is refused' => sub {
+    begin();
+    for my $bad ( 'junk', '00000000-0000-0000-0000-000000000000', "$kite\n", '<b>x</b>', [ $kite, 'junk' ] ) {
+        send_form( location_ids => $bad );
+        is_deeply error(), ['Choose only from the locations listed here'], 'in words';
+        is page(), 'choose-locations', 'on the same page';
+        ok !run()->data->{selected_locations}, 'and nothing is saved';
+    }
+    send_form( location_ids => $kite );
+    is page(), 'configure-location', 'one of the list is taken';
+};
+
 subtest 'a capacity is a whole number of seats' => sub {
     my $field = "location_configs[$kite][capacity]";
     my $other = "location_configs[$robot][capacity]";
