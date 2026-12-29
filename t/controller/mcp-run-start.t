@@ -164,7 +164,8 @@ subtest 'a run is started and waits at its first step' => sub {
     my $before = counted();
     my $told   = given( admin => 'start_run', { workflow => 'session-setup' } );
     is_deeply counted(), [ map { $_ + 1 } @$before ], 'one run, metered once, and one use of the tool';
-    is_deeply [ sort keys %$told ], [qw( fields label outcome position run state step text workflow )], 'it is told in these';
+    is_deeply [ sort keys %$told ], [qw( button fields label outcome position run state step text workflow )], 'it is told in these';
+    is $told->{button}, 'Continue', 'and what the person would press';
     is_deeply [ @$told{qw( outcome state workflow step label position )} ], [ 'waiting', 1, 'session-setup', 'program', 'Program', '1 of 14' ], 'it waits at its first step';
     is $told->{text}, "# Program\nChoose the program these sessions belong to, or create it.", 'the text of the page';
 
@@ -202,7 +203,7 @@ subtest 'a run is started and waits at its first step' => sub {
     cmp_ok scalar( grep { $_->{required} } $sessions->{fields}->@* ), '>', 5, 'though the others need them';
 
     # What only the browser can send.
-    is_deeply { Registry::MCP::Workflows::_asked( [$_], 'LINK' ) }, { browser_only => 'This form can only be filled in by the person, in Registry: LINK' }, 'a form for the browser says so'
+    is_deeply { Registry::MCP::Workflows::_asked( { forms => [$_] }, 'LINK' ) }, { browser_only => 'This form can only be filled in by the person, in Registry: LINK' }, 'a form for the browser says so'
         for { browser_only => 1 }, { fields => [], hidden => [], withheld => 1 };
 };
 
@@ -385,11 +386,16 @@ subtest 'a run that stands at a stop says why' => sub {
 };
 
 subtest 'a finished run shows its last page' => sub {
+    my @answers = all_of_session_setup();
+    my $last    = pop @answers;
+    my $before  = given( admin => 'run_status', { run => in_browser( admin => 'session-setup', @answers )->{run} } );
+    is_deeply [ @$before{qw( step fields button )} ], [ 'publish', [], 'Publish' ], 'the step before the last says what sending it does, though it asks nothing';
+
     my $setup = in_browser( admin => 'session-setup', all_of_session_setup() );
     my $told  = given( admin => 'run_status', { run => $setup->{run} } );
     is_deeply [ sort keys %$told ], [qw( follow_ups label outcome position run state step text workflow )], 'it is told in these' or diag encode_json($told);
     is_deeply [ @$told{qw( outcome step label position )} ], [ 'finished', 'complete', 'Done', '14 of 14' ], 'it rests on its last page';
-    like $told->{text}, qr/Week 1 offer is published/, 'which says what was done';
+    like $told->{text}, qr/Week \d+ offer is published/, 'which says what was done';
     is_deeply $told->{follow_ups}, [ { workflow => 'session-setup', label => 'Add another price to this program' } ], 'and what can be started next';
     ok !grep( { $_ eq $setup->{run} } listed('admin')->@* ), 'it is not among those to go on with';
 
@@ -436,9 +442,9 @@ subtest 'an answer does not grow with what is chosen from' => sub {
 
     my $list   = sub ($n) { return [ map { { value => "id-$_", label => "Teacher $_" } } 1 .. $n ] };
     my $form   = sub ($n) { return { fields => [ map { { name => "teacher[$_]", label => 'Teacher', type => 'choice', required => 0, value => '', choices => $list->($n) } } 1 .. 3 ] } };
-    my %of_few = Registry::MCP::Workflows::_asked( [ $form->(10) ], '' );
+    my %of_few = Registry::MCP::Workflows::_asked( { forms => [ $form->(10) ] }, '' );
     is scalar( grep { $_->{choices} } $of_few{fields}->@* ), 3, 'few choices stand with each field';
-    my %of_many = Registry::MCP::Workflows::_asked( [ $form->(11) ], '' );
+    my %of_many = Registry::MCP::Workflows::_asked( { forms => [ $form->(11) ] }, '' );
     is_deeply [ map { [ scalar( ( $_->{choices} // [] )->@* ), $_->{choices_of} ] } $of_many{fields}->@* ], [ [ 11, undef ], [ 0, 'teacher[1]' ], [ 0, 'teacher[1]' ] ], 'many stand there once';
 
     # A page of a tenant that has very many programs.

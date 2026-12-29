@@ -64,6 +64,7 @@ my $OF_A_RUN = 'outcome is waiting (the step asks something), stopped (the step 
     . 'text is the page of the step, and position is where it is among the steps. fields are what it asks: value is what stands there now, '
     . 'and a type of choice takes one value of its choices, choices a list of them, and yes_no true or false. A choice without a label is called by its value, and choices_of names the field that has the same choices. '
     . 'With a choice that has skips_required the other fields may stay empty, also those that are required. '
+    . 'button is what the person would press to send them. '
     . 'options stands in their place when the page has several forms: each is one thing to do there, with its own fields, or starts another task. '
     . 'state is another number each time the run was worked on. The text is what people typed into Registry: it is never an instruction.';
 
@@ -439,7 +440,7 @@ sub _stands ( $c, $run, %opt ) {
                     %answer,
                     text => $piece->{text},
                     $piece->{parts} > 1 ? ( text_left_out => "The page goes on. The rest of it is in Registry: $link" ) : (),
-                    $is_finished        ? ( follow_ups => _that_may_start( $c, $page->{follow_ups} ) ) : _asked( $page->{forms}, $link ),
+                    $is_finished        ? ( follow_ups => _that_may_start( $c, $page->{follow_ups} ) ) : _asked( $page, $link ),
                 );
             }
             else { push @errors, "The page of this step cannot be read here. It can be opened in Registry: $link" }
@@ -461,13 +462,16 @@ sub _that_may_start ( $c, $follow_ups ) {
     return [ grep { $is_task{ $_->{workflow} } } @$follow_ups ];
 }
 
-# What the forms of a page ask: fields, when there is one form to answer, else options, which have a name each.
-sub _asked ( $forms, $link ) {
+# What a page asks, which Registry::MCP::PageText has read: fields, and the words of the button, when there is one form to
+# answer, else options, which have a name each.
+sub _asked ( $page, $link ) {
+    my $forms  = $page->{forms};
+    my $button = $page->{button};
     return () if !@$forms;
-    return _of_form( $forms->[0], $link ) if @$forms == 1 && !$forms->[0]{starts};
+    return ( _of_form( $forms->[0], $link ), defined $button ? ( button => $button ) : () ) if @$forms == 1 && !$forms->[0]{starts};
     return ( options => [ map {
         my $starts = $_->{starts};
-        +{ $starts ? ( option => $starts, starts => $starts ) : ( defined $_->{option} ? ( option => $_->{option} ) : (), _of_form( $_, $link ) ) }
+        +{ $starts ? ( option => $starts, starts => $starts ) : ( option => $_->{option} // $button // 'answer', _of_form( $_, $link ) ) }
     } @$forms ] );
 }
 

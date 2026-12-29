@@ -344,6 +344,9 @@ subtest 'several forms get names that tell them apart' => sub {
         [ 'Main Hall: Edit', 'Annex: Edit', 'Annex: Edit (2)', 'Annex: Edit (3)', 'Room 1: Edit', 'Room 1: Remove', 'Yoga: Edit', "$PRIVATE: Edit", 'Open', 'Create' ],
         'the first line of the item, row or article, and the button';
     is_deeply form_of('<button>Save</button>'), { fields => [], hidden => [] }, 'one alone has no name';
+    is page( form('Save <b>it</b>') )->{button}, 'Save it', 'but the page says what its button is called';
+    ok !exists page( form('One') . form('Two') )->{button}, 'which of several the names say';
+    ok !exists page(qq{<form method="POST" action="$ACTION">$_</form>})->{button}, "and nothing for $_" for '<button name="a" value="1">Save</button>', '<input name="a">';
     is_deeply [ map { $_->{option} } @{ page( "<ul><li>A" . form('Edit') . '</li><li>A' . form('Edit (2)') . '</li><li>A' . form('Edit') . '</li></ul>' )->{forms} } ],
         [ 'A: Edit', 'A: Edit (2)', 'A: Edit (3)' ], 'no two are the same, whatever they are called';
     is_deeply page( form('One') . qq{<form method="POST" action="$ACTION"><input type="file" name="f"><button>Two</button></form>} )->{forms}[1],

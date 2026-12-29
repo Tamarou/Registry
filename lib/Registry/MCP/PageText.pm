@@ -80,12 +80,16 @@ sub read ( $class, $html, $opt ) {
     }
     _name_options( $page, @steps ) if @steps > 1;
 
+    # What sends the only form for the step. Of several each has it in its name, and a button with a name is a field.
+    my $button = @steps == 1 && !$steps[0][1]{buttons} ? _button_text( $page, $steps[0][0] ) : '';
+
     return {
         text       => join( "\n", _lines( $page, $from ) ),
         forms      => \@forms,
         filters    => \@filters,
         panels     => $page->{panels},
         follow_ups => \@follow_ups,
+        length $button ? ( button => $button ) : (),
     };
 }
 
