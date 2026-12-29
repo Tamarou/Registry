@@ -60,15 +60,19 @@ method process ($db, $form_data, $run = undef) {
         return { next_step => 'complete' };
     }
 
-    # New program type
-    my $created = eval {
-        Registry::DAO::ProgramType->create($db, {
+    # New program type. Its slug is made from the name, and no two have the same.
+    my $created;
+    try {
+        $created = Registry::DAO::ProgramType->create($db, {
             name   => $form_data->{name},
             config => \%config,
         });
-    };
-    if (my $e = $@) {
-        return { errors => ["Failed to create program type: $e"] };
+    }
+    catch ($e) {
+        my $state = ( $db isa Registry::DAO ? $db->db : $db )->dbh->state;
+        return { errors => ['Another program type has this name. Give this one its own.'] } if $state eq '23505';
+        warn 'a program type of run ' . $run->id . " could not be saved: $e";
+        return { errors => ['This program type could not be saved.'] };
     }
 
     return {
