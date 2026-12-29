@@ -34,6 +34,18 @@ class Registry::DAO::Hold :isa(Registry::DAO::Object) {
             $minutes, $id );
     }
 
+    # Lets the holds @ids go, those of them that are still held, lapsed or not. Any other is left as it is.
+    sub let_go ( $class, $db, @ids ) {
+        $db->query( q{UPDATE holds SET state = 'released' WHERE id = ANY(?::uuid[]) AND state = 'held'}, \@ids );
+        return;
+    }
+
+    # The hold $id of the run $run_id. One whose row is gone is given as a released one of $was, { resource_id, units }.
+    sub of_run ( $class, $db, $id, $run_id, $was ) {
+        return $class->find( $db, { id => $id, workflow_run_id => $run_id }, 'id' )
+            // $class->new( %$was, id => $id, workflow_run_id => $run_id, state => 'released', expires_at => undef );
+    }
+
     # Marks it converted if it is live; the number of rows changed, 0 or 1.
     method mark_converted ($db) {
         my $live = __PACKAGE__->live_sql('holds');

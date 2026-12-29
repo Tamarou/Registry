@@ -30,9 +30,9 @@ class Registry::DAO::WorkflowSteps::CompleteBooking :isa(Registry::DAO::Workflow
             ->expand->hash->{data} // {};
         my $booking = $data->{booking_hold};
         my $hold_id = ref $booking eq 'HASH' ? $booking->{hold_id} : undef;
-        my $hold    = defined $hold_id && !ref $hold_id && $hold_id =~ $UUID
-            && Registry::PriceOps::Hold->find( $db, { id => $hold_id, workflow_run_id => $run->id }, 'id' );
-        return _stay('Choose the seats to book') unless $hold;
+        return _stay('Choose the seats to book') unless defined $hold_id && !ref $hold_id && $hold_id =~ $UUID;
+        my $hold = Registry::PriceOps::Hold->of_run( $db, $hold_id, $run->id,
+            { resource_id => $booking->{occurrence_id}, units => $booking->{seats} } );
         return {} if $hold->state eq 'converted';
         # Decided once: the booking was not made and its payment is refunded.
         if ( ref $data->{booking_refund} eq 'HASH' ) {
@@ -42,6 +42,7 @@ class Registry::DAO::WorkflowSteps::CompleteBooking :isa(Registry::DAO::Workflow
 
         my $payment = $self->_paid( $db, $run, $data );
         return _stay('This booking has not been paid for yet') unless $payment;
+        return {} if Registry::DAO::Entitlement->created_by_payment( $db, $payment->id );
         # Stamped on the booking at insert (ADR 005, ruling 12); HoldSeats holds nothing without it.
         my $terms = $data->{agreed_terms_version};
         return _stay('Agree to the terms of service to book.') unless defined $terms && !ref $terms && length $terms;
@@ -101,8 +102,7 @@ class Registry::DAO::WorkflowSteps::CompleteBooking :isa(Registry::DAO::Workflow
     # which governs the booker's cancellations, not this race (ruling 7a).
     # Decided once, under the run's lock; the booker and staff are told then.
     method _refuse ( $db, $tx, $run, $payment, $hold, $reason ) {
-        # Already released when its seats were found not to fit.
-        $db->query( q{UPDATE holds SET state = 'released' WHERE id = ? AND state = 'held'}, $hold->id );
+        $hold->release($db);
         my $refund = {
             payment_id      => $payment->id,
             amount_cents    => $payment->amount_cents,

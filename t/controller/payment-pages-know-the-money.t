@@ -7,6 +7,7 @@ use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use Test::More;
+use Mojo::Promise;
 use Mojo::URL;
 use Test::Registry::DB;
 use Test::Registry::FakeStripe;
@@ -19,6 +20,7 @@ use Test::Registry::SessionCheckout qw( drive post_succeeded );
 use Test::Registry::Sessions qw( held_cart make_session session_offer );
 use Registry;
 use Registry::DAO::FamilyMember;
+use Registry::Middleware::RateLimit;
 use Registry::DAO::Offer;
 use Registry::DAO::Payment;
 use Registry::DAO::Project;
@@ -29,6 +31,9 @@ use Registry::Terms;
 
 local $ENV{STRIPE_SECRET_KEY}             = 'sk_test_placeholder_not_real';
 local $ENV{STRIPE_CONNECT_WEBHOOK_SECRET} = 'whsec_local_payment_pages';
+
+# This file sends more in a minute than one visitor may.
+local ( $Registry::Middleware::RateLimit::GENERAL_LIMIT, $Registry::Middleware::RateLimit::AUTHENTICATED_LIMIT ) = ( 100_000, 100_000 );
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -118,6 +123,14 @@ sub refunds ($c) { my %of = map { $_->stripe_payment_intent_id // '' => 1 } paym
 sub intents ($c) { grep { $_->{path} eq 'payment_intents' && $_->{'metadata[workflow_run_id]'} eq $c->{run}->id } @{ $stripe->seen->{made} } }
 sub cancels ($intent) { scalar grep { $_->{path} eq "payment_intents/$intent/cancel" } @{ $stripe->seen->{made} } }
 
+# Pay is pressed and not waited for: a promise of the page that it leads to.
+sub pressing ($c) {
+    my $token = $t->tx->res->dom->at('meta[name="csrf-token"]')->attr('content');
+    return $t->ua->post_p( $c->{at} => form => { csrf_token => $token } )->then( sub ($tx) { $t->tx($tx) } );
+}
+sub in_a_moment ($do) { Mojo::Promise->timer(0.5)->then($do) }
+sub together (@promises) { my $died; Mojo::Promise->all(@promises)->catch( sub ($e) { $died = $e } )->wait; is $died, undef, 'both are answered' }
+
 # The page knows that the payment could not be checked, and says no more than that.
 sub only_unchecked () {
     says( $NOT_CHECKED, 'the page says that the payment could not be checked' ); says_not( $NOTHING, 'and not that nothing was charged' ); says_not( $ANEW, 'nor does it offer to start again' );
@@ -193,6 +206,49 @@ for my $kind ( [ 'a cart', \&cart, 15000 ], [ 'a booking', \&booking, 3000 ] ) {
         is cancels($intent), 1, 'the intent is cancelled, so the open form cannot pay it';
         says( qr/The seats held for this payment (?:lapsed|were let go)\. Nothing has been charged\./, 'and then the page says so' ); says( $ANEW, 'and offers to start again' );
     };
+}
+
+# The seats lapse under an open card form and the payer presses Pay. This is when the money comes, and how the hold then is.
+my %MOMENT = (
+    'the cancel fails and the old form is paid' => sub ( $c, $intent ) {
+        $stripe->set( down => 'cancel' );
+        press($c);
+        $stripe->set( down => '', intent => $intent, status => 'succeeded' );
+    },
+    'the form is paid while the cancel runs' => sub ( $c, $intent ) {
+        $stripe->set( slow => 'cancel', slow_for => 1 );
+        together( pressing($c), in_a_moment( sub { $stripe->set( intent => $intent, status => 'succeeded' ) } ) );
+        $stripe->set( slow => '' );
+    },
+    'the hold was released before' => sub ( $c, $intent ) {
+        $db->query( q{UPDATE holds SET state = 'released' WHERE workflow_run_id = ?}, $c->{run}->id );
+        $stripe->set( intent => $intent, status => 'succeeded' );
+    },
+    'the hold is gone' => sub ( $c, $intent ) {
+        $db->query( 'DELETE FROM holds WHERE workflow_run_id = ?', $c->{run}->id );
+        $stripe->set( intent => $intent, status => 'succeeded' );
+    },
+);
+for my $kind ( [ 'a cart', \&cart, 15000 ], [ 'a booking', \&booking, 3000 ] ) {
+    my ( $what, $make, $cents ) = @$kind;
+    for my $moment ( sort keys %MOMENT ) {
+        subtest "$what: the seats lapsed, and $moment" => sub {
+            for my $way ( [ 0, 'press' ], [ 0, 'webhook' ], [ 1, 'press' ], [ 1, 'webhook' ] ) {
+                my ( $is_full, $first ) = @$way;
+                my $c      = $make->();
+                my $intent = started($c);
+                lapse($c);
+                fill($c) if $is_full;
+                $MOMENT{$moment}->( $c, $intent );
+                my $webhook = sub { post_succeeded( $t, ( payments_of($c) )[0], $account )->status_is(200); drive($minion) };
+                $first eq 'press' ? press($c) : $webhook->();
+                $is_full ? refunded_once( $c, $cents ) : booked_once($c);
+                $webhook->();
+                $is_full ? refunded_once( $c, $cents ) : booked_once($c);
+                is $db->query( q{SELECT count(*) FROM holds WHERE workflow_run_id = ? AND state = 'held'}, $c->{run}->id )->array->[0], 0, 'and no seat stays held';
+            }
+        };
+    }
 }
 
 subtest 'the payer paid in another tab and has another email address now' => sub {

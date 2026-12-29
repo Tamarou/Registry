@@ -7,6 +7,7 @@ use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use Test::More;
+use Mojo::Promise;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::FakeStripe;
@@ -15,9 +16,11 @@ use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows join_tenant );
 use Test::Registry::PricingProbe qw( give_tenant_terms );
 use Test::Registry::Offers qw( offer_terms );
+use Test::Registry::SessionCheckout qw( drive post_succeeded );
 use Registry::DAO;
 use Registry::DAO::Entitlement;
 use Registry::DAO::FamilyMember;
+use Registry::Middleware::RateLimit;
 use Registry::DAO::Offer;
 use Registry::DAO::Payment;
 use Registry::DAO::Resource;
@@ -25,6 +28,9 @@ use Registry::DAO::Tenant;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowRun;
 use Registry::PriceOps::Hold;
+
+# This file sends more in a minute than one visitor may.
+local ( $Registry::Middleware::RateLimit::GENERAL_LIMIT, $Registry::Middleware::RateLimit::AUTHENTICATED_LIMIT ) = ( 100_000, 100_000 );
 
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
@@ -421,5 +427,67 @@ subtest 'paid change with no seat left shows a friendly page' => sub {
         ->content_like( qr/The tenant has been told and will sort it out/, q{and that the tenant will sort it out} );
     is_deeply $e->units( $db, $from->id ), [1], 'the booking stays where it was';
 };
+
+# The seats lapse under an open card form and the person presses Pay: when the money comes, and how the hold then is.
+my %MOMENT = (
+    'the cancel fails and the old form is paid' => sub ( $t, $run, $intent ) {
+        $stripe->set( down => 'cancel' );
+        $t->post_ok( '/entitlement-change/' . $run->id . '/pay' )->status_is(200);
+        $stripe->set( down => '', intent => $intent, status => 'succeeded' );
+    },
+    'the form is paid while the cancel runs' => sub ( $t, $run, $intent ) {
+        $stripe->set( slow => 'cancel', slow_for => 1 );
+        my $token = $t->tx->res->dom->at('meta[name="csrf-token"]')->attr('content');
+        Mojo::Promise->all( $t->ua->post_p( '/entitlement-change/' . $run->id . '/pay' => form => { csrf_token => $token } ),
+            Mojo::Promise->timer(0.5)->then( sub { $stripe->set( intent => $intent, status => 'succeeded' ) } ) )->wait;
+        $stripe->set( slow => '' );
+    },
+    'the hold was released before' => sub ( $t, $run, $intent ) {
+        $db->query( q{UPDATE holds SET state = 'released' WHERE workflow_run_id = ?}, $run->id );
+        $stripe->set( intent => $intent, status => 'succeeded' );
+    },
+    'the hold is gone' => sub ( $t, $run, $intent ) {
+        $db->query( 'DELETE FROM holds WHERE workflow_run_id = ?', $run->id );
+        $stripe->set( intent => $intent, status => 'succeeded' );
+    },
+);
+for my $moment ( sort keys %MOMENT ) {
+    subtest "a change is paid after its seats lapsed, and $moment" => sub {
+        local $ENV{STRIPE_SECRET_KEY}             = 'sk_test_placeholder';
+        local $ENV{STRIPE_CONNECT_WEBHOOK_SECRET} = 'whsec_local_change';
+        my $account = $db->query( q{SELECT stripe_connect_account_id FROM registry.tenants WHERE slug = 'registry'} )->array->[0];
+        for my $way ( [ 'free', 'press' ], [ 'free', 'webhook' ], [ 'full', 'press' ], [ 'full', 'webhook' ], [ 'closed', 'press' ], [ 'closed', 'webhook' ] ) {
+            my ( $seats, $first ) = @$way;
+            my ( $version, $from, $to ) = occurrences( 1000, 1, 72, 96 );
+            my $holder = member('parent');
+            my $e      = booking( $version, $from, $holder );
+            my ( $t, $run ) = to_payment( $holder, $e, $to );
+            $t->ua->max_redirects(5);
+            my @logged;
+            local $SIG{__WARN__} = sub { push @logged, @_ };
+            my $page = '/entitlement-change/' . $run->id;
+            $t->post_ok("$page/pay")->status_is(200)->element_exists('#payment-form');
+            my $payment = sub { Registry::DAO::Payment->find( $db, { id => Registry::DAO::WorkflowRun->find( $db, { id => $run->id } )->data->{owed_payment_id} } ) };
+            my $intent  = $payment->()->stripe_payment_intent_id;
+            $db->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE workflow_run_id = ?}, $run->id );
+            booking( $version, $to, member('parent') ) if $seats eq 'full';
+            $db->query( q{UPDATE events SET time = now() - interval '1 hour' WHERE id = ?}, $to->event_id ) if $seats eq 'closed';
+            $MOMENT{$moment}->( $t, $run, $intent );
+
+            my $webhook = sub { post_succeeded( $t, $payment->(), $account )->status_is(200); drive( $t->app->minion ) };
+            my $press   = sub { $t->post_ok("$page/$_")->status_is(200) for qw( pay complete-change ) };
+            my $ends    = sub {
+                is $payment->()->status, $seats eq 'closed' ? 'refunded' : 'completed', "$seats, $first: the payment is known";
+                is_deeply $e->units( $db, $to->id ), $seats eq 'free' ? [1] : [], $seats eq 'free' ? 'the booking has moved' : 'the booking has not moved';
+                is scalar( grep { $_->{path} eq 'refunds' && $_->{payment_intent} eq $intent } $stripe->seen->{made}->@* ), $seats eq 'closed' ? 1 : 0, 'and is refunded once if the place is gone';
+                is ref Registry::DAO::WorkflowRun->find( $db, { id => $run->id } )->data->{change_needs_admin}, $seats eq 'full' ? 'HASH' : '', 'and one that is full goes to the admins';
+            };
+            $first eq 'press' ? $press->() : $webhook->();
+            $ends->();
+            $first eq 'press' ? $webhook->() : $press->();
+            $ends->();
+        }
+    };
+}
 
 done_testing;

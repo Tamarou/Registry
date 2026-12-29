@@ -44,7 +44,7 @@ sub new ( $class, %opt ) {
 }
 
 sub _answer ( $daemon, $seconds ) {
-    my ( %kept, @made, $in_use, %intent, $down );
+    my ( %kept, @made, $in_use, %intent, %how );
     $in_use = 0;
     $daemon->unsubscribe('request')->on( request => sub ( $d, $tx ) {
         my $path = $tx->req->url->path->to_string =~ s{\A/v1/}{}r;
@@ -58,7 +58,7 @@ sub _answer ( $daemon, $seconds ) {
         return $give->( 200, { made => \@made, in_use => $in_use } ) if $path eq '/seen';
         if ( $path eq '/set' ) {
             my $set = $tx->req->query_params->to_hash;
-            $down = $set->{down} if exists $set->{down};
+            exists $set->{$_} and $how{$_} = $set->{$_} for qw( down broken slow slow_for );
             if ( my $was = $intent{ $set->{intent} // '' } ) {
                 $was->{$_} = $set->{$_} for grep { exists $set->{$_} } qw( status amount );
                 $was->{last_payment_error} = { message => $set->{decline} } if $set->{decline};
@@ -67,9 +67,17 @@ sub _answer ( $daemon, $seconds ) {
         }
 
         my $sent = $tx->req->body;
+        my $what = $tx->req->method . " $path";
+        my $is   = sub ($way) { length( $how{$way} // '' ) && $what =~ /$how{$way}/ };
         return $give->( 503, { error => { type => 'api_error', message => 'We are down, payer@test.example.' } } )
-            if length( $down // q{} ) && join( q{ }, $tx->req->method, $path ) =~ /$down/;
-        if ( $tx->req->method eq 'GET' && $path =~ m{\Apayment_intents/(\w+)\z} && $intent{$1} ) { return $give->( 200, $intent{$1} ) }
+            if $is->('down');
+        if ( $tx->req->method eq 'GET' && $path =~ m{\Apayment_intents/(\w+)\z} && $intent{$1} ) {
+            my $of      = $intent{$1};
+            my $given   = 0;
+            $given     += $_->{amount} for grep { $_->{path} eq 'refunds' && $_->{payment_intent} eq $of->{id} } @made;
+            return $give->( 200, { %$of, latest_charge => { id => "ch_$of->{id}", object => 'charge', amount => 0 + ( $of->{amount} // 0 ), amount_refunded => $given } } );
+        }
+        if ( $what eq 'GET refunds' ) { return $give->( 200, { data => [ grep { $_->{path} eq 'refunds' } @made ] } ) }
 
         my $key = $tx->req->headers->header('Idempotency-Key');
         if ( defined $key && ( my $first = $kept{$key} ) ) {
@@ -82,7 +90,11 @@ sub _answer ( $daemon, $seconds ) {
         }
         my $slot = { sent => $sent, code => 200 };
         $kept{$key} = $slot if defined $key;
-        Mojo::IOLoop->timer( $seconds => sub {
+        if ( $is->('broken') ) {
+            $slot->@{qw( code body )} = ( 500, { error => { type => 'api_error', message => 'Something broke, payer@test.example' } } );
+            return $give->( $slot->@{qw( code body )} );
+        }
+        Mojo::IOLoop->timer( ( $is->('slow') ? $how{slow_for} : $seconds ) => sub {
             my $n       = @made + 1;
             my $asked   = $tx->req->body_params->to_hash;
             my ($ended) = $path =~ m{\Apayment_intents/(\w+)/cancel\z};
@@ -111,7 +123,8 @@ sub _answer ( $daemon, $seconds ) {
 }
 
 # set(intent => its id, status =>, amount =>, decline => what the card's bank said): what became of an intent.
-# set(down => pattern): it fails each request whose "METHOD path" matches, and with '' none.
+# set(down => pattern): it fails each request whose "METHOD path" matches, and with '' none. broken => pattern does so with
+# an answer that it keeps for the key, and slow => pattern, slow_for => seconds, takes that long.
 sub set ( $self, %state ) {
     Mojo::UserAgent->new->get( "http://127.0.0.1:$self->{port}/set" => form => \%state )->result;
     return $self;

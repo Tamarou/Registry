@@ -62,9 +62,11 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
             ->expand->hash->{data} // {};
         my $change  = $data->{change_hold};
         my $hold_id = ref $change eq 'HASH' ? $change->{hold_id} : undef;
-        my $hold    = defined $hold_id && !ref $hold_id && $hold_id =~ $UUID
-            && Registry::PriceOps::Hold->find( $db, { id => $hold_id, workflow_run_id => $run->id }, 'id' );
-        return $self->_stay('Choose an occurrence to change to') unless $hold;
+        my $entitlement = defined $hold_id && !ref $hold_id && $hold_id =~ $UUID
+            && Registry::DAO::Entitlement->find( $db, { id => $change->{entitlement_id} } );
+        return $self->_stay('Choose an occurrence to change to') unless $entitlement;
+        my $hold = Registry::PriceOps::Hold->of_run( $db, $hold_id, $run->id, { resource_id => $change->{target_occurrence_id},
+            units => Registry::DAO::WorkflowSteps::ChooseChangeTarget->seats( $db, $entitlement ) } );
         # Decided once, under the run's lock: the refund a made or refused change owes is asked
         # again on every return, under its keys, until Stripe has it.
         if ( ref $data->{change_refund} eq 'HASH' || ref $data->{change_resettle} eq 'HASH' ) {
@@ -83,9 +85,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
 
         # Whoever completes it must be allowed to change this booking, as at
         # choose, hold and pay; the controller puts the requester on the run.
-        my $entitlement = Registry::DAO::Entitlement->find( $db, { id => $change->{entitlement_id} } );
-        my $refusal     = $entitlement
-            && Registry::DAO::WorkflowSteps::ChooseChangeTarget->stranger( $entitlement, $data->{user} );
+        my $refusal = Registry::DAO::WorkflowSteps::ChooseChangeTarget->stranger( $entitlement, $data->{user} );
         return $self->_stay($refusal) if $refusal;
 
         my $payment = $self->_paid( $db, $run, $data );
@@ -108,7 +108,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         }
 
         my $live = Registry::PriceOps::Hold->live_sql('holds');
-        unless ( $db->query( "SELECT $live FROM holds WHERE id = ?", $hold->id )->array->[0] ) {
+        unless ( ( $db->query( "SELECT $live FROM holds WHERE id = ?", $hold->id )->array // [] )->[0] ) {
             # Paid after the hold lapsed. Registry never refunds a change fee,
             # so the seats are taken again, under the target's lock, if free.
             $hold->release($db);

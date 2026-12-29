@@ -53,7 +53,7 @@ class Registry::DAO::WorkflowSteps::PayChangeDifference :isa(Registry::DAO::Work
         my $asked = Registry::DAO::EntitlementRequest->for_run( $db, $run->id );
         return 0 unless $asked && $asked->state eq 'approved';
         my $live = Registry::PriceOps::Hold->live_sql('holds');
-        return !$db->query( "SELECT $live FROM holds WHERE id = ? AND workflow_run_id = ?", $id, $run->id )->array->[0];
+        return !( $db->query( "SELECT $live FROM holds WHERE id = ? AND workflow_run_id = ?", $id, $run->id )->array // [] )->[0];
     }
 
     # The payment names how much of it is the change fee, which is not part of

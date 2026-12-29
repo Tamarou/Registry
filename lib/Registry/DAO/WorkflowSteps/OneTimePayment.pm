@@ -372,7 +372,7 @@ method hold_for_charge ( $db, $run ) {
         my $hold = $db->query( "SELECT $live AS live FROM holds WHERE id = ? AND workflow_run_id = ? FOR UPDATE",
             $hold_id, $run->id )->hash;
         next if $hold && $hold->{live};
-        $db->query( q{UPDATE holds SET state = 'released' WHERE id = ? AND state = 'held'}, $hold_id ) if $hold;
+        Registry::PriceOps::Hold->let_go( $db, $hold_id );
         $refusal //= $hold ? 'The seats held for this payment lapsed. Nothing has been charged.' : $lapsed;
     }
     # Never past twice the lifetime it was placed with, however often this runs.
