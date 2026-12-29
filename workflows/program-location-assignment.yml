@@ -1,7 +1,7 @@
 name: Program Location Assignment
 slug: program-location-assignment
 roles: [admin, staff]
-description: Workflow for assigning programs to locations and generating events
+description: Choose where a program is held, and add its dates there.
 first_step: select-program
 steps:
   - slug: select-program

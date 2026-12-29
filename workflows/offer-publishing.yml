@@ -1,8 +1,8 @@
 # ABOUTME: Product design: a tenant publishes an immutable offer version for one of its own resources.
 # ABOUTME: Any tenant runs it the same way, the platform tenant included; publish is the last step before complete.
 
-name: Offer Publishing
-description: Name an offer for one of your resources, price it and publish it
+name: Payments
+description: Connect your Stripe account, and publish the prices and terms that families buy.
 slug: offer-publishing
 roles: [admin]
 

@@ -16,6 +16,7 @@ use Test::Registry::Helpers qw( authenticate_as join_tenant );
 use Test::Registry::Connector qw( connector_tenant );
 use Registry::DAO::OAuthClient;
 use Registry::DAO::User;
+use Registry::MCP::Scopes;
 
 local $ENV{REGISTRY_BASE_DOMAINS}        = 'localhost';
 local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 1;
@@ -180,6 +181,52 @@ subtest 'an operator who is not a member of the tenant cannot consent there' => 
 subtest 'a client name holding markup is shown as text' => sub {
     $admin->get_ok( '/oauth/authorize?' . query( %params, client_id => $evil->id ) => $h )->status_is(200)
       ->content_unlike(qr/<script>x/)->content_like(qr/&lt;script&gt;x/);
+};
+
+subtest 'the scopes a person is asked for' => sub {
+    my $figures = 'Read your programs, classes, sessions and schedule';
+    my $money   = 'Read your revenue, refunds, money owed and prices';
+    my $pages   = q{Read the pages you can open here, with the names and email addresses of your staff. Children's and families' details are left out.};
+    my $told    = sub ( $t, %asked ) {
+        $t->get_ok( '/oauth/authorize?' . query( %params, %asked ) => $h )->status_is(200)->content_like( qr/It cannot change anything in Registry\./, 'nothing can be changed' );
+        return $t->tx->res->dom->find('.card li')->map('text')->to_array;
+    };
+    my $given = sub (%asked) {
+        $admin->post_ok( '/oauth/authorize' => $h => form => { %params, %asked, decision => 'approve' } )->status_is(302)->header_like( Location => qr/[?]code=/ );
+        return $db->query('SELECT scopes FROM oauth_authorization_codes ORDER BY created_at DESC LIMIT 1')->hash->{scopes};
+    };
+
+    # What is asked, whether pages are told of, and what is given. Pages are never without figures, which an app that was
+    # refused a page may leave out when it asks again; the person is told of both.
+    my @both = qw( registry:pages registry:read );
+    for my $of (
+        [ 'none',              {},                                                             0, ['registry:read'] ],
+        [ 'an empty one',      { scope => '' },                                                0, ['registry:read'] ],
+        [ 'figures',           { scope => 'registry:read' },                                   0, ['registry:read'] ],
+        [ 'both',              { scope => 'registry:read registry:pages' },                    1, \@both ],
+        [ 'one asked twice',   { scope => 'registry:pages registry:read registry:pages' },     1, \@both ],
+        [ 'figures twice',     { scope => 'registry:read registry:read' },                     0, ['registry:read'] ],
+        [ 'pages alone',       { scope => 'registry:pages' },                                  1, \@both ],
+    ) {
+        my ( $what, $asked, $has_pages, $gets ) = @$of;
+        my $sentences = $told->( $admin, %$asked );
+        is $sentences->[0], $figures, "$what: figures are told of";
+        is_deeply [ grep { $_ eq $pages } @$sentences ], [ ($pages) x $has_pages ], $has_pages ? 'and pages' : 'and pages are not';
+        is_deeply $given->(%$asked), $gets, 'and given is what was told';
+    }
+    my $staff = $told->( as( $p->{staff} ), scope => "@both" );
+    is scalar( grep { $_ eq $pages } @$staff ), 1, 'a member of the staff is asked for pages too';
+    is scalar( grep { $_ eq $money } @$staff ), 0, 'and not for money';
+
+    my $before = codes();
+    for my $scope ( 'registry:pages registry:write', 'registry:everything', 'REGISTRY:READ', "registry:read\tregistry:pages", 'registry:read,registry:pages' ) {
+        $admin->get_ok( '/oauth/authorize?' . query( %params, scope => $scope ) => $h );
+        redirect_is( $admin, qr{^\Q$cb\E\?error=invalid_scope&state=xyz\z}, "a scope that is unknown: $scope" );
+        $admin->post_ok( '/oauth/authorize' => $h => form => { %params, scope => $scope, decision => 'approve' } );
+        redirect_is( $admin, qr{^\Q$cb\E\?error=invalid_scope&state=xyz\z}, 'also when it is approved' );
+    }
+    is codes(), $before, 'no code';
+    is_deeply( Registry::MCP::Scopes->granted( \@both, { role => $_ } ), [], 'nobody else is given any: ' . ( $_ // 'no role' ) ) for 'parent', 'student', undef;
 };
 
 subtest 'a wrong resource is refused' => sub {

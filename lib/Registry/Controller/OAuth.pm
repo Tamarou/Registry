@@ -12,6 +12,7 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
     use Registry::DAO::OAuthToken;
     use Registry::DAO::Tenant;
     use Registry::MCP;
+    use Registry::MCP::Scopes;
 
     my @FIELDS = qw( response_type client_id redirect_uri code_challenge code_challenge_method state scope resource );
 
@@ -43,7 +44,7 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
             code_challenge_methods_supported          => ['S256'],
             token_endpoint_auth_methods_supported     => ['none'],
             revocation_endpoint_auth_methods_supported => ['none'],
-            scopes_supported                          => ['registry:read'],
+            scopes_supported                          => [ Registry::MCP::Scopes->all ],
         } );
     }
 
@@ -75,7 +76,7 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
         $self->redirect_to( $url->to_string );
     }
 
-    # Everything GET and POST must agree on. Returns { params, client, tenant } when the request is
+    # Everything GET and POST must agree on. Returns { params, client, tenant, resource, scopes } when the request is
     # good, { page => [ $status, $sentence ] } when it must not be redirected anywhere, or
     # { error => $code, redirect_uri, state } when the client may be told.
     method _authorize_request ($src) {
@@ -89,18 +90,20 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
         return { page => [ 400, 'This app did not register that return address.' ] } unless $client->allows_redirect( $in{redirect_uri} );
 
         my $resource = $self->connector_origin . '/mcp';
+        my $asked    = Registry::MCP::Scopes->asked( $in{scope} );
         my $error =
               grep( { @{ $all{$_} } > 1 } @FIELDS ) || @{ $src->every_param('decision') } > 1       ? 'invalid_request'
             : ( $in{response_type} // '' ) ne 'code'                                        ? 'unsupported_response_type'
             : ( $in{code_challenge_method} // '' ) ne 'S256' || !length( $in{code_challenge} // '' ) ? 'invalid_request'
-            : ( $in{scope} // 'registry:read' ) ne 'registry:read'                           ? 'invalid_scope'
+            : !$asked                                                                        ? 'invalid_scope'
             : defined $in{resource} && length $in{resource} && $in{resource} ne $resource    ? 'invalid_request'
             :                                                                                  undef;
         return { error => $error, redirect_uri => $in{redirect_uri}, state => $in{state} } if $error;
 
         my $tenant = Registry::DAO::Tenant->find( $self->dao('registry')->db, { slug => $self->tenant } )
             or return { page => [ 400, 'This tenant cannot be found.' ] };
-        return { params => \%in, client => $client, tenant => $tenant, resource => $resource };
+        return { params => \%in, client => $client, tenant => $tenant, resource => $resource,
+            scopes => Registry::MCP::Scopes->granted( $asked, { role => $self->tenant_role } ) };
     }
 
     # Shared by GET and POST: a signed-in staff member or admin, else the page or redirect to send.
@@ -126,7 +129,8 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
         $self->render(
             template => 'oauth/consent', client => $r->{client}, tenant => $r->{tenant}, person => $user,
             fields => [ map { [ $_ => $r->{params}{$_} ] } grep { defined $r->{params}{$_} } @FIELDS ],
-            finances => Registry::DAO::Tenant->can_see_finances( $self->dao('registry')->db, $self->tenant, $user->{id} ),
+            words => [ Registry::MCP::Scopes->words( $r->{scopes},
+                Registry::DAO::Tenant->can_see_finances( $self->dao('registry')->db, $self->tenant, $user->{id} ) ) ],
         );
     }
 
@@ -144,7 +148,7 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
         my $code = Registry::DAO::OAuthAuthorizationCode->issue( $self->dao->db, {
             client_id => $r->{client}->id, user_id => $user->{id}, tenant_id => $r->{tenant}->id,
             redirect_uri => $p->{redirect_uri}, code_challenge => $p->{code_challenge},
-            scopes => ['registry:read'], resource => $r->{resource},
+            scopes => $r->{scopes}, resource => $r->{resource},
         } );
         $self->_redirect_with( $p->{redirect_uri}, code => $code, state => $p->{state} );
     }

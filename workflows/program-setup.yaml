@@ -1,8 +1,8 @@
 # ABOUTME: Orchestrator workflow that walks admins through the full
 # ABOUTME: program setup flow -- types, locations, programs, sessions, pricing.
 
-name: Program Setup
-description: Guided setup for getting a program live -- program types, locations, the program itself, sessions, and pricing
+name: Program setup
+description: See what is left to do before families can book a program, and do it.
 slug: program-setup
 roles: [admin, staff]
 first_step: overview

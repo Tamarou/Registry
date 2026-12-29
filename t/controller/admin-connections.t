@@ -43,6 +43,30 @@ subtest 'staff and admins see their own connections and the connector URL' => su
     }
 };
 
+subtest 'each connection says what it reads' => sub {
+    my $again = 'Connect again to let this app read your pages.';
+    my $rows  = sub {
+        return as( $p->{finance_staff} )->get_ok( '/admin/connections' => $h )->status_is(200)->tx->res->dom->find('.admin-table tbody tr')
+            ->map( sub { $_->at('td:nth-child(2)')->all_text =~ s/\s+/ /gr =~ s/\A | \z//gr } )->to_array;
+    };
+    connected_client( Test::Registry::Mojo->new('Registry'), 'sacp.localhost', $p->{finance_staff} );
+    is_deeply $rows->(), ["Figures only Read-only $again"], 'one that was made before says how it would read pages';
+    connected_client( Test::Registry::Mojo->new('Registry'), 'sacp.localhost', $p->{finance_staff}, 'registry:pages registry:read' );
+    is_deeply $rows->(), [ 'Figures and pages Read-only', "Figures only Read-only $again" ], 'one that reads them does not';
+};
+
+subtest 'the dates of a connection stand under its name' => sub {
+    my $used = connected_client( Test::Registry::Mojo->new('Registry'), 'sacp.localhost', $p->{admin} );
+    my $app  = sub {
+        my $row = as( $p->{admin} )->get_ok( '/admin/connections' => $h )->status_is(200)->tx->res->dom->at('.admin-table tbody tr');
+        is $row->find('td')->size, 3, 'a row is the app, what it reads and the button';
+        return $row->at('td .item-meta:last-child')->all_text =~ s/\s+/ /gr =~ s/\A | \z//gr;
+    };
+    like $app->(), qr/\AConnected \d{4}-\d\d-\d\d, never used\z/, 'one that was not used says so';
+    ok works($used), 'its token is used';
+    like $app->(), qr/\AConnected \d{4}-\d\d-\d\d, last used \d{4}-\d\d-\d\d\z/, 'and then it says when';
+};
+
 subtest 'another person\'s connection is not listed' => sub {
     my $t = as( $p->{staff} );
     $t->get_ok( '/admin/connections' => $h )->status_is(200);
