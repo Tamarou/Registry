@@ -21,7 +21,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
 
     # This is our reference implementation for JSONB handling
     field $data :param //= {};
-    field $created_at :param;
+    field $created_at :param :reader;
 
     # How the step that this object processed last ended, as its row says, or undef when no step was processed or it is
     # not done yet.
