@@ -78,22 +78,39 @@ location, and how far you are with those you started. See the next part.
 
 What Claude reads becomes part of your conversation in claude.ai.
 
-## Start something, and find it again
+## Set something up in conversation
 
-If Claude may make changes, you can ask it to start a task, such as "Set up
-sessions for a new program". It starts the task in your name and tells you what
-the first step asks. Each start counts as one use of the task in your plan, as
-it does when you press the button in Registry.
+If Claude may make changes, you can ask it to do a task with you, such as "Set
+up sessions for a new program" or "Add a location". It starts the task in your
+name and goes through its steps, one at a time.
+
+- Claude asks you what each step needs. Before it sends your answers, it should
+  show them to you and wait for your yes. If it does not ask, tell it to.
+- What you do not mention stays as it is.
+- When Registry refuses an answer, Claude tells you why, and you can answer
+  again.
+- Before a price is published, Claude should tell you the price, what is sold
+  and the refund rule. A price that is published cannot be changed.
+
+Each start counts as one use of the task in your plan, as it does when you press
+the button in Registry.
+
+Some steps are closed to Claude: those that take money, give somebody access or
+accept terms, and those that show families. Claude then tells you why and gives
+you a link. Open it, signed in as yourself, fill in the page and press its
+button. What was answered before is kept. When you are done, tell Claude, and it
+goes on from there.
+
+You can go on in the browser at any other step too: ask Claude for the link. Use
+one of the two at a time. If you went on in the browser, Claude sees that its
+answer comes too late, and looks again at where the task stands.
+
+## Find it again
 
 You can ask "What have I started and not finished?" at any time, also when
 Claude only reads. Claude finds what was started in conversation and what you
 began in Registry yourself, says at which step each one waits, and what that
 step asks. It finds only your own. Nobody else's Claude finds yours.
-
-Some steps are closed to Claude: those that take money, give somebody access or
-accept terms, and those that show families. Claude then tells you why and gives
-you a link. Open it, signed in as yourself, fill in the page and press its
-button. What was answered before is kept.
 
 If Claude got no answer when it started something, ask it to look for what you
 have started before it tries again. Otherwise you may have it twice.
