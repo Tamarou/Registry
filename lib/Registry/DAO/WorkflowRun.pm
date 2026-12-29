@@ -4,6 +4,7 @@ use Object::Pad;
 class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
     use Mojo::JSON    qw(to_json);
     use Mojo::Promise ();
+    use Mojo::Util    qw( scope_guard );
     use Carp          qw( croak );
     use Registry::DAO::Entitlement;
     use Registry::DAO::MeteringEvent;
@@ -451,6 +452,37 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
 
     sub release_driver_lock ( $class, $db, $run_id ) {
         $db->query( sprintf( $DRIVER_LOCK, 'pg_advisory_unlock' ), $run_id );
+    }
+
+    # Gives $code this run, as it is now, while no other call of alone has it, and returns what $code returns: a promise
+    # is at work until it settles. When another call has the run, returns undef at once and does not run $code, so $code
+    # itself answers with something defined. It never waits: this process may be the one that has to finish that call.
+    #
+    # The lock has a connection of its own for as long, because a connection that has it would get it again, and because
+    # $code may leave a failed transaction on $db. It is not the lock of a driver, and neither keeps the other out.
+    #
+    # There is no limit in time. Letting go of a step that is still at work would let a second call do the work twice, so
+    # what a step waits for has to have a limit itself, as a request to Stripe has. A promise that nobody holds any more
+    # is freed, and the lock with it.
+    my $ALONE_LOCK = q{SELECT %s(hashtextextended('workflow_run_alone:' || ?, 0))};
+
+    method alone ( $db, $code ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $own = $db->pg->db;
+        return undef unless $own->query( sprintf( $ALONE_LOCK, 'pg_try_advisory_lock' ), $id )->array->[0];
+
+        my $pid  = $$;
+        my $lock = scope_guard sub {
+            # A process that $code started has a copy of this, and shares the connection.
+            return if $$ != $pid;
+            try { $own->query( sprintf( $ALONE_LOCK, 'pg_advisory_unlock' ), $id ) }
+            # Never back to the pool with the lock. What $code did stands, so this is no error of the call.
+            catch ($e) { $own->disconnect }
+        };
+
+        my $now    = Registry::DAO::WorkflowRun->find( $db, { id => $id } ) // croak "WorkflowRun id=$id is no longer there";
+        my $result = $code->($now);
+        return $result isa Mojo::Promise ? $result->finally( sub { undef $lock } ) : $result;
     }
 
     method has_continuation { defined $continuation_id }
