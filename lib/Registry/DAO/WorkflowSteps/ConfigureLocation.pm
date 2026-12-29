@@ -6,6 +6,7 @@ class Registry::DAO::WorkflowSteps::ConfigureLocation :isa(Registry::DAO::Workfl
 use constant CONNECTOR => 'open';
 
 use Registry::DAO::ProgramType;
+use Registry::DAO::Resource;
 
 method process ($db, $form_data, $run) {
     my $data = $run->data;
@@ -14,24 +15,28 @@ method process ($db, $form_data, $run) {
     $form_data = $self->expand_form_params($form_data);
 
     # If form was submitted
-    if ($form_data->{location_configs}) {
-        my $location_configs = $form_data->{location_configs};
-        
-        # Validate and process location configurations
+    if ( exists $form_data->{location_configs} ) {
+        # What was sent for each location of the run, by its id. Anything of another shape is nothing.
+        my $sent = ref $form_data->{location_configs} eq 'HASH' ? $form_data->{location_configs} : {};
+        my %configs = map { $_ => ref $sent->{$_} eq 'HASH' ? $sent->{$_} : {} } map { $_->{id} } @{ $data->{selected_locations} // [] };
+
+        my @wrong = grep { !Registry::DAO::Resource->is_capacity( $configs{ $_->{id} }{capacity} ) } @{ $data->{selected_locations} // [] };
+        if (@wrong) {
+            my $shown = $self->prepare_data($db, $run);
+            my $most  = Registry::DAO::Resource->MAX_CAPACITY;
+            return {
+                next_step => $self->id,
+                errors => [ map { "Capacity must be a whole number from 1 to $most for location: $_->{name}" } @wrong ],
+                data => $shown,
+                typed => { step_data => { %$shown, typed => \%configs } },
+            };
+        }
+
+        # Process location configurations
         my @configured_locations;
         for my $location (@{$data->{selected_locations}}) {
-            my $location_id = $location->{id};
-            my $config = $location_configs->{$location_id};
-            
-            # Validate required fields
-            unless ($config->{capacity} && $config->{capacity} > 0) {
-                return {
-                    next_step => $self->id,
-                    errors => ["Capacity must be greater than 0 for location: $location->{name}"],
-                    data => $self->prepare_data($db, $run)
-                };
-            }
-            
+            my $config = $configs{ $location->{id} };
+
             # Apply program type defaults if not overridden
             my $program_type_config = $data->{program_type_config} || {};
             my $standard_times = $program_type_config->{standard_times} || {};
@@ -76,7 +81,8 @@ method prepare_data ($db, $run) {
         project_name => $data->{project_name},
         selected_locations => $data->{selected_locations},
         program_type_config => $program_type_config,
-        standard_times => $standard_times
+        standard_times => $standard_times,
+        max_capacity => Registry::DAO::Resource->MAX_CAPACITY,
     };
 }
 

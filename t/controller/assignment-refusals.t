@@ -63,4 +63,43 @@ subtest 'a teacher for a place that is not in the run is refused' => sub {
     is page(), 'complete', 'a blank one says nothing, and is no fault';
 };
 
+subtest 'a capacity is a whole number of seats' => sub {
+    my $field = "location_configs[$kite][capacity]";
+    my $other = "location_configs[$robot][capacity]";
+    my $wrong = sub ($name) { "Capacity must be a whole number from 1 to 999999999 for location: $name" };
+    begin( { location_ids => [ $kite, $robot ] } );
+
+    for my $bad ( '12abc', '0.5', '1e3', '-3', '0', '007', '', '1000000000', '99999999999999', 'abc', "\x{663}" ) {
+        send_form( $field => $bad, $MONDAY => '15:00', "location_configs[$kite][notes]" => 'Bring <kites>', $other => 7 );
+        is_deeply error(), [ $wrong->('Kite Hall') ], "'" . ( $bad =~ s/([^ -~])/sprintf '\\x{%x}', ord $1/ger ) . "' is refused in words";
+        is page(), 'configure-location', 'on the same page';
+        my $shown = $t->tx->res->dom;
+        is $shown->at(qq{[name="$field"]})->attr('value'), $bad, 'which has it as it was typed';
+        is $shown->at(qq{[name="$other"]})->attr('value'), 7, 'and the other one';
+        is $shown->at(qq{[name="location_configs[$kite][notes]"]})->text, 'Bring <kites>', 'and the notes';
+    }
+    ok !run()->data->{configured_locations}, 'nothing is saved';
+
+    my @both = map { $wrong->($_) } 'Kite Hall', 'Robot Hall';
+    for my $odd ( { "location_configs[$kite]" => 'x', "location_configs[$robot]" => 'y' }, { location_configs => 'x' }, { 'location_configs[0]' => 'x' },
+        { "${field}[x]" => 5, $other => [ 5, 6 ] } ) {
+        send_form(%$odd);
+        is_deeply error(), \@both, join( ', ', sort keys %$odd ) =~ s/[0-9a-f-]{36}/id/gr . ' is refused for each location';
+    }
+
+    my $input = $t->tx->res->dom->at(qq{[name="$field"]});
+    is $input->attr('min') . ' to ' . $input->attr('max'), '1 to 999999999', 'the form has the same limits';
+    send_form( $field => 500, $MONDAY => '15:00', $other => 999_999_999 );
+    is page(), 'generate-events', 'more than 100 seats, and the most there can be, are taken';
+    is_deeply [ map { $_->{capacity} } run()->data->{configured_locations}->@* ], [ 500, 999_999_999 ], 'as they were typed';
+};
+
+subtest 'a schedule that was chosen is kept too' => sub {
+    begin( { location_ids => $kite } );
+    my $run = run();
+    $run->update_data( $db, { program_type_config => { standard_times => { mornings => '09:00' } } } );
+    send_form( "location_configs[$kite][capacity]" => 'x', "location_configs[$kite][schedule]" => 'mornings' );
+    is_deeply $t->tx->res->dom->find('input[type=radio][checked]')->map( attr => 'value' )->to_array, ['mornings'], 'its choice is the one that is ticked';
+};
+
 done_testing;

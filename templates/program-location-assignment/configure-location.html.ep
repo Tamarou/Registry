@@ -21,6 +21,9 @@
 
     <div class="stack">
         <% for my $location (@$selected_locations) { %>
+            <%# What was typed in a form that was refused. %>
+            <% my %typed = %{ ( stash('step_data')->{typed} || {} )->{ $location->{id} } || {} }; %>
+            <% delete @typed{ grep { ref $typed{$_} } keys %typed }; %>
             <fieldset>
                 <legend><%= $location->{name} %></legend>
                 <% if ( length( my $address = location_address( $location->{address}, $location ) ) ) { %>
@@ -32,8 +35,8 @@
                     <label class="form-label required" for="capacity-<%= $location->{id} %>">Capacity</label>
                     <input type="number" id="capacity-<%= $location->{id} %>"
                            name="location_configs[<%= $location->{id} %>][capacity]"
-                           value="<%= $location->{capacity} || $program_type_config->{default_capacity} || '' %>"
-                           min="1" max="100"
+                           value="<%= $typed{capacity} // ( $location->{capacity} || $program_type_config->{default_capacity} || '' ) %>"
+                           min="1" max="<%= stash('step_data')->{max_capacity} %>"
                            required>
                     <small>Maximum number of participants</small>
                 </div>
@@ -47,7 +50,7 @@
                             <label class="check-row">
                                 <input type="radio"
                                        name="location_configs[<%= $location->{id} %>][schedule]"
-                                       value="<%= $template_name %>">
+                                       value="<%= $template_name %>"<%= ( $typed{schedule} // '' ) eq $template_name ? ' checked' : '' %>>
                                 <span><strong><%= $template_name %></strong>
                                 <% if (ref $template eq 'HASH' && $template->{description}) { %>
                                     <span class="item-meta">(<%= $template->{description} %>)</span>
@@ -60,7 +63,7 @@
                         <label class="check-row">
                             <input type="radio"
                                    name="location_configs[<%= $location->{id} %>][schedule]"
-                                   value="custom">
+                                   value="custom"<%= ( $typed{schedule} // '' ) eq 'custom' ? ' checked' : '' %>>
                             <strong>Custom Schedule</strong>
                         </label>
                     </div>
@@ -72,7 +75,7 @@
                     <textarea id="notes-<%= $location->{id} %>"
                               name="location_configs[<%= $location->{id} %>][notes]"
                               rows="3"
-                              placeholder="Any special notes or requirements for this location..."></textarea>
+                              placeholder="Any special notes or requirements for this location..."><%= $typed{notes} // '' %></textarea>
                 </div>
             </fieldset>
         <% } %>

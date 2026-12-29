@@ -60,6 +60,14 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
         return $class->new(%$row);
     }
 
+    # The most seats that a person may give a resource. The column holds twice that.
+    use constant MAX_CAPACITY => 999_999_999;
+
+    # Whether $text, as somebody typed it, is a number of seats: whole, and from 1 to MAX_CAPACITY.
+    sub is_capacity ( $class, $text ) {
+        return defined $text && !ref $text && $text =~ /\A[1-9][0-9]*\z/ && $text <= MAX_CAPACITY;
+    }
+
     # A session: one finite resource of $data->{capacity} seats whose days are
     # its events, one event per date in $data->{days} (at least one), each at
     # $data->{start} (HH:MM) in the location's zone for $data->{minutes}.

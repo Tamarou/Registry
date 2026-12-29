@@ -54,8 +54,7 @@ class Registry::DAO::WorkflowSteps::SessionDays :isa(Registry::DAO::WorkflowStep
             unless $f{start} =~ /\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\z/;
         push @errors, 'The length is a whole number of minutes from 1 to 1440'
             unless $f{minutes} =~ /\A[1-9][0-9]{0,3}\z/ && $f{minutes} <= 1440;
-        # Nine digits at most, so every accepted number fits the integer column.
-        push @errors, 'The capacity is a whole number of at least one' unless $f{capacity} =~ /\A[1-9][0-9]{0,8}\z/;
+        push @errors, 'The capacity is a whole number of at least one' unless Registry::DAO::Resource->is_capacity( $f{capacity} );
         if ( $f{waitlist} eq 'queue' ) {
             # The resources_waitlist_kind check allows 1 to 9999 hours.
             push @errors, 'A queue needs the hours a freed seat is held for the next child, from 1 to 9999'
