@@ -39,13 +39,10 @@
                             <div class="item-meta">unverified name, chosen by the app</div>
                         </td>
                         <td>
-                            % if (Registry::MCP::Scopes->has_pages($g->{scopes})) {
-                            Figures and pages
-                            % } else {
-                            Figures only
-                            % }
+                            % my $has_pages = Registry::MCP::Scopes->has_pages($g->{scopes});
+                            <%= $has_pages ? 'Figures and pages' : 'Figures only' %>
                             <div class="item-meta">Read-only</div>
-                            % if (!Registry::MCP::Scopes->has_pages($g->{scopes})) {
+                            % if (!$has_pages) {
                             <div class="item-meta">Connect again to let this app read your pages.</div>
                             % }
                         </td>
