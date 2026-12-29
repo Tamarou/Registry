@@ -4,6 +4,18 @@
 <h2>Contact Person for <%= stash('pending_name') %></h2>
 <p>Pick an existing staff member or add a new one.</p>
 
+% my $contact_now = stash('contact_now');
+% my $chosen_id   = $contact_now && $contact_now->{is_offered} ? $contact_now->{id} : '';
+% if ($contact_now) {
+<p id="contact-now">The contact person is <strong><%= $contact_now->{name} %></strong>\
+% if (!$contact_now->{is_offered}) {
+, who is not among those you can choose here. To save the location, choose somebody to take their place\
+% }
+.</p>
+% } elsif (stash('is_editing')) {
+<p id="contact-now">This location has no contact person yet.</p>
+% }
+
 % if (my @errors = @{ stash('errors') // [] }) {
     <ul class="errors">
         % for my $e (@errors) {
@@ -30,9 +42,12 @@
             <label for="contact-id">User</label>
             % my $candidates = stash('candidates') || [];
             <select id="contact-id" name="contact_id">
+                % if (!$chosen_id) {
+                    <option value="" selected>Choose a person</option>
+                % }
                 % for my $u (@$candidates) {
-                    <option value="<%= $u->{id} %>">
-                        <%= $u->{name} %> (<%= $u->{email} %>)
+                    <option value="<%= $u->{id} %>"<%= $u->{id} eq $chosen_id ? ' selected' : '' %>>
+                        <%= $u->{name} %><%= length( $u->{email} // '' ) ? " ($u->{email})" : '' %>
                     </option>
                 % }
             </select>
