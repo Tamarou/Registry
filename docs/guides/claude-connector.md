@@ -31,8 +31,10 @@ Before you start:
 5. Registry opens a page called **Connect an app**. Sign in first if it asks
    you to. Check that the page names your organization and you. It also says
    that the app's name is **unverified**. That is normal: Registry only knows
-   the name that the app gave itself. Go on only if you have just started this
-   yourself in claude.ai.
+   the name that the app gave itself, and any app can call itself Claude. Go on
+   only if you have just started this yourself in claude.ai, and the page says
+   **Your answer is sent to claude.ai**. If another address stands there, choose
+   **Deny**.
 6. Read what the app will be able to do, and choose **Approve**.
 
 **Connected apps** now lists Claude with **Figures and pages**.
