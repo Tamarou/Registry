@@ -159,9 +159,10 @@ subtest 'the tree of a page comes back when it is asked for' => sub {
 };
 
 subtest 'sending the tree back takes nothing from the time to read' => sub {
+    # Longer than the limit of the processor, and no more than that: the clock runs on meanwhile, and a busy machine is slow.
     no warnings 'redefine';
     my $encode = Mojo::JSON->can('encode_json');
-    local *Mojo::JSON::encode_json = sub ($given) { my $until = ( times )[0] + 2 * $LIMIT; 1 while ( times )[0] < $until; return $encode->($given) };
+    local *Mojo::JSON::encode_json = sub ($given) { my $until = ( times )[0] + 1.2 * $LIMIT; 1 while ( times )[0] < $until; return $encode->($given) };
     is_deeply codes( outcome( Registry::PageReader->read_p( [ text($GOOD) ], { tenant => 'clayhouse', tree => 1, %THEME } ) ) ), [ [] ], 'a page that can be saved can be sent';
 };
 
