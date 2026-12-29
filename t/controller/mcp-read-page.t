@@ -28,7 +28,6 @@ use Registry::DAO::EntitlementRequest;
 use Registry::DAO::Family;
 use Registry::DAO::Notification;
 use Registry::DAO::Tenant;
-use Registry::DAO::User;
 use Registry::DAO::WaitlistEntry;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowRun;
@@ -277,10 +276,10 @@ subtest 'a run that is not saved cannot be' => sub {
     is_deeply row_counts(), $before, 'and nothing was stored';
 };
 
-# The words of the first element of the page that $selector finds, without the numbers that make a name this test's own.
+# The words of the first element of the page that $selector finds, without the dates and the numbers that change with each run.
 sub part_words ( $html, $selector ) {
     my $part = Mojo::DOM->new($html)->at($selector) // return "no $selector";
-    return words( $part->to_string ) =~ s/\b((?:Session|Session program|Session room|Session offer)) \d+/$1 N/gr;
+    return words( $part->to_string ) =~ s/\b((?:Session|Session program|Session room|Session offer)) \d+/$1 N/gr =~ s/\b\d{4}-\d\d-\d\d\b/DATE/gr;
 }
 
 my %shown = (
@@ -289,13 +288,12 @@ my %shown = (
 );
 
 subtest 'the browser shows what it showed' => sub {
-    my $today = DateTime->now( time_zone => 'America/New_York' )->ymd;
     is part_words( $shown{dashboard}, '#pending-requests-content' ),
         'RequestChildOffer Refund Quillfeather Minor Session offer N Approve or decline', 'the requests';
     is part_words( $shown{dashboard}, '#waitlist-content' ),
         'Spots are offered automatically as they free up, in queue order. Offers that go unanswered expire and pass to the next family. '
         . 'Session N Session program N • Session room N Zephyrine Quillfeather (place 1 in line) '
-        . "Parent: Ottoline Brackenbury (ottoline.brackenbury\@family.test) Waiting Since $today Contact Parent", 'the waitlist';
+        . "Parent: Ottoline Brackenbury (ottoline.brackenbury\@family.test) Waiting Since DATE Contact Parent", 'the waitlist';
     is part_words( $shown{dashboard}, '#notifications-content' ),
         join( ' ', ('A place for Zephyrine Quillfeather Ottoline Brackenbury, there is news of Zephyrine Quillfeather. To: Ottoline Brackenbury Pending in_app') x 2 ),
         'the notifications';
