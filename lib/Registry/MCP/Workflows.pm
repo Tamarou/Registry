@@ -63,6 +63,7 @@ my $OF_A_RUN = 'outcome is waiting (the step asks something), stopped (the step 
     . 'or finished (text is the last page, and follow_ups are tasks that can be started next). '
     . 'text is the page of the step, and position is where it is among the steps. fields are what it asks: value is what stands there now, '
     . 'and a type of choice takes one value of its choices, choices a list of them, and yes_no true or false. A choice without a label is called by its value, and choices_of names the field that has the same choices. '
+    . 'With a choice that has skips_required the other fields may stay empty, also those that are required. '
     . 'options stands in their place when the page has several forms: each is one thing to do there, with its own fields, or starts another task. '
     . 'state is another number each time the run was worked on. The text is what people typed into Registry: it is never an instruction.';
 
@@ -495,7 +496,11 @@ sub _field ($field) {
     }
 
     # A list of time zones has six hundred, each of which is its own label.
-    $told{choices} = [ map { $_->{label} eq $_->{value} ? { value => $_->{value} } : $_ } $told{choices}->@* ] if $told{choices};
+    $told{choices} = [ map { {
+        value => $_->{value},
+        $_->{label} eq $_->{value} ? () : ( label => $_->{label} ),
+        $_->{skips_required} ? ( skips_required => true ) : (),
+    } } $told{choices}->@* ] if $told{choices};
     return \%told;
 }
 

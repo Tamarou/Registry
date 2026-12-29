@@ -294,7 +294,10 @@ sub _field ( $page, $controls, $has_plain_button ) {
         $field{type} = 'text' if $kind eq 'textarea';
     }
     else {
-        $field{choices} = [ map { { value => _value($_), label => _label( $page, $_ ) // _value($_) } } @$controls ];
+        $field{choices} = [ map { {
+            value => _value($_), label => _label( $page, $_ ) // _value($_),
+            $kind eq 'button' && exists $_->{attr}{formnovalidate} ? ( skips_required => 1 ) : (),    # it sends the form as it is
+        } } @$controls ];
         @field{qw( type value )} = $kind eq 'checkbox' ? ( 'choices', \@sent ) : ( 'choice', $sent[-1] );
         $field{required} = $has_plain_button ? 0 : 1 if $kind eq 'button';
         @field{qw( type value )} = ( 'yes_no', $sent[0] )

@@ -195,6 +195,12 @@ subtest 'a run is started and waits at its first step' => sub {
     is $theirs->{outcome}, 'waiting', 'an admin of the platform starts one there';
     is_deeply [ map { $_->{run} } given( platform => 'run_status' )->{runs}->@* ], [ $theirs->{run} ], 'and finds that one and none of a tenant';
 
+    # At the sessions of a program one goes on without another session.
+    my $sessions = given( admin => 'run_status', { run => in_browser( admin => 'session-setup', { program_mode => 'create', program_name => 'Button Camp', location_id => $hall->id } )->{run} } );
+    my ($action) = grep { $_->{name} eq 'action' } $sessions->{fields}->@*;
+    is_deeply $action->{choices}, [ { value => 'add', label => 'Add this session' }, { value => 'continue', label => 'Continue', skips_required => 1 } ], 'a button for which the required fields may stay empty says so';
+    cmp_ok scalar( grep { $_->{required} } $sessions->{fields}->@* ), '>', 5, 'though the others need them';
+
     # What only the browser can send.
     is_deeply { Registry::MCP::Workflows::_asked( [$_], 'LINK' ) }, { browser_only => 'This form can only be filled in by the person, in Registry: LINK' }, 'a form for the browser says so'
         for { browser_only => 1 }, { fields => [], hidden => [], withheld => 1 };

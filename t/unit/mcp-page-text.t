@@ -260,6 +260,9 @@ subtest 'each kind of field' => sub {
         [ { %buttons, required => 1 } ], 'named buttons are a choice, and none is pressed yet';
     is_deeply fields_of("<h2>Go on</h2>$buttons<button>Save</button>"), [ { %buttons, required => 0 } ], 'which is not needed where another button has no name';
 
+    my $choices = fields_of('<input name="a" required><button name="action" value="add">Add</button><button name="action" value="continue" formnovalidate>Continue</button>')->[1]{choices};
+    is_deeply $choices, [ { value => 'add', label => 'Add' }, { value => 'continue', label => 'Continue', skips_required => 1 } ], 'a button that sends the form as it is says so';
+
     is_deeply [ @{ form_of("$buttons<button name=\"b\"></button><textarea name=\"t\"></textarea>") }{qw( buttons multiline )} ], [ [qw( action b )], ['t'] ],
         'the form has the names of its buttons, and of what takes several lines';
     is fields_of('<h2>Schedule</h2><button name="confirm" value="1">Create program</button>')->[0]{label}, 'Create program', 'one named button alone is called by its own words';
