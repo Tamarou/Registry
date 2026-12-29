@@ -264,6 +264,34 @@ subtest 'a cancel that Stripe answered with an error of its own' => sub {
     is cancels($intent), 1, 'at Stripe';
 };
 
+subtest 'a card form that is still being made' => sub {
+    for my $case ( 'the wait ends', 'the seats lapse', 'the email address changes' ) {
+        my $c = booking();
+        $t->get_ok( $c->{at} )->status_is(200);
+        $stripe->set( slow => 'POST payment_intents$', slow_for => $case eq 'the wait ends' ? 10 : 2 );
+        my $form;
+        my $first = pressing($c)->then( sub (@) { $form = form_secret() } );
+        my $second = in_a_moment( sub {
+            lapse($c) if $case eq 'the seats lapse';
+            $db->query( q{UPDATE user_profiles SET email = 'fourth@test.example' WHERE user_id = ?}, $parent->id ) if $case eq 'the email address changes';
+            pressing($c)->then( sub (@) {
+                says( qr/still being set up/, "$case: a second press is told that it is being set up" );
+                says_not( $ANEW, 'and is not offered to start again' );
+            } );
+        } );
+        together( $first, $second );
+        ok $form, 'the first press gets its form';
+        $stripe->set( slow => '' );
+        $db->query( q{UPDATE user_profiles SET email = 'pages_parent@test.example' WHERE user_id = ?}, $parent->id );
+    }
+    my $c = cart();
+    $stripe->set( down => 'POST payment_intents$' );
+    press($c);
+    $stripe->set( down => '' );
+    says( qr/could not be started just now/, 'once Stripe has answered that it cannot' );
+    says( $ANEW, 'one may start again' );
+};
+
 subtest 'the payer paid in another tab and has another email address now' => sub {
     my $c      = cart();
     my $intent = started($c);

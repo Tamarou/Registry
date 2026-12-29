@@ -57,7 +57,8 @@ method process ( $db, $form_data, $run = undef ) {
 # What the payment's page is told besides the run's data. It is read from the payment, so it is right after a reload too.
 method prepare_template_data ( $db, $run, $params = {} ) {
     my $payment = $self->_run_payment( $db, $run );
-    return { ( $run->data // {} )->%*, may_start_anew => $payment && $payment->has_open_intent ? 0 : 1 };
+    return { ( $run->data // {} )->%*,
+        may_start_anew => $payment && ( $payment->has_open_intent || $payment->is_starting($db) ) ? 0 : 1 };
 }
 
 # Pay was pressed. A payment that has an intent may be paid already, so Stripe is asked about it before anything else.
@@ -147,6 +148,7 @@ method _charge ( $db, $run, $asked = undef, $intent = undef ) {
     return $self->_card_form( $payment, $intent ) if $is_asked;
 
     my $user = Registry::DAO::User->find( $db, { id => $payment->user_id } );
+    my $mark = $payment->mark_starting($db);
     return $payment->create_payment_intent_async( $db, {
         description   => $payment->metadata->{description},
         receipt_email => $user ? $user->email : undef,
@@ -154,10 +156,11 @@ method _charge ( $db, $run, $asked = undef, $intent = undef ) {
         sub ($made) { $self->_card_form( $payment, $made ) },
         sub ($why) {
             $self->_log( $run, started => $why );
+            $payment->unmark_starting( $db, $mark );
             # Another press may have started it while this one waited, and that card form be paid.
             my $started = $self->_payment_now( $db, $run );
             return $self->_pay( $db, $run ) if $started && defined $started->stripe_payment_intent_id;
-            return $self->_stay( errors => [ $why =~ /\(idempotency_key_in_use\)/ ? $BEING_SET_UP
+            return $self->_stay( errors => [ $why =~ /\(idempotency_key_in_use\)/ || $started && $started->is_starting($db) ? $BEING_SET_UP
                 : $why =~ /Stripe idempotency_error:/ ? $NOT_TODAY : $NOT_STARTED ] );
         },
     );
@@ -175,6 +178,8 @@ method _card_form ( $payment, $intent ) {
 # paid meanwhile goes on. $asked is the payment that Stripe was asked about, if any.
 method _refuse ( $db, $run, $asked, $answer ) {
     my $payment = $self->_payment_now( $db, $run );
+    # Another press is having a card form made, which the payer will get.
+    return $self->_stay( errors => [$BEING_SET_UP] ) if $payment && $payment->is_starting($db);
     return $answer unless $payment && $payment->has_open_intent;
     return $self->_pay( $db, $run ) unless $asked && $asked->id eq $payment->id;
     return $self->_retire_intent( $db, $run, $payment )->then(

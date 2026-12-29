@@ -2902,6 +2902,28 @@ SQL
     # The person came back from Stripe, which says that their card was declined for $why.
     method record_decline ( $db, $why ) { $self->_record_intent_failure_write( $db, $why ) }
 
+    # Notes that Stripe is now asked to make this payment's intent, unless another press is asking already. The mark, for
+    # unmark_starting. It is a hash in the metadata, since every plain value there is sent to Stripe.
+    method mark_starting ($db) {
+        my $mark = $db->query( q{UPDATE payments SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('starting',
+                jsonb_build_object('mark', gen_random_uuid(), 'at', extract(epoch FROM clock_timestamp())))
+             WHERE id = ? RETURNING metadata->'starting'->>'mark'}, $id )->array unless $self->is_starting($db);
+        return $mark && $mark->[0];
+    }
+
+    # The ask that made $mark has ended without an intent.
+    method unmark_starting ( $db, $mark ) {
+        $db->query( q{UPDATE payments SET metadata = metadata - 'starting' WHERE id = ? AND metadata->'starting'->>'mark' = ?}, $id, $mark ) if defined $mark;
+        return;
+    }
+
+    # Whether Stripe is being asked for this payment's intent at this moment. A mark of over two minutes is of a request that died:
+    # none takes so long.
+    method is_starting ($db) {
+        return $db->query( q{SELECT 1 FROM payments WHERE id = ? AND stripe_payment_intent_id IS NULL
+            AND (metadata->'starting'->>'at')::float8 > extract(epoch FROM clock_timestamp()) - 120}, $id )->rows ? 1 : 0;
+    }
+
     # Whether this payment has an intent that is not known to be cancelled: it may be paid, now or later.
     method has_open_intent {
         return 0 unless defined $stripe_payment_intent_id;
