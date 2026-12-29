@@ -21,9 +21,9 @@
 | The fault of task 18, on the site today | has a pull request of its own, before E |
 | F: creating a tenant | not checked again yet |
 
-## Questions for the owner
+## Questions that the owner answered
 
-1. **May Claude read the street address of a location?** It may be a family's home. The plan is written as recommended: the name and the city in lists and in the steps of an assignment, and the street only in the form of the location that is being edited. One helper decides it, `location_address`. If the answer is "never", that form is for the browser alone, because a form with something left out is refused.
+1. **Answered on 2026-12-29:** Claude may read the street address of a location only in the form of the location that is being edited, because it may be a family's home. In lists and in the steps of an assignment it gets the name and the city. One helper decides it, `location_address`.
 2. **Answered:** signup asks for the Terms of Service alone until there is a privacy policy (#565).
 
 ## Milestones and pull requests
@@ -545,7 +545,7 @@ A pull request of its own, before the tools: the fault is on the site today. Bui
 
 - `prepare_data( $db, $run )`: the three steps read the run they are given, and not the newest run of anybody.
 - Only staff and admins can be given a session to teach. A parent's id was accepted.
-- The street, as in question 1 above. It does not use `private_details`, which would withhold the whole form.
+- The street, as the owner decided (above). It does not use `private_details`, which would withhold the whole form.
 - **A second season:** the same program at the same place with other dates is refused today with "Could not add the session for ...". It becomes possible, and the lists tell the two apart. What is truly the same is refused with a sentence that says so.
 - A teacher for a location that is not in the run, a capacity that is no whole number or too large, an id that is none, and a contact person whom the form does not offer are each refused in words.
 
@@ -665,5 +665,5 @@ Editing pages in conversation (slice 6), workflows that tenants build, `workflow
 
 - **Every section of the design has a task:** the five tools 10, 17; reading a page 8, 9; forms 8, 15; submitting and finishing 5, 16, 17; scopes 10, 14; stops 7, 16; asking first 17; taking back an offer 11 to 13; the record 1, 2, 18; creating a tenant 19 to 23; described forms 23; how it is built 3 to 6; limits stay as they are; metering 17; testing 10, 18. "Previews show no real person, read through the connector": the editor is closed to it, so this comes with slice 6.
 - **Names agree:** `connector_stop`, `Stops->reason`, `Result->stop`, `not_taken`, `not_passed`, `client_id`, `add_unshown`, `follow_ups`, `newest_published`, `alone`, `PageText->read`, `Answers->lay` and `TenantAgreement->waiting` mean the same in every task.
-- **Gaps:** pull request F was written before A to C were merged. Its tasks are checked against the code again before anybody builds them. The question at the top changes one helper and one test.
+- **Gaps:** pull request F was written before A to C were merged. Its tasks are checked against the code again before anybody builds them. 
 - **Checked again on 2026-12-29,** after A to C: five tasks of D and E did not fit the merged code. What they lacked is in the constraints above and in the tasks.
