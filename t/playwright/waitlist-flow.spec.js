@@ -36,7 +36,9 @@ test.describe('Open a waitlist offer', () => {
     await expect(registryPage.locator('body')).toContainText('In your cart');
     await expect(registryPage.locator('body')).toContainText('$300.00');
     // The offered session itself reads as in the cart, not full (other seeded sessions in the tenant may be full).
-    const offered = registryPage.locator(`h3:text-is("${data.session_name}") + p`);
+    // The cart names a session with its days.
+    const offered = registryPage.locator('h3', { hasText: data.session_name }).locator('+ p');
+    await expect(registryPage.locator('h3', { hasText: data.session_name })).toHaveText(/, \d{4}-\d\d-\d\d( to \d{4}-\d\d-\d\d)?$/);
     await expect(offered).toHaveText('In your cart.');
     await expect(registryPage.locator('button:has-text("Continue")')).toBeVisible();
     await captureScreens(registryPage, 'session-checkout/cart-waitlist-offer', testInfo);
