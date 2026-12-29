@@ -11,6 +11,8 @@ use Registry::DAO::Resource;
 use Registry::DAO::WorkflowSteps::GenerateOccurrences;
 use DateTime;
 
+my @SHORT_DAY = qw( Mon Tue Wed Thu Fri Sat Sun );
+
 method process ($db, $form_data, $run) {
     my $data = $run->data;
 
@@ -142,9 +144,11 @@ method create_session_for_location ($db, $project_data, $location, $params, $tea
         map { $first->clone->add( days => $_ ) } 0 .. 7 * $params->{duration_weeks} - 1;
     return { error => "None of $location->{name}'s weekdays falls in those weeks" } unless @days;
 
-    my $name = "$project_data->{project_name} at $location->{name}";
-    my ( $session, $shifted ) = eval { Registry::DAO::Resource->create_session( $db, {
-        name        => $name,
+    # The name tells one season of a program at a place from the next: it has the first day and the last, and the week
+    # too when a session has that name already. With those, no two that differ in a day or a time have one name.
+    my ( $from, $to ) = map { $_->ymd } @days[ 0, -1 ];
+    my $name = "$project_data->{project_name} at $location->{name}, " . ( $from eq $to ? $from : "$from to $to" );
+    my %session = (
         capacity    => $location->{capacity},
         waitlist    => ref $location->{waitlist} eq 'HASH' ? $location->{waitlist} : { kind => 'none' },
         project_id  => $project_data->{project_id},
@@ -156,7 +160,16 @@ method create_session_for_location ($db, $project_data, $location, $params, $tea
         status      => 'draft',
         # The old generator's length for every day.
         minutes     => 60,
-    } ) };
+    );
+    my $same;
+    my ( $session, $shifted ) = eval {
+        $same = Registry::DAO::Resource->same_session( $db, \%session ) and return;
+        $name .= ' (' . join( ', ', map { sprintf '%s %02d:%02d', $SHORT_DAY[ $_ - 1 ], split /:/, $start_on{$_} } sort keys %start_on ) . ')'
+            if Registry::DAO::Resource->find( $db, { name => $name } );
+        Registry::DAO::Resource->create_session( $db, { %session, name => $name } );
+    };
+    return { error => "$project_data->{project_name} already has a session at $location->{name} on the same days at the same times, "
+            . ( $from eq $to ? "on $from" : "from $from to $to" ) . '. Choose other dates.' } if $same;
     # The error itself names rows, so it is not shown.
     return { error => "Could not add the session for $location->{name}" } unless $session;
 

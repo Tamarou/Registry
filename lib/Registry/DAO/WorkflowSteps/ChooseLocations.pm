@@ -14,8 +14,8 @@ method process ($db, $form_data, $run) {
         my $ids = $form_data->{location_ids};
         my @location_ids = ref $ids eq 'ARRAY' ? @$ids : ($ids);
         
-        # Validate all locations exist
-        my @locations;
+        # Validate all locations exist. One that is sent twice counts once.
+        my ( @locations, %seen );
         for my $location_id (@location_ids) {
             my $location = Registry::DAO::Location->find($db, {
                 id => $location_id
@@ -28,6 +28,7 @@ method process ($db, $form_data, $run) {
                     data => $self->prepare_data($db, $run)
                 };
             }
+            next if $seen{ $location->id }++;
             push @locations, {
                 id => $location->id,
                 name => $location->name,

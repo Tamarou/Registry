@@ -1,0 +1,110 @@
+#!/usr/bin/env perl
+# ABOUTME: A program can be assigned to one place again with other days or times, on the platform and in a tenant, and names differ.
+# ABOUTME: The same days at the same times are refused in words, and a place that is chosen twice in one form counts once.
+use 5.42.0;
+use warnings;
+use lib qw(lib t/lib);
+use DateTime;
+use Test::More;
+use Test::Registry::Connector qw( connector_tenant );
+use Test::Registry::DB;
+use Test::Registry::Fixtures;
+use Test::Registry::Helpers qw( days_from_now import_all_workflows join_tenant );
+use Test::Registry::SoloVersion qw( accept_solo );
+use Registry::DAO::Project;
+use Registry::DAO::Resource;
+use Registry::DAO::Workflow;
+
+my $test_db = Test::Registry::DB->new;
+my $dao     = $test_db->db;
+import_all_workflows($dao);
+my $platform_admin = Test::Registry::Fixtures::create_user( $dao, { username => 'season_admin', name => 'Season Admin', email => 'season@own.test', user_type => 'admin' } );
+join_tenant( $dao, $platform_admin, 'admin' );
+my $members = connector_tenant( $dao, 'sacp' );
+import_all_workflows( $dao->connect_schema('sacp'), rights => 0 );
+accept_solo( $dao, $members->{tenant} );
+
+# The platform's schema wants every resource's name once, and a tenant's does not.
+my %in = (
+    platform => { db => $dao->db,                         admin => $platform_admin },
+    tenant   => { db => $dao->connect_schema('sacp')->db, admin => $members->{admin} },
+);
+
+# A Monday some weeks ahead, and the days after it.
+my ( $y, $m, $d ) = split /-/, days_from_now(7);
+my $monday = DateTime->new( year => $y, month => $m, day => $d );
+$monday->add( days => ( 8 - $monday->day_of_week ) % 7 );
+my $day = sub ($n) { $monday->clone->add( days => $n )->ymd };
+
+# Assigns the program to these places, from choosing them on. Gives what the last step says.
+sub assign ( $where, $project, $location_ids, $schedule, $start, $weeks ) {
+    my $db  = $where->{db};
+    my $workflow = Registry::DAO::Workflow->find( $db, { slug => 'program-location-assignment' } );
+    my $run = $workflow->new_run( $db, { data => { project_id => $project->id, project_name => $project->name, user => { id => $where->{admin}->id, role => 'admin' } } } );
+    my $answer = sub ( $slug, $form ) { $workflow->get_step( $db, { slug => $slug } )->process( $db, $form, $run ) };
+    $answer->( 'choose-locations', { location_ids => $location_ids } );
+    $answer->( 'configure-location', { map {
+        my $id = $_;
+        ( "location_configs[$id][capacity]" => 8, map { ( "location_configs[$id][schedule][$_]" => $schedule->{$_} ) } keys %$schedule )
+    } @$location_ids } );
+    return $answer->( 'generate-events', { confirm_generation => 1, 'generation_params[start_date]' => $start, 'generation_params[duration_weeks]' => $weeks } );
+}
+
+for my $which ( sort keys %in ) {
+    my $where = $in{$which};
+    my $db    = $where->{db};
+    my %place = map { $_ => Test::Registry::Fixtures::create_location( $db, { name => "$_ Hall", slug => lc "$_-hall" } ) } qw( Kite Robot );
+    my $names = sub ($project) { [ map { $_->name } Registry::DAO::Resource->sessions_of( $db, $project->id )->@* ] };
+
+    subtest "$which: every other season is made and has a name of its own" => sub {
+        my $project = Registry::DAO::Project->create( $db, { name => 'Kite Club', status => 'published', metadata => {} } );
+        my $here    = [ $place{Kite}->id ];
+        my %mw      = ( monday => '10:00', friday => '10:00' );
+        my @seasons = (
+            [ 'the first',                              \%mw,                                                        $day->(0),  2 ],
+            [ 'one that starts later',                  \%mw,                                                        $day->(70), 2 ],
+            [ 'one that overlaps it',                   \%mw,                                                        $day->(7),  2 ],
+            [ 'one from the same day that is longer',   \%mw,                                                        $day->(0),  3 ],
+            [ 'one with a day more between the same',   { %mw, wednesday => '10:00' },                                $day->(0),  2 ],
+            [ 'one on the same days at another time',   { monday => '15:30', friday => '15:30' },                     $day->(0),  2 ],
+            [ 'one with another time on one day',       { monday => '10:00', friday => '9:00' },                      $day->(0),  2 ],
+        );
+        for my $season (@seasons) {
+            my ( $what, @how ) = @$season;
+            my $said = assign( $where, $project, $here, @how );
+            is_deeply $said, { next_step => 'complete' }, "$what is made" or diag explain $said->{errors};
+        }
+        my %named = map { $_ => 1 } $names->($project)->@*;
+        is scalar keys %named, scalar @seasons, 'each has another name' or diag explain [ sort keys %named ];
+        ok $named{ "Kite Club at Kite Hall, " . $day->(0) . ' to ' . $day->(11) }, 'which says the first day and the last';
+        ok $named{ "Kite Club at Kite Hall, " . $day->(0) . ' to ' . $day->(11) . ' (Mon 10:00, Wed 10:00, Fri 10:00)' }, 'and the week too, where those are taken';
+
+        for my $season (@seasons) {
+            my ( $what, $week, $start, $weeks ) = @$season;
+            my $refused = assign( $where, $project, $here, $week, $start, $weeks );
+            like $refused->{errors}[0] // 'no error',
+                qr/\AKite Club already has a session at Kite Hall on the same days at the same times, from \S+ to \S+\. Choose other dates\.\z/, "$what again is refused";
+        }
+        my $same = assign( $where, $project, $here, { monday => '10:00', friday => '10:00' }, $day->(-2), 2 );
+        is_deeply $same->{errors}, ["Kite Club already has a session at Kite Hall on the same days at the same times, from ${\$day->(0)} to ${\$day->(11)}. Choose other dates."],
+            'also when it is asked from a day on which nothing is';
+        is scalar $names->($project)->@*, scalar @seasons, 'and nothing was made';
+    };
+
+    subtest "$which: a refusal for one place makes none" => sub {
+        my $project = Registry::DAO::Project->create( $db, { name => 'Robot Club', status => 'published', metadata => {} } );
+        my @how     = ( { tuesday => '10:00' }, $day->(0), 2 );
+        is assign( $where, $project, [ $place{Robot}->id ], @how )->{next_step}, 'complete', 'one place';
+        like assign( $where, $project, [ map { $place{$_}->id } qw( Kite Robot ) ], @how )->{errors}[0], qr/at Robot Hall/, 'then both, of which one has it';
+        is scalar $names->($project)->@*, 1, 'the other got none';
+    };
+
+    subtest "$which: a place chosen twice counts once" => sub {
+        my $project = Registry::DAO::Project->create( $db, { name => 'Twice Club', status => 'published', metadata => {} } );
+        my $said = assign( $where, $project, [ ( $place{Kite}->id ) x 2 ], { tuesday => '10:00' }, $day->(0), 1 );
+        is $said->{next_step}, 'complete', 'the form is accepted' or diag explain $said->{errors};
+        is_deeply $names->($project), [ 'Twice Club at Kite Hall, ' . $day->(1) ], 'and makes one session, whose name has its only day';
+    };
+}
+
+done_testing;
