@@ -77,7 +77,8 @@ number.
 
 1. In Registry, open your dashboard. Under **Settings**, choose **Connected
    apps**.
-2. Choose **Disconnect** beside the app.
+2. Choose **Disconnect** beside the app. If Claude is listed more than once,
+   disconnect each.
 
 Claude can read nothing more from that moment. What it has read stays in your
 conversations until you delete them in claude.ai. You can remove the connector

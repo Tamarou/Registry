@@ -29,7 +29,7 @@
     % } else {
         <table class="admin-table">
             <thead>
-                <tr><th>App</th><th>Access</th><th>Connected</th><th>Last used</th><th aria-label="Actions"></th></tr>
+                <tr><th>App</th><th>Access</th><th aria-label="Actions"></th></tr>
             </thead>
             <tbody>
                 % for my $g (@grants) {
@@ -37,6 +37,10 @@
                         <td>
                             <strong><%= $g->{client_name} %></strong>
                             <div class="item-meta">unverified name, chosen by the app</div>
+                            <div class="item-meta">
+                                Connected <%= substr($g->{connected_at} // '', 0, 10) %>,
+                                <%= $g->{last_used_at} ? 'last used ' . substr($g->{last_used_at}, 0, 10) : 'never used' %>
+                            </div>
                         </td>
                         <td>
                             % my $has_pages = Registry::MCP::Scopes->has_pages($g->{scopes});
@@ -46,8 +50,6 @@
                             <div class="item-meta">Connect again to let this app read your pages.</div>
                             % }
                         </td>
-                        <td><%= substr($g->{connected_at} // '', 0, 10) %></td>
-                        <td><%= $g->{last_used_at} ? substr($g->{last_used_at}, 0, 10) : 'Never' %></td>
                         <td>
                             <form method="POST" action="<%= url_for('admin_connections_revoke', grant_id => $g->{grant_id}) %>">
                                 <button type="submit" class="btn btn-secondary">Disconnect</button>

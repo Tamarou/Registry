@@ -55,6 +55,18 @@ subtest 'each connection says what it reads' => sub {
     is_deeply $rows->(), [ 'Figures and pages Read-only', "Figures only Read-only $again" ], 'one that reads them does not';
 };
 
+subtest 'the dates of a connection stand under its name' => sub {
+    my $used = connected_client( Test::Registry::Mojo->new('Registry'), 'sacp.localhost', $p->{admin} );
+    my $app  = sub {
+        my $row = as( $p->{admin} )->get_ok( '/admin/connections' => $h )->status_is(200)->tx->res->dom->at('.admin-table tbody tr');
+        is $row->find('td')->size, 3, 'a row is the app, what it reads and the button';
+        return $row->at('td .item-meta:last-child')->all_text =~ s/\s+/ /gr =~ s/\A | \z//gr;
+    };
+    like $app->(), qr/\AConnected \d{4}-\d\d-\d\d, never used\z/, 'one that was not used says so';
+    ok works($used), 'its token is used';
+    like $app->(), qr/\AConnected \d{4}-\d\d-\d\d, last used \d{4}-\d\d-\d\d\z/, 'and then it says when';
+};
+
 subtest 'another person\'s connection is not listed' => sub {
     my $t = as( $p->{staff} );
     $t->get_ok( '/admin/connections' => $h )->status_is(200);
