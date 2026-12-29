@@ -146,7 +146,7 @@ class Registry::DAO::OAuthToken :isa(Registry::DAO::Object) {
         return [] unless _uuid($user_id);
         # A rotated refresh token has a successor, so each grant lists once.
         return $db->query( q{
-            SELECT t.grant_id, c.client_name, t.scopes,
+            SELECT t.grant_id, t.client_id, c.client_name, c.redirect_uris, t.scopes,
                    (SELECT min(created_at) FROM oauth_tokens WHERE grant_id = t.grant_id) AS connected_at,
                    (SELECT max(last_used_at) FROM oauth_tokens WHERE grant_id = t.grant_id) AS last_used_at
               FROM oauth_tokens t JOIN oauth_clients c ON c.id = t.client_id

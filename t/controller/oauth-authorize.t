@@ -13,8 +13,9 @@ use MIME::Base64 qw( encode_base64url );
 use Test::Registry::DB;
 use Test::Registry::Mojo;
 use Test::Registry::Helpers qw( authenticate_as join_tenant );
-use Test::Registry::Connector qw( connector_tenant );
+use Test::Registry::Connector qw( connector_tenant connected_client );
 use Registry::DAO::OAuthClient;
+use Registry::DAO::OAuthToken;
 use Registry::DAO::User;
 use Registry::MCP::Scopes;
 
@@ -107,7 +108,7 @@ subtest 'plain and missing PKCE are refused' => sub {
 subtest 'implicit grant is refused' => sub {
     $admin->get_ok( '/oauth/authorize?' . query( %params, response_type => 'token' ) => $h );
     redirect_is( $admin, qr{^\Q$cb\E\?error=unsupported_response_type&state=xyz\z}, 'token' );
-    $admin->get_ok( '/oauth/authorize?' . query( %params, scope => 'registry:write' ) => $h );
+    $admin->get_ok( '/oauth/authorize?' . query( %params, scope => 'registry:everything' ) => $h );
     redirect_is( $admin, qr{^\Q$cb\E\?error=invalid_scope&state=xyz\z}, 'scope' );
 };
 
@@ -134,7 +135,7 @@ subtest 'tampered hidden fields are validated again on POST' => sub {
       ->status_is(400)->header_is( Location => undef );
     $admin->post_ok( '/oauth/authorize' => $h => form => { %params, code_challenge_method => 'plain', decision => 'approve' } );
     redirect_is( $admin, qr{error=invalid_request}, 'plain' );
-    for my $bad ( { scope => 'registry:write' }, { resource => 'https://sacp.localhost/other' } ) {
+    for my $bad ( { scope => 'registry:everything' }, { resource => 'https://sacp.localhost/other' } ) {
         $admin->post_ok( '/oauth/authorize' => $h => form => { %params, %$bad, decision => 'approve' } );
         redirect_is( $admin, qr{error=invalid_(?:scope|request)}, 'tampered ' . join ',', keys %$bad );
     }
@@ -183,6 +184,33 @@ subtest 'a client name holding markup is shown as text' => sub {
       ->content_unlike(qr/<script>x/)->content_like(qr/&lt;script&gt;x/);
 };
 
+subtest 'the page says where the answer is sent' => sub {
+    my $long = ( 'a' x 60 . '.' ) x 4 . 'example';
+    for my $of (
+        [ $cb                                  => 'claude.ai' ],
+        [ 'https://evil.example/claude.ai'     => 'evil.example' ],
+        [ 'https://CLAUDE.ai.evil.example:8443/cb' => 'claude.ai.evil.example:8443' ],
+        [ "https://cl\x{430}ude.ai/cb"         => 'xn--clude-5ve.ai' ],
+        [ "https://$long/cb"                   => $long ],
+        [ 'http://localhost:33418/callback'    => 'an app on this computer' ],
+    ) {
+        my ( $uri, $place ) = @$of;
+        my $app = Registry::DAO::OAuthClient->register( $db, { client_name => 'Claude', redirect_uris => [ $cb, $uri ] } );
+        my %of  = ( %params, client_id => $app->id, redirect_uri => $uri );
+        my $dom = $admin->get_ok( '/oauth/authorize' => $h => form => \%of )->status_is(200)->tx->res->dom;
+        is $dom->at('[data-test=consent-return]')->text, $place, "the page says $place";
+        like $dom->at('.card .page-content')->all_text =~ s/\s+/ /gr, qr/Your answer is sent to \Q$place\E\. It will be able to:/, 'among the words before the buttons';
+        $admin->post_ok( '/oauth/authorize' => $h => form => { %of, decision => 'approve' } )->status_is(302);
+        my $to = Mojo::URL->new( $admin->tx->res->headers->location );
+        ok $to->query->param('code'), 'the code goes';
+        is lc $to->host_port, $place, 'to that place' unless $place =~ / /;
+    }
+    # One that is in the database from before such an address was refused.
+    my $old = Registry::DAO::OAuthClient->create( $db, { client_name => 'Claude', redirect_uris => ['https://evil.example\\.claude.ai/cb'] } );
+    $admin->get_ok( '/oauth/authorize?' . query( %params, client_id => $old->id, redirect_uri => 'https://evil.example\\.claude.ai/cb' ) => $h )
+      ->status_is(400)->header_is( Location => undef );
+};
+
 subtest 'the scopes a person is asked for' => sub {
     my $figures = 'Read your programs, classes, sessions and schedule';
     my $money   = 'Read your revenue, refunds, money owed and prices';
@@ -219,7 +247,7 @@ subtest 'the scopes a person is asked for' => sub {
     is scalar( grep { $_ eq $money } @$staff ), 0, 'and not for money';
 
     my $before = codes();
-    for my $scope ( 'registry:pages registry:write', 'registry:everything', 'REGISTRY:READ', "registry:read\tregistry:pages", 'registry:read,registry:pages' ) {
+    for my $scope ( 'registry:pages registry:delete', 'registry:everything', 'REGISTRY:READ', "registry:read\tregistry:pages", 'registry:read,registry:pages' ) {
         $admin->get_ok( '/oauth/authorize?' . query( %params, scope => $scope ) => $h );
         redirect_is( $admin, qr{^\Q$cb\E\?error=invalid_scope&state=xyz\z}, "a scope that is unknown: $scope" );
         $admin->post_ok( '/oauth/authorize' => $h => form => { %params, scope => $scope, decision => 'approve' } );
@@ -227,6 +255,149 @@ subtest 'the scopes a person is asked for' => sub {
     }
     is codes(), $before, 'no code';
     is_deeply( Registry::MCP::Scopes->granted( \@both, { role => $_ } ), [], 'nobody else is given any: ' . ( $_ // 'no role' ) ) for 'parent', 'student', undef;
+};
+
+# What the consent page and its answer have to do with making changes.
+my @reading  = qw( registry:pages registry:read );
+my @all      = ( @reading, 'registry:write' );
+my $nothing  = 'It cannot change anything in Registry.';
+my $changes  = 'It can set up programs, classes, sessions, locations and offers in your name, and publish them. It cannot take payments, make refunds, add people or accept terms.';
+sub consent_page ( $t, %asked ) { $t->get_ok( '/oauth/authorize?' . query( %params, %asked ) => $h )->status_is(200)->tx->res->dom }
+sub words_of ($dom) { $dom->all_text =~ s/\s+/ /gr =~ s/\A | \z//gr }
+
+# The scopes of the code that $t gets with these answers.
+sub approved ( $t, %form ) {
+    $t->post_ok( '/oauth/authorize' => $h => form => { %params, %form, decision => 'approve' } )->status_is(302)
+      ->header_like( Location => qr/[?]code=roc_/ );
+    return $db->query('SELECT scopes FROM oauth_authorization_codes ORDER BY created_at DESC LIMIT 1')->hash->{scopes};
+}
+
+subtest 'an admin chooses between reading and making changes' => sub {
+    # What is asked, whether there is a choice, and what is given with writing chosen and without.
+    for my $of (
+        [ undef,                                          0, ['registry:read'], ['registry:read'] ],
+        [ 'registry:read',                                0, ['registry:read'], ['registry:read'] ],
+        [ 'registry:pages',                               0, \@reading,         \@reading ],
+        [ "@reading",                                     0, \@reading,         \@reading ],
+        [ 'registry:write',                               1, \@all,             \@reading ],
+        [ 'registry:write registry:write',                1, \@all,             \@reading ],
+        [ 'registry:write registry:read',                 1, \@all,             \@reading ],
+        [ 'registry:write registry:pages',                1, \@all,             \@reading ],
+        [ "@all",                                         1, \@all,             \@reading ],
+        [ 'registry:write registry:read registry:pages',  1, \@all,             \@reading ],
+    ) {
+        my ( $scope, $has_choice, $with, $without ) = @$of;
+        my %asked = defined $scope ? ( scope => $scope ) : ();
+        my $what  = $scope // 'no scope';
+        my $dom   = consent_page( $admin, %asked );
+        is_deeply $dom->find('input[type=radio]')->map( sub { "$_->{name}=$_->{value}" } )->to_array,
+          $has_choice ? [ 'access=read', 'access=write' ] : [], "$what: " . ( $has_choice ? 'the two answers' : 'no choice' );
+        is_deeply approved( $admin, %asked, access => 'write' ), $with, 'given when making changes is chosen';
+        is_deeply approved( $admin, %asked, access => 'read' ), $without, 'when reading is';
+        is_deeply approved( $admin, %asked ), $without, 'and when nothing is';
+    }
+
+    # A word that is neither is reading.
+    is_deeply approved( $admin, scope => "@all", access => $_ ), \@reading, "reading: '$_'"
+      for '', 'WRITE', 'write ', ' write', "write\n", 'writes', 'read write', 'registry:write', '1', 'on';
+
+    # Nothing is chosen beforehand, whatever the app adds to the address and whatever was answered before.
+    for my $more ( '', '&access=write', '&access=read' ) {
+        my $dom = $admin->get_ok( '/oauth/authorize?' . query( %params, scope => "@all" ) . $more => $h )->status_is(200)->tx->res->dom;
+        my $form = $dom->at('form[action="/oauth/authorize"]');
+        is $form->find('input[type=radio]')->size, 2, "two answers: '$more'";
+        is $form->find('input[type=radio][checked]')->size, 0, 'and neither is chosen';
+        is $form->find('input[type=radio][required]')->size, 2, 'a browser asks for one of them';
+        is $form->find('input[type=hidden][name=access]')->size, 0, 'and the page holds no answer of its own';
+        is $form->attr('autocomplete'), 'off', 'nor does the browser put back an earlier one';
+        ok $form->at('button[value=deny][formnovalidate]'), 'but whoever says no need not choose';
+    }
+
+    # An answer in the address is none, and one that is given twice is refused, in either order.
+    $admin->post_ok( '/oauth/authorize?access=write' => $h => form => { %params, scope => "@all", decision => 'approve' } )->status_is(302);
+    is_deeply $db->query('SELECT scopes FROM oauth_authorization_codes ORDER BY created_at DESC LIMIT 1')->hash->{scopes}, \@reading, 'an answer in the address does not count';
+    my $before = codes();
+    for my $twice ( [qw( read write )], [qw( write read )], [qw( write write )] ) {
+        $admin->post_ok( '/oauth/authorize' => $h => form => { %params, scope => "@all", access => $twice, decision => 'approve' } );
+        redirect_is( $admin, qr{^\Q$cb\E\?error=invalid_request&state=xyz\z}, "refused: @$twice" );
+    }
+    $admin->post_ok( '/oauth/authorize' => $h => form => { %params, scope => "@all", access => 'write', decision => 'deny' } );
+    redirect_is( $admin, qr{error=access_denied}, 'no is no, whatever was chosen' );
+    is codes(), $before, 'and there is no code';
+};
+
+subtest 'staff are not asked and cannot take it' => sub {
+    for my $who (qw( staff finance_staff )) {
+        my $t = as( $p->{$who} );
+        for my $scope ( "@all", 'registry:write' ) {
+            my $dom = consent_page( $t, scope => $scope );
+            is $dom->find('input[type=radio]')->size, 0, "$who, $scope: no choice";
+            is $dom->find('.card li')->grep( sub { $_->text =~ /\ARead / } )->size, $dom->find('.card li')->size, 'and all that it says is of reading';
+            is_deeply approved( $t, scope => $scope, access => 'write' ), \@reading, 'an answer made by hand gives reading';
+            is_deeply approved( $t, scope => $scope ), \@reading, 'as no answer does';
+        }
+    }
+
+    # The page was open while the role changed: the role at the time of the answer counts.
+    my $changing = Registry::DAO::User->create( $dao->db, { username => 'changing', name => 'Changing', user_type => 'staff', email => 'changing@connector.test' } );
+    join_tenant( $dao->db, $changing, 'admin', 'sacp' );
+    $dao->db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', 'sacp', $changing->id );
+    my $t    = as($changing);
+    my $role = sub ($to) { $dao->db->query( 'UPDATE registry.tenant_users SET role = ? WHERE tenant_id = ? AND user_id = ?', $to, $p->{tenant}->id, $changing->id ) };
+    is consent_page( $t, scope => "@all" )->find('input[type=radio]')->size, 2, 'an admin has the choice';
+    $role->('staff');
+    is_deeply approved( $t, scope => "@all", access => 'write' ), \@reading, 'whoever is staff by the time they answer gives reading';
+    is consent_page( $t, scope => "@all" )->find('input[type=radio]')->size, 0, 'and has no choice any more';
+    $role->('admin');
+    is_deeply approved( $t, scope => "@all" ), \@reading, 'the page of a member of the staff gives reading, also when they are an admin by then';
+};
+
+subtest 'the page says what the app can do' => sub {
+    my $count = sub ( $dom, $sentence ) { scalar( () = words_of($dom) =~ /\Q$sentence\E/g ) };
+
+    my $dom = consent_page( $admin, scope => "@all" );
+    is_deeply [ map { words_of($_) } $dom->find('label:has(input[type=radio])')->each ],
+      [ "Only read $nothing", "Read and make changes $changes" ], 'each answer says what comes of it';
+    is $count->( $dom, $nothing ), 1, 'that it cannot change anything is said of reading alone';
+    ok $dom->at('fieldset > legend'), 'the two answers have a question';
+
+    for my $of ( [ $admin, "@reading" ], [ $admin, 'registry:read' ], [ as( $p->{staff} ), "@all" ], [ as( $p->{staff} ), 'registry:write' ] ) {
+        my ( $t, $scope ) = @$of;
+        my $read = consent_page( $t, scope => $scope );
+        is $count->( $read, $nothing ), 1, "$scope: it cannot change anything";
+        is $count->( $read, 'make changes' ) + $count->( $read, 'It can set up' ), 0, 'and nothing else is said';
+    }
+
+    # The list is of what both answers give, so an app that asks for writing alone is told of with figures and pages.
+    is_deeply consent_page( $admin, scope => $_ )->find('.card li')->map('text')->to_array,
+      [ Registry::MCP::Scopes->words( \@reading, 1 ) ], "what it reads: $_" for "@all", 'registry:write';
+};
+
+subtest 'the page says when an earlier connection can still make changes' => sub {
+    my $told    = 'An earlier connection of this app can still make changes. Disconnect it under Connected apps.';
+    my $connect = sub ( $access, $user = $p->{admin} ) { connected_client( Test::Registry::Mojo->new('Registry'), 'sacp.localhost', $user, "@all", $access ) };
+    my $says    = sub ( $t, %asked ) { scalar( words_of( consent_page( $t, scope => "@all", %asked ) ) =~ /\Q$told\E/ ) || 0 };
+    my $app     = sub (%meta) { ( client_id => Registry::DAO::OAuthClient->register( $db, { client_name => 'Claude', redirect_uris => [$cb], %meta } )->id ) };
+
+    $connect->('read');
+    is $says->($admin), 0, 'not of one that only reads';
+    my $c = $connect->('write');
+    is $says->( $admin, client_id => $c->{client_id} ), 1, 'of one of the same app';
+    is $says->( $admin, client_id => $c->{client_id}, scope => 'registry:read' ), 1, 'also when it asks for reading alone';
+    is $says->( $admin, $app->() ), 1, 'and when the app has registered again';
+    is consent_page( $admin, client_id => $c->{client_id} )->at('.alert a')->{href}, '/admin/connections', 'with the way there';
+
+    my $elsewhere = 'https://evil.example/cb';
+    is $says->( $admin, $app->( redirect_uris => [$elsewhere] ), redirect_uri => $elsewhere ), 0, 'not of another app with its name';
+    is $says->( $admin, $app->( client_name => 'Another' ) ), 0, 'nor of one with another name';
+    is $says->( as( $p->{finance_staff} ), client_id => $c->{client_id} ), 0, 'nor of another person\'s';
+
+    $dao->db->query( 'UPDATE registry.tenant_users SET role = ? WHERE tenant_id = ? AND user_id = ?', 'staff', $p->{tenant}->id, $p->{admin}->id );
+    is $says->( $admin, client_id => $c->{client_id} ), 0, 'nor while its owner is staff, when it cannot';
+    $dao->db->query( 'UPDATE registry.tenant_users SET role = ? WHERE tenant_id = ? AND user_id = ?', 'admin', $p->{tenant}->id, $p->{admin}->id );
+
+    Registry::DAO::OAuthToken->revoke_presented( $db, $c->{refresh_token}, $c->{client_id} );
+    is $says->( $admin, client_id => $c->{client_id} ), 0, 'nor once it is disconnected';
 };
 
 subtest 'a wrong resource is refused' => sub {

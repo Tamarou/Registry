@@ -6,14 +6,19 @@ use Object::Pad;
 
 class Registry::Controller::Connections :isa(Registry::Controller) {
     use Registry::DAO::OAuthToken;
-    use Registry::MCP::Scopes;    # for the template
+    use Registry::MCP::Scopes;
 
     method index {
-        my $me = $self->stash('current_user');
-        $self->render(
-            template => 'admin/connections/index',
-            grants   => Registry::DAO::OAuthToken->grants_for_user( $self->dao->db, $me->{id} ),
-        );
+        my $me     = $self->stash('current_user');
+        my $grants = Registry::DAO::OAuthToken->grants_for_user( $self->dao->db, $me->{id} );
+        # What each may do today: one that an admin let make changes cannot while they are staff.
+        my $who = { role => $self->tenant_role, write => 1 };
+        for my $g (@$grants) {
+            my $had_write = Registry::MCP::Scopes->has_write( $g->{scopes} );
+            $g->{scopes}       = Registry::MCP::Scopes->granted( $g->{scopes}, $who );
+            $g->{writes_again} = $had_write && !Registry::MCP::Scopes->has_write( $g->{scopes} );
+        }
+        $self->render( template => 'admin/connections/index', grants => $grants );
     }
 
     # POST /admin/connections/:grant_id/revoke

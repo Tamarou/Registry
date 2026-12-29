@@ -1,4 +1,4 @@
-%# ABOUTME: The consent screen for connecting an app (Claude) to a tenant, read-only.
+%# ABOUTME: The consent screen for connecting an app (Claude) to a tenant; an admin chooses whether it may make changes.
 %# ABOUTME: The client name is app-supplied, so it is escaped and labelled unverified; Approve and Deny post the same hidden fields.
 % layout 'app';
 % title 'Connect an app';
@@ -7,23 +7,52 @@
 <h1><%= title %></h1>
 
 <div class="card">
-    <p><strong data-test="consent-client"><%= $client->client_name %> (unverified: the name this app gave itself)</strong>
-       wants to connect to <strong data-test="consent-tenant"><%= $tenant->name %></strong>
-       as <%= $person->{name} %> (<%= $person->{email} %>).</p>
-    <p>It will be able to:</p>
-    <ul>
-        % for my $sentence (@$words) {
-        <li><%= $sentence %></li>
-        % }
-    </ul>
-    <p>It cannot change anything in Registry.</p>
-    <form method="POST" action="/oauth/authorize">
+    <div class="page-content">
+        <p><strong data-test="consent-client"><%= $client->client_name %> (unverified: the name this app gave itself)</strong>
+           wants to connect to <strong data-test="consent-tenant"><%= $tenant->name %></strong>
+           as <%= $person->{name} %> (<%= $person->{email} %>).</p>
+        <p>Your answer is sent to <strong data-test="consent-return"><%= $answers_go_to %></strong>.</p>
+        <p>It will be able to:</p>
+        <ul>
+            % for my $sentence (@$words) {
+            <li><%= $sentence %></li>
+            % }
+        </ul>
+    </div>
+    % my $only_reads = 'It cannot change anything in Registry.';
+    % if (!$has_choice) {
+    <p><%= $only_reads %></p>
+    % }
+    %# No answer is ever chosen beforehand: autocomplete="off" keeps a browser from putting back an earlier one.
+    <form method="POST" action="/oauth/authorize" autocomplete="off">
         % for my $f (@$fields) {
         <input type="hidden" name="<%= $f->[0] %>" value="<%= $f->[1] %>">
         % }
+        % if ($has_choice) {
+        <fieldset class="stack">
+            <legend>Choose what it may do</legend>
+            % for my $of (
+            %     [ read  => 'Only read', $only_reads ],
+            %     [ write => 'Read and make changes', 'It can set up programs, classes, sessions, locations and offers in your name, and publish them. It cannot take payments, make refunds, add people or accept terms.' ],
+            % ) {
+            <label class="choice-card">
+                <input type="radio" name="access" value="<%= $of->[0] %>" required>
+                <span class="choice-body">
+                    <strong><%= $of->[1] %></strong>
+                    <span class="item-meta"><%= $of->[2] %></span>
+                </span>
+            </label>
+            % }
+        </fieldset>
+        % }
+        % if ($has_earlier_writer) {
+        <div class="alert alert-warning">
+            <p>An earlier connection of this app can still make changes. Disconnect it under <a href="/admin/connections">Connected apps</a>.</p>
+        </div>
+        % }
         <div class="form-actions">
             <button type="submit" name="decision" value="approve" class="btn btn-primary">Approve</button>
-            <button type="submit" name="decision" value="deny" class="btn btn-secondary">Deny</button>
+            <button type="submit" name="decision" value="deny" class="btn btn-secondary" formnovalidate>Deny</button>
         </div>
     </form>
 </div>

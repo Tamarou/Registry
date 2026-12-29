@@ -7,9 +7,10 @@ use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
-use Test::Registry::Helpers qw( authenticate_as );
+use Test::Registry::Helpers qw( authenticate_as join_tenant );
 use Test::Registry::Connector qw( connector_tenant connected_client );
 use Registry::DAO::OAuthToken;
+use Registry::DAO::User;
 
 local $ENV{REGISTRY_BASE_DOMAINS}        = 'localhost';
 local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 1;
@@ -53,6 +54,25 @@ subtest 'each connection says what it reads' => sub {
     is_deeply $rows->(), ["Figures only Read-only $again"], 'one that was made before says how it would read pages';
     connected_client( Test::Registry::Mojo->new('Registry'), 'sacp.localhost', $p->{finance_staff}, 'registry:pages registry:read' );
     is_deeply $rows->(), [ 'Figures and pages Read-only', "Figures only Read-only $again" ], 'one that reads them does not';
+};
+
+subtest 'the list says which app can make changes' => sub {
+    my $all    = 'registry:pages registry:read registry:write';
+    my $person = Registry::DAO::User->create( $dao->db, { username => 'chooser', name => 'Chooser', user_type => 'staff', email => 'chooser@connector.test' } );
+    join_tenant( $dao->db, $person, 'admin', 'sacp' );
+    $dao->db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', 'sacp', $person->id );
+    my $role = sub ($to) { $dao->db->query( 'UPDATE registry.tenant_users SET role = ? WHERE tenant_id = ? AND user_id = ?', $to, $tid, $person->id ) };
+    my $rows = sub {
+        return as($person)->get_ok( '/admin/connections' => $h )->status_is(200)->tx->res->dom->find('.admin-table tbody tr')
+            ->map( sub { $_->at('td:nth-child(2)')->all_text =~ s/\s+/ /gr =~ s/\A | \z//gr } )->to_array;
+    };
+    connected_client( Test::Registry::Mojo->new('Registry'), 'sacp.localhost', $person, $all, $_ ) for qw( read write );
+    is_deeply $rows->(), [ 'Figures and pages Can make changes', 'Figures and pages Read-only' ], 'one can, and the other only reads';
+    $role->('staff');
+    is_deeply $rows->(), [ 'Figures and pages Read-only It can make changes again if you become an admin.', 'Figures and pages Read-only' ],
+      'neither can for a member of the staff, and it is said which could again';
+    $role->('admin');
+    is_deeply $rows->(), [ 'Figures and pages Can make changes', 'Figures and pages Read-only' ], 'and one can again for an admin';
 };
 
 subtest 'the dates of a connection stand under its name' => sub {

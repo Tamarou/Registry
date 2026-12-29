@@ -11,6 +11,7 @@ use MCP::Server::Transport::HTTP;
 use Mojo::URL;
 use Registry::Utility::BaseDomain qw( primary_base_domain );
 use Registry::DAO::Tenant;
+use Registry::MCP::Scopes;
 use Registry::MCP::Tools;
 use Registry::MCP::Workflows;
 
@@ -57,7 +58,8 @@ sub auth ($c) {
         'mcp.finances'  => Registry::DAO::Tenant->can_see_finances( $c->dao('registry')->db, $c->tenant, $user->{id} ) ? 1 : 0,
         'mcp.client_id' => $token->client_id,
     );
-    return { principal => $user->{id}, scopes => [ $token->scopes->@* ] };
+    # The token keeps the choice of an admin. Whether they still are one is asked on each call.
+    return { principal => $user->{id}, scopes => Registry::MCP::Scopes->granted( $token->scopes, { role => $user->{role}, write => 1 } ) };
 }
 
 # DNS-rebinding guard: claude.ai, the canonical origin and the request's own origin. No Origin passes in the SDK.

@@ -6,6 +6,7 @@ use Object::Pad;
 
 class Registry::DAO::OAuthClient :isa(Registry::DAO::Object) {
     use Mojo::URL;
+    use Socket qw( AF_INET6 inet_ntop inet_pton );
     use DateTime::Format::Pg;
 
     field $id :param :reader;
@@ -17,7 +18,26 @@ class Registry::DAO::OAuthClient :isa(Registry::DAO::Object) {
 
     my $UUID = qr/\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i;
 
+    # What takes no room or looks like a space: those that Unicode says to ignore, the blank pattern of Braille and a blank note.
+    my $UNSEEN = qr/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\x{2800}\x{1D159}]/;
+
     sub refuse ( $error, $sentence ) { Registry::DAO::OAuthClient::Refused->throw( $error, $sentence ) }
+
+    my $BYTE = qr/(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])/;
+
+    # The host to which a browser goes for $url, in small letters and with other alphabets as xn--, which is how the
+    # redirect writes them. It is undef for one that a browser may read otherwise than Mojo::URL does, or not at all: to a
+    # browser a backslash ends the host, and 0x7f.1 is 127.0.0.1.
+    sub _host_of ($url) {
+        my $host = lc( $url->ihost // '' );
+        if ( $host =~ /\A\[([0-9a-f:.]+)\]\z/ ) {
+            my $address = inet_pton( AF_INET6, $1 ) // return undef;
+            return '[' . inet_ntop( AF_INET6, $address ) . ']';
+        }
+        return undef unless $host =~ /\A[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.?\z/;
+        return undef if $host =~ /(?:\A|\.)(?:[0-9]+|0x[0-9a-f]*)\.?\z/ && $host !~ /\A$BYTE(?:\.$BYTE){3}\z/;
+        return $host;
+    }
 
     # https with a host, or http on a loopback host (RFC 8252), in every mode;
     # never userinfo or a fragment.
@@ -27,8 +47,7 @@ class Registry::DAO::OAuthClient :isa(Registry::DAO::Object) {
         return 0 if defined $url->userinfo || defined $url->fragment;
         my $port = $url->port;
         return 0 if defined $port && ( $port < 1 || $port > 65535 );
-        my $host = $url->host;
-        return 0 unless length( $host // '' );
+        my $host = _host_of($url) // return 0;
         return 1 if $url->protocol eq 'https';
         return $url->protocol eq 'http' && ( $host eq 'localhost' || $host eq '127.0.0.1' ) ? 1 : 0;
     }
@@ -40,8 +59,8 @@ class Registry::DAO::OAuthClient :isa(Registry::DAO::Object) {
         my $name = $meta->{client_name} // '';
         $name = '' if ref $name;
         $name = trim($name);
-        refuse( invalid_client_metadata => 'client_name must be 1 to 200 characters, without control characters.' )
-            if length $name < 1 || length $name > 200 || $name =~ /[\p{Cc}\p{Cf}]/;
+        refuse( invalid_client_metadata => 'client_name must be 1 to 200 characters that can be seen.' )
+            if length $name > 200 || $name =~ $UNSEEN || $name !~ /[\p{L}\p{N}\p{P}\p{S}]/;
 
         my $uris = $meta->{redirect_uris};
         refuse( invalid_redirect_uri => 'redirect_uris must list 1 to 10 URIs.' )
@@ -77,8 +96,28 @@ class Registry::DAO::OAuthClient :isa(Registry::DAO::Object) {
         return $class->find( $db, { id => $client_id } );
     }
 
+    # Judged again, because it may have been registered when less was refused.
     method allows_redirect ($uri) {
-        return defined $uri && grep { $_ eq $uri } @$redirect_uris;
+        return _trusted_redirect($uri) && grep { $_ eq $uri } @$redirect_uris;
+    }
+
+    # Where an answer to $uri, which is one that it may redirect to, is sent, in words for a person: the host, with its port
+    # when that is not the usual one. Everything on a loopback address is on the computer of whoever is reading.
+    method answers_go_to ($uri) {
+        my $url  = Mojo::URL->new($uri);
+        my $host = _host_of($url);
+        return 'an app on this computer' if $host =~ /\A(?:(?:.+\.)?localhost\.?|127\.[0-9.]+|\[::1\])\z/;
+        my $port = $url->port // 443;
+        return $port == 443 ? $host : "$host:" . ( $port + 0 );
+    }
+
+    # Whether $grant, one of OAuthToken->grants_for_user, is of the app that asks for an answer to $uri: of this client, or of
+    # one with its name whose answers go to the same place, because an app may register again each time it connects.
+    method has_grant ( $grant, $uri ) {
+        return 1 if $grant->{client_id} eq $id;
+        return 0 if $grant->{client_name} ne $client_name;
+        my $place = $self->answers_go_to($uri);
+        return ( grep { _trusted_redirect($_) && $self->answers_go_to($_) eq $place } $grant->{redirect_uris}->@* ) ? 1 : 0;
     }
 
     method as_registration () {
