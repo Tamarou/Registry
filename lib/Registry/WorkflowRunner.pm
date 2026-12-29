@@ -18,9 +18,15 @@ class Registry::WorkflowRunner :strict(params) {
     field $user           :param = undef;         # { id, username, name, email, user_type, role }
     field $started_by     :param = 'anonymous';
     field $remote_address :param = undef;
+    field %is_admitted;                           # ids of the runs that this person made here or may act on
 
     # An id that cannot be one names no run, and never reaches a query: there a hash would be an operator.
     my $RUN_ID = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
+
+    # A caller that never asked whose run it is dies, before anything is read or stored.
+    method _needs_admitted ($run) {
+        croak 'ask find_run or may_act_on first whether this person may act on the run' unless $is_admitted{ $run->id };
+    }
 
     # A slip of the caller dies: a name that $method does not know, and one it needs that is missing.
     my sub check_options ( $method, $given, $needed, $optional = [] ) {
@@ -44,7 +50,9 @@ class Registry::WorkflowRunner :strict(params) {
 
         # The person whose own right may admit the run; not the user_id column, which is a key into
         # this schema's users (see WorkflowRun->create).
-        return $workflow->new_run( $dao->db, { %$opt, started_by => $started_by, runner_user_id => $user ? $user->{id} : undef } );
+        my $run = $workflow->new_run( $dao->db, { %$opt, started_by => $started_by, runner_user_id => $user ? $user->{id} : undef } );
+        $is_admitted{ $run->id } = 1;
+        return $run;
     }
 
     # Processes the first step of a run that create_run made, with { sent => \%params, is_form => $bool }.
@@ -54,6 +62,7 @@ class Registry::WorkflowRunner :strict(params) {
     # over, and no job is queued.
     method begin ( $run, $opt ) {
         check_options( begin => $opt, [qw( sent is_form )] );
+        $self->_needs_admitted($run);
         croak 'begin is for a run that has not begun' if $run->latest_step( $dao->db );
         my $first = $run->workflow( $dao->db )->first_step( $dao->db );
         my $sent  = { $opt->{sent}->%* };
@@ -73,6 +82,7 @@ class Registry::WorkflowRunner :strict(params) {
     # Gives a Result or a promise of one, which is rejected with what the step died of. $answers stays as it is.
     method submit ( $run, $step, $answers, $opt = {} ) {
         check_options( submit => $opt, ['page'], ['is_return'] );
+        $self->_needs_admitted($run);
         my $is_return = $opt->{is_return} && $step && $step->can('handle_payment_callback');
         my $not_taken = $is_return ? undef : $self->_not_taken( $run, $step );
         return $self->_result( $run, 'stayed', {}, not_taken => $not_taken ) if $not_taken;
@@ -88,6 +98,7 @@ class Registry::WorkflowRunner :strict(params) {
     # there. "page" is as submit has it. Gives a Result.
     method revise ( $run, $at, $slug, $answers, $opt = {} ) {
         check_options( revise => $opt, ['page'] );
+        $self->_needs_admitted($run);
         my $db        = $dao->db;
         my $elsewhere = sub { $self->_result( $run, 'stayed', {}, not_taken => 'elsewhere' ) };
         return $elsewhere->() unless $at->can('revises') && grep { $_ eq $slug } $at->revises($run);
@@ -229,11 +240,11 @@ class Registry::WorkflowRunner :strict(params) {
 
         if (@owners) {
             my $me = $user ? $user->{id} : undef;
-            return 0 unless defined $me;
-            return !grep { $_ ne $me } @owners;
+            return $is_admitted{ $run->id } = 0 unless defined $me;
+            return $is_admitted{ $run->id } = !grep { $_ ne $me } @owners;
         }
 
-        return !!grep { $_ eq $run->id } @$session_runs;
+        return $is_admitted{ $run->id } = !!grep { $_ eq $run->id } @$session_runs;
     }
 
     # Request params are merged into a run's data verbatim, on every step, so

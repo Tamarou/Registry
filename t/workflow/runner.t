@@ -303,9 +303,15 @@ my sub started ( $slug, $runner = runner_of($ada), %opt ) {
     $runner->begin( $run, { sent => {}, is_form => 0 } );
     return $run;
 }
+# Ada's runner, which was asked whether this run is hers, as it is of each request.
+my sub for_ada ($run) {
+    my $runner = runner_of($ada);
+    $runner->may_act_on( $run, [ $run->id ] ) or die 'the run is not hers';
+    return $runner;
+}
 my sub answer ( $run, $slug, $answers, $opt = $NO_PAGE ) {
     my $step = $run->workflow($db)->get_step( $db, { slug => $slug } );
-    return runner_of($ada)->submit( $run, $step, $answers, $opt );
+    return for_ada($run)->submit( $run, $step, $answers, $opt );
 }
 
 # The kind of $result and the step where its run waits, which is so in the database too, and the kind is what the record says.
@@ -376,7 +382,7 @@ subtest 'each kind of result' => sub {
     $result = came_to( answer( started('entitlement-decision'), 'decide', { request_id => 'none' } ), 'refused', 'decide', 'a request that is not there' );
     is_deeply [ $result->errors ], ['Choose a request to decide'], 'what its page says';
     $run = at_two();
-    $result = came_to( runner_of($ada)->submit( $run, two_as('Gives'), { with => { stay => 1, step_outcome => 'refused' } }, $NO_PAGE ), 'refused', 'two', 'one that says only that it refuses' );
+    $result = came_to( for_ada($run)->submit( $run, two_as('Gives'), { with => { stay => 1, step_outcome => 'refused' } }, $NO_PAGE ), 'refused', 'two', 'one that says only that it refuses' );
     is_deeply [ $result->errors ], [], 'has no words for it but on its page';
 
     # A visitor who chooses to sign in.
@@ -406,7 +412,7 @@ subtest 'a finished run names the one that waits for it' => sub {
 
 subtest 'a promise gives a result and a rejected one rejects' => sub {
     my $run     = at_two();
-    my $promise = runner_of($ada)->submit( $run, two_as('Test::Registry::LateStep'), {}, $NO_PAGE );
+    my $promise = for_ada($run)->submit( $run, two_as('Test::Registry::LateStep'), {}, $NO_PAGE );
     isa_ok $promise, 'Mojo::Promise';
     came_to( settle($promise), 'moved', 'three', 'a step that answers later' );
     is stored($run)->{late}, 1, 'and its answer is kept';
@@ -414,19 +420,19 @@ subtest 'a promise gives a result and a rejected one rejects' => sub {
     # The run was moved on in the meantime: the answers are kept, and it is not taken back.
     $run = at_two();
     my $meanwhile = sub { my $other = Registry::DAO::WorkflowRun->find( $db, { id => $run->id } ); $other->process( $db, $_, {} ) for map { $OF_THREE->get_step( $db, { slug => $_ } ) } qw( two three ) };
-    my $result = settle( runner_of($ada)->submit( $run, two_as('Test::Registry::LateStep'), { meanwhile => $meanwhile }, $NO_PAGE ) );
+    my $result = settle( for_ada($run)->submit( $run, two_as('Test::Registry::LateStep'), { meanwhile => $meanwhile }, $NO_PAGE ) );
     is $result->kind, 'finished', 'one that somebody else finished meanwhile is finished';
 
     # Its steps were changed in the meantime, so that nothing follows the one it stands on, which is not the last.
     $run = at_two();
     my %id    = map { $_ => $OF_THREE->get_step( $db, { slug => $_ } )->id } qw( one two three );
     my $relay = sub ($after) { $db->update( 'workflow_steps', { depends_on => $id{$after} }, { id => $id{three} } ) };
-    $result = settle( runner_of($ada)->submit( $run, two_as('Test::Registry::LateStep'), { meanwhile => sub { $relay->('one') } }, $NO_PAGE ) );
+    $result = settle( for_ada($run)->submit( $run, two_as('Test::Registry::LateStep'), { meanwhile => sub { $relay->('one') } }, $NO_PAGE ) );
     is_deeply [ $result->kind, $result->step, $result->given ], [ 'moved', undef, {} ], 'one that no step follows waits at none, and is not finished';
     $relay->('two');
 
     $run     = at_two();
-    $promise = runner_of($ada)->submit( $run, two_as('Gives'), { rejects => 1, with => "the kiln is cold\n" }, $NO_PAGE );
+    $promise = for_ada($run)->submit( $run, two_as('Gives'), { rejects => 1, with => "the kiln is cold\n" }, $NO_PAGE );
     isa_ok $promise, 'Mojo::Promise';
     ok !eval { settle($promise); 1 }, 'one that is rejected rejects';
     is $@, "the kiln is cold\n", 'with what the step died of';
@@ -448,7 +454,7 @@ subtest 'submit and revise keep what the page did not show' => sub {
     ok !exists stored($run)->{_page_note}, 'and the note is not stored';
 
     my $at     = $run->next_step($db);
-    my $revise = sub ( $slug, $answers, $opt = { page => $PAGE } ) { return runner_of($ada)->revise( $run, $at, $slug, $answers, $opt ) };
+    my $revise = sub ( $slug, $answers, $opt = { page => $PAGE } ) { return for_ada($run)->revise( $run, $at, $slug, $answers, $opt ) };
     $sent = answers_with( note_of($run), name => 'Long Pier', city => 'Miami' );
     came_to( $revise->( 'location-details', $sent ), 'stayed', 'select-contact', 'the same form, sent again to change it' );
     is_deeply $kept->(), { city => 'Miami', unit => '4B', country => 'US' }, 'keeps them too';
@@ -498,6 +504,29 @@ subtest 'answers that the run does not wait for reach no step' => sub {
     $run = at_two();
     answer( $run, $_, {} ) for qw( two three );
     is refused_for( $run, 'two', { again => 1 }, 'elsewhere', 'an earlier form of a run whose last page says it is done' )->kind, 'finished', 'which it is';
+};
+
+subtest 'nothing is run for somebody whom nobody asked about' => sub {
+    my $runner = runner_of($ada);
+    my $run    = $runner->create_run($LOCATIONS);
+    $runner->begin( $run, { sent => {}, is_form => 0 } );
+    my ( $step, $before ) = ( $run->next_step($db), stored($run) );
+    my $dies = sub ( $what, $call ) { ok !eval { $call->(); 1 }, $what; like $@, qr/whether this person may act on the run/, 'and says what to ask' };
+
+    my $other = runner_of($ben);
+    ok !$other->may_act_on($run), 'it is not theirs';
+    for my $case ( [ $other, 'who may not' ], [ runner_of($ada), 'who may, and was not asked about' ], [ runner_of(), 'who is nobody' ] ) {
+        my ( $asker, $what ) = @$case;
+        $dies->( "submit by one $what", sub { $asker->submit( $run, $step, { name => 'Mole' }, { page => undef } ) } );
+        $dies->( "revise by one $what", sub { $asker->revise( $run, $step, 'list-or-create', {}, { page => undef } ) } );
+    }
+    my $new = run_with();
+    $dies->( 'begin of a run that another made', sub { $other->begin( $new, { sent => {}, is_form => 0 } ) } );
+    is_deeply stored($run), $before, 'and nothing is stored';
+
+    my $again = runner_of($ada);
+    ok $again->find_run( $LOCATIONS, $run->id ), 'once it is asked';
+    ok eval { $again->submit( $run, $step, {}, { page => undef } ); 1 }, 'it runs' or diag $@;
 };
 
 subtest 'a step that wants a retry queues one job' => sub {

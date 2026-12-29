@@ -480,6 +480,10 @@ its smaller methods, because the order of what they do matters:
 | `submit( $run, $step, \%answers, { page } )` | Gives the answers to the step, queues what has to follow, and passes over the steps that have nothing to ask |
 | `revise( $run, $at, $slug, \%answers, { page } )` | Answers an earlier step again, if the step `$at`, where the run waits, allows it |
 
+Two questions come first, and the caller asks them. **May this person run the workflow?** `may_start_workflow`, before
+`create_run` and before any call for a run: the runner cannot tell whether it was asked. **Is it their run?** `find_run`,
+or `may_act_on`: `begin`, `submit` and `revise` die for a run that this runner neither made nor admitted so.
+
 `page` is the theme's page that the form came from, or undef. It has to be given: without it, answers that the page does
 not show would be erased.
 
@@ -540,7 +544,7 @@ When a step dies, the job records on the run, under the server-owned key
 `__driver`, `{ step, attempt, error, at }`, and fails, and Minion retries it
 (queue it with `Registry::Job::ContinueWorkflowRun->enqueue`: ten attempts, and one job waiting per run). The last failed attempt also records
 `state => 'halted'`. A drive that ends without dying clears `__driver`. Clients
-cannot write `__driver`: the workflow controller strips it from every form.
+cannot write `__driver`: `Registry::WorkflowRunner` strips it from every form.
 
 **A half-finished run** is one parked at `latest_step_id` with
 `__driver.state = 'halted'`. Every step up to and including `latest_step_id` has
