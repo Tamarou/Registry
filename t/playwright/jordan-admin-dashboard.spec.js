@@ -1,6 +1,7 @@
 // ABOUTME: End-to-end browser test for Jordan's admin dashboard journey.
 // ABOUTME: Tests navigation, program overview, data export, and tool access.
 
+const { createHash } = require('crypto');
 const { test, expect } = require('./fixtures/base');
 const { captureScreens } = require('./fixtures/screens');
 const { openMenu, newTenant, seedTenant, loginToken, loginWithToken } = require('./journey_helpers');
@@ -115,5 +116,39 @@ test.describe('Jordan admin dashboard journey', () => {
     expect(csv.split('\n')[0], 'the CSV has the entitlement columns').toMatch(/"child","offer","paid_cents","session","state"/);
     expect(csv, 'and the seeded booking, paid in full').toContain(`${testData.child_name}`);
     expect(csv).toContain('"30000"');
+  });
+
+  test('Jordan disconnects an app on a phone', async ({ registryPage: page, testDB }, testInfo) => {
+    // The app connects as claude.ai does. The consent page is sent without the browser, which would follow it to claude.ai.
+    const callback = 'https://claude.ai/api/mcp/auth_callback';
+    const verifier = 'v'.repeat(43);
+    const app = await (await page.request.post('/oauth/register', { data: { client_name: 'Claude', redirect_uris: [callback] } })).json();
+
+    await loginWithToken(page, freshToken(testDB, testData.admin_id));
+    await page.goto('/oauth/authorize?' + new URLSearchParams({
+      response_type: 'code', client_id: app.client_id, redirect_uri: callback, code_challenge_method: 'S256',
+      code_challenge: createHash('sha256').update(verifier).digest('base64url'), scope: 'registry:pages registry:read',
+    }));
+    await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible();
+    const fields = await page.locator('form[action="/oauth/authorize"]').evaluate((form) => Object.fromEntries(new FormData(form)));
+    const approved = await page.request.post('/oauth/authorize', { form: { ...fields, decision: 'approve' }, maxRedirects: 0 });
+    const code = new URL(approved.headers().location).searchParams.get('code');
+    const bought = await page.request.post('/oauth/token', { form: {
+      grant_type: 'authorization_code', code, redirect_uri: callback,
+      client_id: app.client_id, code_verifier: verifier,
+    } });
+    expect(bought.status()).toBe(200);
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto('/admin/connections');
+    const row = page.locator('.admin-table tbody tr');
+    await expect(row).toContainText('Figures and pages');
+    await expect(row).toContainText(/Connected \d{4}-\d\d-\d\d,\s+never used/);
+    const button = row.getByRole('button', { name: 'Disconnect' });
+    await expect(button, 'the whole button is on the screen').toBeInViewport({ ratio: 1 });
+    await captureScreens(page, 'admin-connections/one-app', testInfo);
+    await button.click();
+    await expect(page.getByText('Claude is disconnected.')).toBeVisible();
+    await expect(row).toHaveCount(0);
   });
 });

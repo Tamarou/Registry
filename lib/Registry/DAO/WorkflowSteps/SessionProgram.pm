@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::SessionProgram :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'open';
     use Registry::DAO::Location;
     use Registry::DAO::Project;
     use Registry::DAO::Tenant;

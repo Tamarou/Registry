@@ -448,6 +448,9 @@ class Registry::Plugin::Pages :isa(Mojolicious::Plugin) {
             $requester //= $c->requester;
             return Mojo::ByteStream->new('') if $roles ne 'everyone' && !Registry::Guard::has_role( $dao->db, $requester, @$roles );
 
+            # For the connector a private one is not even asked for its data.
+            return $c->private_details( sub { } ) if $component->is_private && $c->stash('registry.for_connector');
+
             my $is_invented = $page->{is_example} && $roles ne 'everyone';
             my %options     = map { $_->{name} => $text_of->( @{ $_->{parts} } ) } @{ $node->{options} };
             my $heading     = $node->{heading} && $text_of->( @{ $node->{heading} } );

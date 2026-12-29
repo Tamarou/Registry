@@ -5,6 +5,7 @@ use 5.42.0;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::ProgramSetupOverview :isa(Registry::DAO::WorkflowStep) {
+use constant CONNECTOR => 'open';
 
 method process ($db, $form_data, $run = undef) {
     # Overview is read-only; all transitions happen via callcc links

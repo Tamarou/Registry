@@ -1,6 +1,6 @@
 ---
-description: A workflow to create new users
-name: User Creation
+description: See your staff and admins, and add a person.
+name: People
 slug: user-creation
 roles: [admin, staff]
 steps:

@@ -4,7 +4,7 @@ slug: registry-storefront
 # workflow with the public mark. t/security/workflow-roles-cover-every-workflow.t
 # enforces that every workflow declares roles or this mark.
 public: true
-description: Public-facing landing page for the platform itself, leading into tenant onboarding
+description: See the public front page of Registry, from which a new tenant signs up.
 first_step: landing
 steps:
   - slug: landing

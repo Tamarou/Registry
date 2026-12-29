@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::CreateResource :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'open';
     use Registry::DAO::Offer;
     use Registry::DAO::Project;
     use Registry::DAO::Resource;

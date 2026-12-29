@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::UsePolicy :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'open';
     use Registry::DAO::Offer;
 
     my $UUID = qr/\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z/i;

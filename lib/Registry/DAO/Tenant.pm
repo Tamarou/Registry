@@ -795,9 +795,8 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
 
             $row->{plan_name} = $terms->{ $row->{slug} }{terms}{name};
             if ( my $err = $terms->{ $row->{slug} }{error} ) {
-                $err =~ s/\s+/ /g;
-                $row->{terms_error} = $err =~ s/ \z//r;
-                push @problems, "platform terms are unreadable: $err";
+                @$row{qw( terms_error terms_failure )} = _terms_told($err);
+                push @problems, "platform terms are unreadable: $row->{terms_error}";
             }
 
             unless ( $row->{schema_present} ) {
@@ -828,8 +827,8 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             if ( my $err = $@ ) {
                 # A schema that exists with its tables missing: worse than
                 # absent, because every sweep and every page assumes otherwise.
-                $err =~ s/\s+/ /g;
-                push @problems, "schema is incomplete: $err";
+                $row->{schema_failure} = $err =~ s/\s+/ /gr;
+                push @problems, 'schema is incomplete: some of its tables are missing or cannot be read';
                 $row->{problems} = \@problems;
                 $row->{healthy}  = 0;
                 next;
@@ -846,6 +845,12 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
         }
 
         return $rows;
+    }
+
+    # What a page says of terms that cannot be read, for which platform_terms_for_tenants gave $error, and the whole of it
+    # on one line, for the log.
+    sub _terms_told ($error) {
+        return ( Registry::PriceOps::PlatformTerms::error_in_words($error), $error =~ s/\s+/ /gr =~ s/ \z//r );
     }
 
     # What the platform has actually earned, per tenant and in total.
@@ -896,8 +901,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
                 @{$row}{qw( plan_name rate_pct )} = ( $t->{name}, Registry::PriceOps::RevenueShare::fraction_percent( $t->{fraction} ) );
             }
             else {
-                ( $row->{terms_error} = $terms->{ $row->{slug} }{error} ) =~ s/\s+/ /g;
-                $row->{terms_error} =~ s/ \z//;
+                @$row{qw( terms_error terms_failure )} = _terms_told( $terms->{ $row->{slug} }{error} );
             }
 
             # A tenant with no schema has no payments table to read. That is a

@@ -2,7 +2,7 @@
 # ABOUTME: A platform-admin page: served to admins of the platform tenant; never copied to a tenant.
 
 name: Runbook
-description: Payments with money owed back to families, and shares awaiting a decision
+description: See the payments of which money is owed back to families, and the shares that wait for a decision.
 slug: platform-runbook
 roles: [admin]
 steps:

@@ -1,6 +1,7 @@
 % if ( ( stash('not_loaded') // {} )->{'recent notifications'} ) {
     %= include 'admin-dashboard/_not_loaded'
 % } elsif (@$notifications) {
+    %= private_details begin
     <div class="item-list">
         % for my $notification (@$notifications) {
             <div class="item-card">
@@ -60,6 +61,7 @@
             </div>
         % }
     </div>
+    % end
 % } else {
     <div class="empty-state">
         <svg class="empty-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">

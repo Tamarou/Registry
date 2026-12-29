@@ -1,8 +1,8 @@
 # ABOUTME: The platform settings screen as a one-step page workflow: GET /platform-settings is the page; a change posts to its own route.
 # ABOUTME: A platform-admin page: served to admins of the platform tenant; never copied to a tenant.
 
-name: Platform settings
-description: Every platform setting, its value and what applies when it is not set
+name: Settings
+description: See and change the settings of the platform.
 slug: platform-settings
 roles: [admin]
 steps:

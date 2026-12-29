@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::PayChangeDifference :isa(Registry::DAO::WorkflowSteps::OneTimePayment) {
+    use constant CONNECTOR => 'people';
     use Registry::DAO::Entitlement;
     use Registry::DAO::EntitlementRequest;
     use Registry::PriceOps::Hold;

@@ -3,6 +3,7 @@ use 5.42.0;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::ChooseLocations :isa(Registry::DAO::WorkflowStep) {
+use constant CONNECTOR => 'open';
 
 use Registry::DAO::Location;
 

@@ -16,6 +16,7 @@
             </thead>
             <tbody>
                 % for my $request (@queue) {
+                    %= private_details begin
                     <tr data-request-id="<%= $request->{id} %>">
                         <td><span class="badge"><%= ucfirst $request->{kind} %></span></td>
                         <td><%= $request->{child_name} // 'the child' %></td>
@@ -28,6 +29,7 @@
                             % }
                         </td>
                     </tr>
+                    % end
                 % }
             </tbody>
         </table>

@@ -532,6 +532,7 @@ Thank you for contributing to Registry! Your help makes this project better for 
 - [Contributing guides](docs/contributing) — coding conventions and development workflow
 - [Guides](docs/guides) — how-to guides for common tasks
 - [Running in-studio bookings](docs/guides/in-studio-bookings.md) — the guide for a studio's admins and front-desk staff
+- [Asking Claude about your programs](docs/guides/claude-connector.md) — for a tenant's admins: connecting claude.ai, what it can read and what it leaves out
 - [How tenants gain and run workflows](docs/guides/workflow-entitlements.md) — run rights, why a workflow URL answers 403, and the divergence report
 - [Architecture](docs/architecture) — system design and component descriptions
 - [Reference](docs/reference) — reference documentation

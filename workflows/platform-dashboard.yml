@@ -2,7 +2,7 @@
 # ABOUTME: A platform-admin page, never copied to a tenant; its menu lists the platform pages, each shown only if the run gate admits it.
 
 name: Platform dashboard
-description: The platform admin's home, with the platform's pages and panels
+description: Start here to reach the pages of the platform.
 slug: platform-dashboard
 roles: [admin]
 steps:

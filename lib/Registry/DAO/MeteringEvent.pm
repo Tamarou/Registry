@@ -87,23 +87,36 @@ class Registry::DAO::MeteringEvent :isa(Registry::DAO::Object) {
     # grants resource $resource_name, or undef. With several, the user's first, then those
     # whose version carries $meter_key, then the earliest in effect, then by id.
     sub entitlements_for ( $class, $db, $holder, $resource_name, $meter_key = undef, %opt ) {
+        $holder = { tenant_id => $holder } unless ref $holder eq 'HASH';
+        return map { $_->{entitlement} } $class->rights_to( $db, $holder, [$resource_name], $meter_key, %opt )->{$resource_name}->@*;
+    }
+
+    # What entitlements_for gives for each of @$resource_names, asked in one query: { name => [ { entitlement, audience,
+    # has_allowance } ] }, with a list for each name. audience is what run_audience says, and without has_allowance
+    # remaining has nothing to count.
+    sub rights_to ( $class, $db, $holder, $resource_names, $meter_key = undef, %opt ) {
         $db = $db->db if $db isa Registry::DAO;
         my $site = $class->_site( $db, %opt );
-        $holder = { tenant_id => $holder } unless ref $holder eq 'HASH';
         my $in_effect = Registry::DAO::Entitlement->in_effect_sql( 'e', q{tstzrange(now(), now(), '[]')} );
-        my @rows = $db->query( <<~"SQL", @$holder{qw( tenant_id user_id )}, $resource_name, $meter_key )->expand->hashes->each;
-            SELECT e.* FROM $site.entitlements e
+        my %rights    = map { $_ => [] } @$resource_names;
+        for my $row ( $db->query( <<~"SQL", @$holder{qw( tenant_id user_id )}, $resource_names, $meter_key )->expand->hashes->each ) {
+            SELECT e.*, r.name AS to_resource, v.policies->'run_audience' AS to_audience,
+                   coalesce(v.policies->'allowances' @> jsonb_build_array(jsonb_build_object('resource', r.name)), false) AS to_allowance
+              FROM $site.entitlements e
               JOIN $site.offer_versions v ON v.id = e.offer_version_id
               JOIN $site.resources r      ON r.id = v.resource_id
                   OR r.id IN (SELECT s.resource_id FROM $site.offer_version_resources s
                                WHERE s.offer_version_id = v.id)
-             WHERE (e.holder_tenant_id = ?::uuid OR e.holder_user_id = ?::uuid) AND r.name = ? AND $in_effect
+             WHERE (e.holder_tenant_id = ?::uuid OR e.holder_user_id = ?::uuid) AND r.name = ANY(?::text[]) AND $in_effect
              ORDER BY (e.holder_user_id IS NOT NULL) DESC,
                       EXISTS (SELECT 1 FROM $site.offer_version_meters m
                                WHERE m.offer_version_id = v.id AND m.meter_key = ?) DESC,
                       lower(e.in_effect), e.id
             SQL
-        return map { Registry::DAO::Entitlement->new( $_->%* ) } @rows;
+            my ( $name, $audience, $has_allowance ) = delete $row->@{qw( to_resource to_audience to_allowance )};
+            push $rights{$name}->@*, { entitlement => Registry::DAO::Entitlement->new(%$row), audience => $audience, has_allowance => $has_allowance };
+        }
+        return \%rights;
     }
 
     # The first of entitlements_for, or undef.

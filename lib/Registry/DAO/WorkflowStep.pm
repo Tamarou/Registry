@@ -37,6 +37,19 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
     # The names that a link to the workflow may give its first step, such as the booking that "Transfer" is about.
     # Whoever follows a link may not know what is in it, so a step lists only what changes nothing but its own run.
     method link_may_carry () { return }
+
+    # What this step is to the Claude connector: 'open', or why it is closed ('money', 'access',
+    # 'agreement', 'people' or 'not yet'; docs/architecture/workflows.md). Each step class states its own.
+    use constant CONNECTOR => 'not yet';
+
+    # The reason the connector may not take this step, or undef when it may. Only what the class itself
+    # states counts: one that extends an open class has not been judged by that. The plain base class
+    # cannot say what a step of it is for, so Registry::MCP::Stops does.
+    method connector_stop ( $db, $run = undef ) {
+        my $stated = do { no strict 'refs'; defined &{ ref($self) . '::CONNECTOR' } };
+        my $says   = $stated && $self->CONNECTOR || 'not yet';    # also when it states nothing or ''
+        return $says eq 'open' ? undef : $says;
+    }
     
     # Which run the address of the workflow goes on with, given the names of the link: the one that the browser
     # has ($run, or undef). The first step is asked, and may give another, or undef for a new one.
@@ -106,24 +119,28 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
             my $data =
               $db->select( $class->table, '*', $filter, $order )->expand->hash;
             return unless $data;
-
-            # The class column names code, and a stored row is not trusted:
-            # it may predate the creation-time check or have been written
-            # around the DAO. Check it against the allowlist before loading
-            # anything, load it without a string eval (a string eval ran the
-            # column as Perl), and refuse a class that is not a step before
-            # its constructor runs.
-            my $step_class = $data->{class};
-            Registry::DAO::WorkflowStep->refuse_unless_allowed($step_class);
-            require_module($step_class);
-            confess "$step_class is not a workflow step"
-              unless $step_class->isa('Registry::DAO::WorkflowStep');
-
-            return $step_class->new( $data->%* );
+            return $class->from_row($data);
         }
         catch ($e) {
             confess $e;
         }
+    }
+
+    # The step of a stored row, as an object of the class that the row names.
+    sub from_row ( $, $row ) {
+        # The class column names code, and a stored row is not trusted:
+        # it may predate the creation-time check or have been written
+        # around the DAO. Check it against the allowlist before loading
+        # anything, load it without a string eval (a string eval ran the
+        # column as Perl), and refuse a class that is not a step before
+        # its constructor runs.
+        my $step_class = $row->{class};
+        Registry::DAO::WorkflowStep->refuse_unless_allowed($step_class);
+        require_module($step_class);
+        confess "$step_class is not a workflow step"
+          unless $step_class->isa('Registry::DAO::WorkflowStep');
+
+        return $step_class->new( $row->%* );
     }
 
     sub create ( $class, $db, $data ) {

@@ -84,6 +84,12 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         return $run;
     }
 
+    # A run of $workflow with this data that is in no table, for a page that is only read. Its id is that of no row, so
+    # update_data croaks.
+    sub unsaved ( $class, $workflow, $data = {} ) {
+        return $class->new( id => '00000000-0000-0000-0000-000000000000', workflow_id => $workflow->id, data => $data, created_at => undef );
+    }
+
     method id()   { $id }
     method data() { 
         # Handle JSON parsing - data might be a JSON string from database

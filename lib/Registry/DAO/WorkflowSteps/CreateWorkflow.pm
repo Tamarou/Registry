@@ -3,6 +3,7 @@ use 5.42.0;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::CreateWorkflow :isa(Registry::DAO::WorkflowStep) {
+use constant CONNECTOR => 'not yet';
 
 use Registry::DAO::Workflow;
 use Registry::DAO::Tenant;

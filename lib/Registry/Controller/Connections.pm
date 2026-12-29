@@ -6,6 +6,7 @@ use Object::Pad;
 
 class Registry::Controller::Connections :isa(Registry::Controller) {
     use Registry::DAO::OAuthToken;
+    use Registry::MCP::Scopes;    # for the template
 
     method index {
         my $me = $self->stash('current_user');

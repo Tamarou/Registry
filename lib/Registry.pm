@@ -7,7 +7,6 @@ use Registry::Utility::BaseDomain ();
 use Registry::Utility::ReturnTo ();
 use Registry::Middleware::RateLimit;
 use Registry::Terms;
-use Registry::MCP;
 use Registry::Controller::PagePreview;
 use Registry::PageReader;
 use Registry::Job::AttendanceCheck;
@@ -486,10 +485,26 @@ class Registry :isa(Mojolicious) {
                 $tenant = $c->tenant($tenant);
 
                 # Create new DAO for this tenant (no caching as per user preference)
-                return Registry::DAO->new(
-                    url => $ENV{DB_URL},
-                    schema => $tenant
-                );
+                my $new = sub { Registry::DAO->new( url => $ENV{DB_URL}, schema => $tenant ) };
+                return $new->() if !$c->stash('registry.for_connector');
+
+                # While a page is written for the connector, nothing can be stored. One handle, which only reads, serves
+                # the whole page.
+                return $c->stash->{'registry.reading'}{$tenant} //= do {
+                    my $dao = $new->();
+                    $dao->read_only;
+                    $dao;
+                };
+            }
+        );
+
+        # Holds what a template shows of a child, a family or a payer: <%= private_details begin %> ... <% end %>. In a
+        # page for the Claude connector the block is not run, and an empty element that is marked stands in its place, so
+        # nothing private is read or written whatever the HTML around it is like. Only Registry::Controller::Connector
+        # sets what tells that, for as long as it writes the page. No parameter becomes a name with a dot in the stash.
+        $self->helper(
+            private_details => sub ( $c, $block ) {
+                return $c->stash('registry.for_connector') ? Mojo::ByteStream->new('<span data-private></span>') : $block->();
             }
         );
 
@@ -1170,26 +1185,46 @@ class Registry :isa(Mojolicious) {
             }
         );
 
-        # The holding and the run right of may_start_workflow, as its answer, for $requester or, when
-        # undef, the signed-in user.
-        my $may_run_here = sub ( $c, $workflow, $requester = undef ) {
-            my $answer = eval {
-                my $registry = $c->dao('registry')->db;
-                my $tenant   = Registry::DAO::Tenant->find( $registry, { slug => $c->tenant } )
+        # The holding and the run right of may_start_workflows for each of @$workflows, { slug => its answer }, for $requester
+        # or, when undef, the signed-in user. An error refuses: when all were asked at once, each is then asked by itself,
+        # so that it refuses only its own.
+        my $may_run_here = sub ( $c, $workflows, $requester = undef ) {
+            my $ask = sub (@asked) {
+                my $registry = $c->dao('registry');    # held, as $dao is: a handle is of its DAO
+                my $tenant   = Registry::DAO::Tenant->find( $registry->db, { slug => $c->tenant } )
                     or die "no tenant '@{[ $c->tenant // '' ]}'\n";
-                my $held = $workflow->requires_holding;
-                return [ 0, 'holding' ] if defined $held && !Registry::DAO::Tenant->holds( $registry, $tenant->id, $held );
-                my $user = $requester ? $requester->{user} : $c->stash('current_user');
-                my ( $right, $why ) = Registry::DAO::Workflow->can_run( $c->dao->db, $workflow, {
+                my ( %answer, %holds, @able );
+                for my $workflow (@asked) {
+                    my $held = $workflow->requires_holding;
+                    if ( defined $held && !( $holds{$held} //= Registry::DAO::Tenant->holds( $registry->db, $tenant->id, $held ) ) ) {
+                        $answer{ $workflow->slug } = [ 0, 'holding' ];
+                    }
+                    else { push @able, $workflow }
+                }
+                return \%answer if !@able;
+                my $user  = $requester ? $requester->{user} : $c->stash('current_user');
+                my $dao   = $c->dao;
+                my $right = Registry::DAO::Workflow->can_run_each( $dao->db, \@able, {
                     tenant_id  => $tenant->id,
                     user_id    => ref $user ? $user->{id} : undef,
                     started_by => $c->started_by($requester),
                 } );
-                $right ? [1] : [ 0, $why // 'no_right' ];
+                for my $slug ( keys %$right ) {
+                    my ( $holds, $why ) = $right->{$slug}->@*;
+                    $answer{$slug} = $holds ? [1] : [ 0, $why // 'no_right' ];
+                }
+                return \%answer;
             };
-            return $answer if $answer;
-            $c->app->log->error("run entitlement lookup for '@{[ $workflow->slug ]}' failed: $@");
-            return [ 0, 'no_right' ];
+            my $all = @$workflows > 1 && eval { $ask->(@$workflows) };
+            return $all if $all;
+            my %answer;
+            for my $workflow (@$workflows) {
+                my $slug = $workflow->slug;
+                my $one  = eval { $ask->($workflow) };
+                $c->app->log->error("run entitlement lookup for '$slug' failed: $@") if !$one;
+                $answer{$slug} = $one ? $one->{$slug} : [ 0, 'no_right' ];
+            }
+            return \%answer;
         };
 
         # May this request start a run of $slug? The fresh-start decision, asked without rendering, so
@@ -1214,31 +1249,54 @@ class Registry :isa(Mojolicious) {
         # $requester (see the requester helper) asks for someone other than the signed-in user, in
         # this request's tenant: sign-in, before it stashes them. A requester for any other tenant is
         # refused as role.
+        #
+        # may_start_workflows asks of several, and gives { slug => [ what may_start_workflow gives in list context ] }. What
+        # they have in common is asked once, so that a list of all workflows costs about what one does.
         $self->helper(
-            may_start_workflow => sub ( $c, $slug, $requester = undef ) {
+            may_start_workflows => sub ( $c, $slugs, $requester = undef ) {
                 my $who = !$requester ? '' : join "\0", 'requester',
                     map { $_ // '' } ( ref $requester->{user} eq 'HASH' ? $requester->{user}{id} : undef ),
                     $requester->{role}, $requester->{tenant};
-                my $memo = $c->stash->{'registry.may_start_workflow'}{$who} //= {};
-                my $key  = $slug // '';
-                my $answer = $memo->{$key} //= do {
+                my $memo  = $c->stash->{'registry.may_start_workflow'}{$who} //= {};
+                my %asked = map { $_ // '' => 1 } @$slugs;
+                if ( my @new = sort grep { !$memo->{$_} } keys %asked ) {
                     my $asker     = $requester // $c->requester;
                     my $elsewhere = ( $asker->{tenant} // '' ) ne ( $c->tenant // '' );
-                    my $workflow  = length $key && Registry::DAO::Workflow->find_for_gate( $c->dao->db, $key );
-                    my $roles     = $workflow && $workflow->roles;
-                    my $run = !$workflow                                    ? [ 0, 'unknown' ]
-                      : $workflow->background( $c->dao->db )          ? [ 0, 'background' ]
-                      : !$workflow->public && !( $roles && @$roles )  ? [ 0, 'unknown' ]
-                      : $elsewhere                                    ? [ 0, 'role' ]
-                      : !$workflow->public && !Registry::Guard::has_role( $c->dao('registry')->db, $asker, @$roles )
-                                                                      ? [ 0, 'role' ]
-                      : $workflow->disabled_at                        ? [ 0, 'disabled' ]
-                      :                                                 $c->$may_run_here( $workflow, $requester );
-                    # Asked of a spent allowance too, which a run already started gets past.
-                    ( $run->[0] || $run->[1] eq 'allowance_spent' )
-                        && grep( { !$c->allows( $_, $asker ) } Registry::Guard::slug_authority($key) )
-                        ? [ 0, 'authority' ] : $run;
-                };
+                    my $dao       = $c->dao;    # held: a handle is of its DAO
+                    my @named     = grep { length } @new;
+                    my %workflow  = map { $_->slug => $_ } @named ? Registry::DAO::Workflow->find_for_gate( $dao->db, @named ) : ();
+                    my ( %run, @to_run );
+                    for my $key (@new) {
+                        my $workflow = $workflow{$key};
+                        my $roles    = $workflow && $workflow->roles;
+                        $run{$key} = !$workflow                             ? [ 0, 'unknown' ]
+                          : $workflow->background( $dao->db )             ? [ 0, 'background' ]
+                          : !$workflow->public && !( $roles && @$roles )  ? [ 0, 'unknown' ]
+                          : $elsewhere                                    ? [ 0, 'role' ]
+                          : !$workflow->public && !Registry::Guard::has_role( $dao->db, $asker, @$roles )
+                                                                          ? [ 0, 'role' ]
+                          : $workflow->disabled_at                        ? [ 0, 'disabled' ]
+                          :                                                 undef;
+                        push @to_run, $workflow if !$run{$key};
+                    }
+                    %run = ( %run, $c->$may_run_here( \@to_run, $requester )->%* ) if @to_run;
+
+                    # Asked of a spent allowance too, which a run already started gets past. Nothing is remembered before
+                    # this is known of all.
+                    my %passes;
+                    for my $key (@new) {
+                        next unless $run{$key}[0] || $run{$key}[1] eq 'allowance_spent';
+                        $run{$key} = [ 0, 'authority' ]
+                            if grep { !( $passes{$_} //= $c->allows( $_, $asker ) ? 1 : 0 ) } Registry::Guard::slug_authority($key);
+                    }
+                    $memo->@{@new} = @run{@new};
+                }
+                return { map { $_ => $memo->{$_} } keys %asked };
+            }
+        );
+        $self->helper(
+            may_start_workflow => sub ( $c, $slug, $requester = undef ) {
+                my $answer = $c->may_start_workflows( [$slug], $requester )->{ $slug // '' };
                 return wantarray ? @$answer : $answer->[0];
             }
         );
@@ -1825,7 +1883,7 @@ class Registry :isa(Mojolicious) {
         $r->get('/.well-known/oauth-protected-resource')->to('OAuth#protected_resource');
         $r->get('/.well-known/oauth-protected-resource/mcp')->to('OAuth#protected_resource');
         $r->get('/.well-known/oauth-authorization-server')->to('OAuth#authorization_server');
-        $r->any('/mcp')->to( cb => Registry::MCP->action );
+        $r->any('/mcp')->to('connector#serve');
         $r->post('/oauth/register')->to('OAuth#register');
         $r->post('/oauth/token')->to('OAuth#token');
         $r->post('/oauth/revoke')->to('OAuth#revoke');

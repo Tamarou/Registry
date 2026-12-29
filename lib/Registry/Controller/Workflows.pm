@@ -64,8 +64,7 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
 
         # Backwards compatibility: if a {workflow}/index template exists,
         # use the old rendering path (no auto-run).
-        my $index_template = $workflow_slug . '/index';
-        if ($self->app->renderer->template_path({ template => $index_template, format => 'html', handler => 'ep' })) {
+        if ( Registry::WorkflowScreen::has_landing( $self, $workflow_slug ) ) {
             my $page = Registry::WorkflowScreen::of_landing( $self, $workflow, scalar $workflow->first_step( $dao->db ) );
             return $page isa Registry::Refusal ? $self->render_forbidden : $self->render(%$page);
         }

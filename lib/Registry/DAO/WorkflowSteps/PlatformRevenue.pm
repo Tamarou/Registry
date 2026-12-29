@@ -6,14 +6,15 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::PlatformRevenue :isa(Registry::DAO::WorkflowSteps::PlatformPage) {
+    use constant CONNECTOR => 'open';
     use Registry::DAO::Tenant;
 
     use constant AUTHORITY => 'operator';
 
     sub page_data ( $class, $db, %opt ) {
         my $revenue = Registry::DAO::Tenant->platform_revenue($db);
-        $opt{log}->warn("Platform terms unreadable for tenant $_->{slug}: $_->{terms_error}")
-          for grep { $_->{terms_error} && $opt{log} } @{ $revenue->{tenants} };
+        $opt{log}->warn("Platform terms unreadable for tenant $_->{slug}: $_->{terms_failure}")
+          for grep { $_->{terms_failure} && $opt{log} } @{ $revenue->{tenants} };
         return { revenue => $revenue };
     }
 }

@@ -315,4 +315,35 @@ subtest 'an allowance says per holder or per entitlement' => sub {
     }
 };
 
+subtest 'many are asked at once, each answered as alone' => sub {
+    my ( $t, $tdb ) = studio();
+    my %of;
+    $of{$_} = workflow( $tdb, "many-$_", 'registry' ) for qw( free spent unspent staff parent hers off none nosite );
+    $of{own} = workflow( $tdb, 'many-own', $t->slug );
+    Registry::DAO::Workflow->grant_own_run_right( $tdb, $t, $of{own} );
+    hold( $db, version( $db, 'many-free' ), holder_tenant_id => $t->id );
+    hold( $db, version( $db, "many-$_", 1 ), holder_tenant_id => $t->id ) for qw( spent unspent );
+    hold( $db, version( $db, "many-$_", undef, undef, run_audience => [$_] ), holder_tenant_id => $t->id ) for qw( staff parent );
+    hold( $db, version( $db, 'many-hers' ), holder_user_id => $admin->id );
+    hold( $db, version( $db, 'many-off' ),  holder_tenant_id => $t->id );
+    $tdb->query(q{UPDATE workflows SET disabled_at = now() WHERE slug = 'many-off'});
+    $tdb->query(q{UPDATE workflows SET authored_by = 'nobody_here' WHERE slug = 'many-nosite'});
+    Registry::DAO::MeteringEvent->record( $tdb, { meter_key => 'workflow_runs', resource => 'run:many-spent', source_kind => 'workflow_run', source_id => uuid(),
+        labels => { workflow => 'many-spent', provenance => 'registry', started_by => 'staff' } } );
+    $_ = Registry::DAO::Workflow->find( $tdb, { id => $_->id } ) for values %of;
+
+    my %expected = ( free => 1, spent => 'allowance_spent', unspent => 1, staff => 1, parent => 'no_right', hers => 1, off => 'disabled', none => 'no_right', nosite => 'no_right', own => 1 );
+    for my $user ( $admin->id, undef ) {
+        my $runner = { tenant_id => $t->id, user_id => $user, started_by => 'staff' };
+        my $many   = Registry::DAO::Workflow->can_run_each( $tdb, [ values %of ], $runner );
+        for my $name ( sort keys %of ) {
+            my @told  = map { ref $_ ? $_->id : $_ } $many->{"many-$name"}->@*;
+            my @alone = map { ref $_ ? $_->id : $_ } Registry::DAO::Workflow->can_run( $tdb, $of{$name}, $runner );
+            is_deeply \@told, \@alone, "$name: as alone";
+            my $is = $name eq 'hers' && !$user ? 'no_right' : $expected{$name};
+            is $told[0] ? 1 : $told[1], $is, "which is $is";
+        }
+    }
+};
+
 done_testing;

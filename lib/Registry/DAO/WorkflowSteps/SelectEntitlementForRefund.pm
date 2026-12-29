@@ -8,6 +8,7 @@ use Object::Pad;
 # The change chooser's listing (the person's bookings in effect) and its
 # ownership check (stranger) are this step's too.
 class Registry::DAO::WorkflowSteps::SelectEntitlementForRefund :isa(Registry::DAO::WorkflowSteps::ChooseChangeTarget) {
+    use constant CONNECTOR => 'people';
     use Registry::DAO::Entitlement;
 
     method link_may_carry () { return 'entitlement_id' }

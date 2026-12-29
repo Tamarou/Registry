@@ -2,7 +2,7 @@
 # ABOUTME: A platform-admin page: served to admins of the platform tenant; never copied to a tenant.
 
 name: Tenants
-description: The tenant fleet, with what is wrong with each tenant's provisioning
+description: See every tenant, and what is wrong with how one was set up.
 slug: platform-tenants
 roles: [admin]
 steps:

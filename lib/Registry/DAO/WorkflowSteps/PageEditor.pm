@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::PageEditor :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'not yet';
     use DateTime::Format::Pg;
     use List::Util qw(any first uniq);
     use Registry::DAO::Tenant;

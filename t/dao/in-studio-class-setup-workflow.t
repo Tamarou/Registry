@@ -342,7 +342,7 @@ subtest 'class setup steps all on allowlist' => sub {
     # A copy edited to name a class off the allowlist: import refuses it, and
     # a stored step changed around the DAO refuses to run.
     my $yaml = path('workflows/in-studio-class-setup.yml')->slurp
-        =~ s/slug: in-studio-class-setup/slug: in-studio-class-setup-copy/r =~ s/name: In-studio Class Setup/name: Class setup copy/r;
+        =~ s/slug: in-studio-class-setup/slug: in-studio-class-setup-copy/r =~ s/name: Class setup/name: Class setup copy/r;
     my $bad = $yaml =~ s/Registry::DAO::WorkflowSteps::ClassBasics/IO::Socket::INET/r;
     ok !eval { Registry::DAO::Workflow->from_yaml( $tenant_dao, $bad ); 1 }, 'an edited copy naming IO::Socket::INET is refused';
     like $@, qr/not an allowed workflow step class/, 'as not allowed';
