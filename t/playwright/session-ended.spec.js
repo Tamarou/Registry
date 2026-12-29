@@ -92,14 +92,28 @@ for (const isWhole of [false, true]) {
     await context.clearCookies();
     await next();
     await expect(refusal(page)).toBeVisible();
+    await context.addCookies(cookies);
     await page.goBack();
     await expect(page.locator('#admin_name')).toHaveValue('Ann');
     expect(await rows()).toEqual(typed);
     await page.click('#add-member-btn');
     await expect(page.locator('#member_name_3')).toBeVisible();
 
+    // They are brought back once: one that is removed now stays away when the page is loaded again.
+    for (let left = 3; left > 0; left -= 1) await page.locator('[data-remove-row]').first().click();
+    await page.reload();
+    await expect(page.locator('#admin_name')).toBeVisible();
+    expect(await rows()).toEqual([]);
+
     // Loaded from the refusal it is another page of the tab's history, and has none of them.
-    await page.goForward();
+    await page.fill('#admin_name', 'Ann');
+    await page.fill('#admin_email', 'ann@test.com');
+    await page.fill('#admin_username', `ann${Date.now()}`);
+    await page.click('#add-member-btn');
+    await page.fill('#member_name_0', 'Again');
+    await page.fill('#member_email_0', 'again@test.com');
+    await context.clearCookies();
+    await next();
     await expect(refusal(page)).toBeVisible();
     await context.addCookies(cookies);
     await page.goto(team);

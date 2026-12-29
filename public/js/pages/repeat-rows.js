@@ -50,7 +50,14 @@
         history.replaceState({ ...history.state, rows }, '');
     });
 
+    // A page that the browser kept whole has its rows, and needs none brought back.
+    window.addEventListener('pageshow', function (event) {
+        if (event.persisted && sessionStorage.getItem('refused') === location.href) sessionStorage.removeItem('refused');
+    });
+
     if (!history.state?.rows || sessionStorage.getItem('refused') !== location.href) return;
+    // Once: a row that is removed after this stays away when the page is loaded again.
+    sessionStorage.removeItem('refused');
     repeats().forEach(function (repeat, i) {
         const kept = history.state.rows[i];
         rowsOf(repeat).forEach((row) => row.remove());
