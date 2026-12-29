@@ -12,11 +12,13 @@ use Mojo::URL;
 use Registry::Utility::BaseDomain qw( primary_base_domain );
 use Registry::DAO::Tenant;
 use Registry::MCP::Tools;
+use Registry::MCP::Workflows;
 
 sub server ($class) {
     state $server = do {
         my $s = MCP::Server->new( name => 'Registry' );
         Registry::MCP::Tools->register($s);
+        Registry::MCP::Workflows->register($s);
         # Plain staff are not offered, and cannot call, the money tools.
         $s->on( tools => sub ( $s, $tools, $context ) {
             return if $context->controller->stash('mcp.finances');

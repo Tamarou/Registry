@@ -70,24 +70,27 @@ sub connector_tenant ( $dao, $slug ) {
 
 sub s256 ($verifier) { encode_base64url( sha256($verifier) ) }
 
-# Approves a connection on the consent screen as the person $t is signed in as; returns the code from the redirect.
-sub authorize_code ( $t, $host, $client_id, $redirect_uri, $verifier ) {
+# Approves a connection on the consent screen as the person $t is signed in as, for $scope when it is given; returns the code
+# from the redirect.
+sub authorize_code ( $t, $host, $client_id, $redirect_uri, $verifier, $scope = undef ) {
     $t->ua->max_redirects(0);
     $t->post_ok( '/oauth/authorize' => { Host => $host } => form => {
         response_type => 'code', client_id => $client_id, redirect_uri => $redirect_uri,
         code_challenge => s256($verifier), code_challenge_method => 'S256', decision => 'approve',
+        defined $scope ? ( scope => $scope ) : (),
     } )->status_is(302);
     return Mojo::URL->new( $t->tx->res->headers->location )->query->param('code');
 }
 
-# Registers a client at $host, signs $user in on $t, approves and exchanges, all through the real endpoints.
-sub connected_client ( $t, $host, $user ) {
+# Registers a client at $host, signs $user in on $t, approves and exchanges, all through the real endpoints. Without
+# $scope the app asks for none, as those did that connected when there was one.
+sub connected_client ( $t, $host, $user, $scope = undef ) {
     my $cb = 'https://claude.ai/api/mcp/auth_callback';
     $t->post_ok( '/oauth/register' => { Host => $host } => json => { client_name => 'Claude', redirect_uris => [$cb] } )->status_is(201);
     my $client_id = $t->tx->res->json('/client_id');
     authenticate_as( $t, $user );
     my $verifier = 'v' x 43;
-    my $code     = authorize_code( $t, $host, $client_id, $cb, $verifier );
+    my $code     = authorize_code( $t, $host, $client_id, $cb, $verifier, $scope );
     $t->post_ok( '/oauth/token' => { Host => $host } => form => {
         grant_type => 'authorization_code', code => $code, redirect_uri => $cb, client_id => $client_id, code_verifier => $verifier,
     } )->status_is(200);
@@ -110,8 +113,9 @@ sub mcp ( $t, $host, $token, $method, $params = {}, $extra = {} ) {
     return $t->tx->res->json;
 }
 
-# The name of every tool the server offers, so a tool added later is covered by the tests that loop over this.
-sub tool_names () { [ map { $_->name } Registry::MCP->server->tools->@* ] }
+# The name of every tool that a connection with registry:read alone may use, so a tool of figures added later is covered by the
+# tests that loop over this. Those that read pages are in t/security/connector-shows-nobody.t.
+sub tool_names () { [ map { $_->name } grep { "@{ $_->scopes }" eq 'registry:read' } Registry::MCP->server->tools->@* ] }
 
 # Calls $tool at $host with $token and arguments built from its input schema alone: every property, an enum's first value,
 # dates around today, a UUID from %ids{property}. Returns the whole JSON-RPC response.

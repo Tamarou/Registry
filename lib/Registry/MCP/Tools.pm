@@ -1,4 +1,4 @@
-# ABOUTME: The read tools the Claude connector offers, each wrapped to log one line and answer as the token's person.
+# ABOUTME: The ten tools of figures the Claude connector offers, and the wrapper of every tool: it logs one line and answers as the token's person.
 # ABOUTME: Tools take no tenant argument: the host's tenant is the only one a call can reach.
 use 5.42.0;
 use warnings;
@@ -20,6 +20,7 @@ our @MONEY = qw( revenue_summary booked_revenue outstanding_instalments );
 
 my %READ_ONLY = ( readOnlyHint => true, destructiveHint => false, idempotentHint => true, openWorldHint => false );
 
+# Unless %def has scopes of its own, registry:read is enough for the tool.
 # $def{code}->( $args, { c, db, user, finances, tool } ) returns the structured result, or a refusal built with
 # $x->{tool}->text_result( $sentence, 1 ), which is passed on as it is and is not a metered use. One info line per call, never the
 # arguments or the token; a die is logged here, without its text, and replaced by a fixed one for the SDK to answer 'Internal error'.

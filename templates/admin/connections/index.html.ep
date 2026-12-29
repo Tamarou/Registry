@@ -38,7 +38,17 @@
                             <strong><%= $g->{client_name} %></strong>
                             <div class="item-meta">unverified name, chosen by the app</div>
                         </td>
-                        <td>Read-only</td>
+                        <td>
+                            % if (Registry::MCP::Scopes->has_pages($g->{scopes})) {
+                            Figures and pages
+                            % } else {
+                            Figures only
+                            % }
+                            <div class="item-meta">Read-only</div>
+                            % if (!Registry::MCP::Scopes->has_pages($g->{scopes})) {
+                            <div class="item-meta">Connect again to let this app read your pages.</div>
+                            % }
+                        </td>
                         <td><%= substr($g->{connected_at} // '', 0, 10) %></td>
                         <td><%= $g->{last_used_at} ? substr($g->{last_used_at}, 0, 10) : 'Never' %></td>
                         <td>

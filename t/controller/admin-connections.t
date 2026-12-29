@@ -43,6 +43,18 @@ subtest 'staff and admins see their own connections and the connector URL' => su
     }
 };
 
+subtest 'each connection says what it reads' => sub {
+    my $again = 'Connect again to let this app read your pages.';
+    my $rows  = sub {
+        return as( $p->{finance_staff} )->get_ok( '/admin/connections' => $h )->status_is(200)->tx->res->dom->find('.admin-table tbody tr')
+            ->map( sub { $_->at('td:nth-child(2)')->all_text =~ s/\s+/ /gr =~ s/\A | \z//gr } )->to_array;
+    };
+    connected_client( Test::Registry::Mojo->new('Registry'), 'sacp.localhost', $p->{finance_staff} );
+    is_deeply $rows->(), ["Figures only Read-only $again"], 'one that was made before says how it would read pages';
+    connected_client( Test::Registry::Mojo->new('Registry'), 'sacp.localhost', $p->{finance_staff}, 'registry:pages registry:read' );
+    is_deeply $rows->(), [ 'Figures and pages Read-only', "Figures only Read-only $again" ], 'one that reads them does not';
+};
+
 subtest 'another person\'s connection is not listed' => sub {
     my $t = as( $p->{staff} );
     $t->get_ok( '/admin/connections' => $h )->status_is(200);
