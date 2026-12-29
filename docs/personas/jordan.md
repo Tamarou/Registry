@@ -17,3 +17,4 @@
     - Attracting and retaining skilled staff.
     - Managing the financial aspects of the business.
 * Guide: [Editing your pages](../guides/editing-pages.md), how to change what the storefront says and shows.
+* Guide: [Asking Claude about your programs](../guides/claude-connector.md), how to connect Claude and what it can see.
