@@ -448,7 +448,7 @@ and `PageEditor` do. No form can send that name, no run stores it, and a step th
 
 `WorkflowRun->process( $db, $step, $data, $by )` and `->revise( $db, $at, $slug, $data, $by )` write the row. `$by` is
 who does it: `{ person => $id, client => $id, job => $name }`, each optional. Pass ids and names there, never what
-somebody typed. The controller passes the person who is signed in. `continue_workflow_run` passes itself, not the person
+somebody typed. `Registry::WorkflowRunner` passes the person who is signed in. `continue_workflow_run` passes itself, not the person
 whose run it is, because it does not act as them. `revise` writes the slug of the earlier step: `refused` when it returns
 `errors` or `_validation_errors`, and then its answer is not saved. Any other answer is saved and recorded as `stayed`, or
 as `refused` when the step says so by `step_outcome` or `template_data.errors` alone.
@@ -468,6 +468,45 @@ Not in the record:
 A step that has nothing to ask and is passed over does get a row. So does the start of a run, which processes the first
 step. When nothing was sent with the start, a first step that misses its answers is recorded as `stayed`, because nobody
 was refused anything (`process( ..., is_unanswered => 1 )`). A start that did send answers can be `refused`.
+
+### Running a Step
+
+`Registry::WorkflowRunner` runs steps for whoever asks on behalf of a person: it knows no request. Call these, and not
+its smaller methods, because the order of what they do matters:
+
+| Call | Does |
+|---|---|
+| `create_run( $workflow, { continuation_id } )`, then `begin( $run, { sent, is_form } )` | Starts a run. Between the two the caller notes whose run it is |
+| `submit( $run, $step, \%answers, { page } )` | Gives the answers to the step, queues what has to follow, and passes over the steps that have nothing to ask |
+| `revise( $run, $at, $slug, \%answers, { page } )` | Answers an earlier step again, if the step `$at`, where the run waits, allows it |
+
+Two questions come first, and the caller asks them. **May this person run the workflow?** `may_start_workflow`, before
+`create_run` and before any call for a run: the runner cannot tell whether it was asked. **Is it their run?** `find_run`,
+or `may_act_on`: `begin`, `submit` and `revise` die for a run that this runner neither made nor admitted so.
+
+`page` is the theme's page that the form came from, or undef. It has to be given: without it, answers that the page does
+not show would be erased.
+
+Each gives a `Registry::WorkflowRunner::Result`. `begin` and `submit` give a promise of one when the step answers with a
+promise. Its `kind` follows the outcome above:
+
+| `kind` | Means |
+|---|---|
+| `moved` | The answers are taken, and the run waits at `step`. When `$result->run->rests($db)` is true, that is a last page that only says what was done |
+| `stayed` | Nothing is wrong, and the run stands where it stood |
+| `refused` | Something is wrong. `errors` and `field_errors` say what, unless the step says it on its page only |
+| `redirected` | The person has to go to `given->{redirect}` first |
+| `finished` | The run is over. `parent` is the run that waited for it, with its workflow and step, or undef |
+| `stopped` | The step was not processed, and `stop` says why. Nothing stops a caller yet |
+
+Look at `not_taken` first. When it is filled, no step got the answers and nothing has changed:
+
+| `not_taken` | Why |
+|---|---|
+| `over` | The run is over |
+| `another_choice` | It is a choice from the list that the run began with. Each choice begins a run of its own |
+| `saved_before` | It is a form of a record from such a list, and that record is saved |
+| `elsewhere` | The run waits at another step. `revise` may still take the answers |
 
 ### Step Navigation
 
@@ -505,7 +544,7 @@ When a step dies, the job records on the run, under the server-owned key
 `__driver`, `{ step, attempt, error, at }`, and fails, and Minion retries it
 (queue it with `Registry::Job::ContinueWorkflowRun->enqueue`: ten attempts, and one job waiting per run). The last failed attempt also records
 `state => 'halted'`. A drive that ends without dying clears `__driver`. Clients
-cannot write `__driver`: the workflow controller strips it from every form.
+cannot write `__driver`: `Registry::WorkflowRunner` strips it from every form.
 
 **A half-finished run** is one parked at `latest_step_id` with
 `__driver.state = 'halted'`. Every step up to and including `latest_step_id` has
@@ -722,6 +761,25 @@ The Perl codebase implements workflows using the following classes:
 - `Registry::DAO::WorkflowStep` - Base class for all workflow steps
 - `Registry::DAO::WorkflowRun` - Tracks workflow execution and data
 - Specialized step classes (e.g., `Registry::DAO::WorkflowSteps::CreateUser`) - Implement custom logic
+- `Registry::WorkflowRunner` - Runs a step for every caller (see [Running a Step](#running-a-step))
+- `Registry::WorkflowScreen` - Says what a page is given
+- `Registry::Controller::Workflows` - The browser's caller. It keeps the session, the flash, HTMX and the redirects
+
+A new caller goes through the runner and the screen, so that no check is missing and the page is the one a person
+would see. The functions of `Registry::WorkflowScreen` take the controller:
+
+| Function | Gives |
+|---|---|
+| `of_step( $c, $runner, $run, $step, %opt )` | A hash of arguments for `render`, for the page of the step. It is undef when the step has nothing for what was asked, such as an unknown section. `%opt` may have `errors`, `params`, `template_data` and `also` |
+| `of_landing( $c, $workflow, $first_step )` | The same for the page `<slug>/index`, which is shown before there is a run, or a `Registry::Refusal` |
+| `progress( $c, $run, $step )` | Where the step stands in its workflow, for the progress bar |
+| `step_name( $slug )` | A slug as a name |
+
+None of them writes anything itself, but `of_step` has the step prepare its page, and a step may write then. The queue of
+`entitlement-decision` marks the requests moot whose booking has ended, and names the runs that waited for them once, in
+`resume_run_ids`. So a caller must ask the runner for `page_data`, give it to `of_step` as `template_data`, and call the
+runner's `drive_waiting` with the same data, or those runs wait for ever. A caller that must change nothing gives a
+database handle that cannot write.
 
 ## Development Guidelines
 

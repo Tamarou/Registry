@@ -249,7 +249,7 @@ subtest 'signup provisions with no card or subscription' => sub {
     ok !$payment_step->can($_), "the step has no $_"
         for qw( create_setup_intent handle_setup_completion check_stripe_service check_session_validity );
 
-    my $result = $run->process( $db, $payment_step, { offer_version => $SOLO_CURRENT } );
+    my $result = $run->process( $db, $payment_step, { terms_accepted => 1, offer_version => $SOLO_CURRENT } );
     ok $result->{tenant}, 'the tenant is provisioned';
 
     my $data = Registry::DAO::WorkflowRun->find( $db, { id => $run->id } )->data;
@@ -276,6 +276,7 @@ subtest 'client card or subscription fields ignored' => sub {
     } );
 
     my $result = $run->process( $db, $payment_step, {
+        terms_accepted         => 1,
         offer_version          => $SOLO_CURRENT,
         collect_payment_method => 1,
         setup_intent_id        => 'seti_client_chosen',
@@ -303,7 +304,7 @@ subtest 'a second press that read the run before the first committed provisions 
     my $stale = Registry::DAO::WorkflowRun->find( $db, { id => $first->id } );
     $stale->data;    # read before the first press commits
 
-    my $one = $payment_step->process( $db, { offer_version => $SOLO_CURRENT }, $first );
+    my $one = $payment_step->process( $db, { terms_accepted => 1, offer_version => $SOLO_CURRENT }, $first );
     ok $one->{tenant}, 'the first press provisions the tenant';
 
     my $two = $payment_step->_provision_tenant( $db, $stale );
@@ -321,12 +322,12 @@ subtest 'a second press that waited on the run is shown complete, not an error' 
     my $stale = Registry::DAO::WorkflowRun->find( $db, { id => $first->id } );
     $stale->data;    # read before the first press commits
 
-    my $one = $payment_step->process( $db, { offer_version => $SOLO_CURRENT }, $first );
+    my $one = $payment_step->process( $db, { terms_accepted => 1, offer_version => $SOLO_CURRENT }, $first );
     ok $one->{tenant}, 'the first press provisions the tenant';
 
     # Its write of the chosen plan waits on the first press's lock, then reads
     # data that already names the tenant: the subdomain is now "taken" by it.
-    my $two = $payment_step->process( $db, { offer_version => $SOLO_CURRENT }, $stale );
+    my $two = $payment_step->process( $db, { terms_accepted => 1, offer_version => $SOLO_CURRENT }, $stale );
     ok !$two->{errors}, 'no already-taken or rate-limit error';
     is $two->{next_step}, 'complete', 'the second press is shown the finish';
     is $two->{tenant}, $one->{tenant}, 'for the same tenant';

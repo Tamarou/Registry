@@ -55,7 +55,7 @@ my $run        = $processor->new_run( $workflow, {
 $processor->process_workflow_run_step( $run, $workflow->get_step( $db, { slug => $_ } ), {} )
     for qw( profile users );
 $processor->process_workflow_run_step( $run, $workflow->get_step( $db, { slug => 'review' } ),
-    { offer_version => solo_current_id($db) } );
+    { terms_accepted => 1, offer_version => solo_current_id($db) } );
 $processor->process_workflow_run_step( $run, $workflow->get_step( $db, { slug => 'complete' } ), {} );
 $db->query('SET search_path = registry, public');
 

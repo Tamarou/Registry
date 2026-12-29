@@ -85,7 +85,7 @@ my sub has_editor_ok ( $db, $slug, $admin ) {
 
 subtest 'a tenant that signs up gets the editor' => sub {
     my $run = $dao->find( Workflow => { slug => 'tenant-signup' } )->new_run($db);
-    for my $answer ( {}, { slug => 'signed_up', name => 'Signed Up' }, { users => [ { username => 'signed_up_owner', name => 'An Owner', email => 'owner@signed-up.test' } ] },
+    for my $answer ( {}, { slug => 'signed_up', name => 'Signed Up' }, { admin_username => 'signed_up_owner', admin_name => 'An Owner', admin_email => 'owner@signed-up.test' },
         { terms_accepted => 1, offer_version => platform_solo_offer_version_id($dao) } ) {
         $run->process( $db, $run->next_step($db), $answer );
     }

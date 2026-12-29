@@ -2968,7 +2968,7 @@ SQL
         my %found;
         for my $refund ( ( $shown // [] )->@* ) {
             my $about = $refund->{metadata} // {};
-            if ( $about->{asked_as} || $about->{payment_id} || ( $refund->{status} // '' ) !~ /\A(?:succeeded|pending)\z/ ) { $skip{ $refund->{id} } = 1; next }
+            if ( $about->{asked_as} || $about->{payment_id} || ( $refund->{status} // '' ) !~ /\A(?:succeeded|pending|requires_action)\z/ ) { $skip{ $refund->{id} } = 1; next }
             next if ( $refund->{created} // 0 ) < $since;
             $found{ $refund->{id} } = { id => $refund->{id}, cents => $refund->{amount}, date => Mojo::Date->new( $refund->{created} )->to_datetime =~ s/T.*//r };
         }

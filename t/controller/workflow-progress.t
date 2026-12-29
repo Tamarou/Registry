@@ -10,6 +10,7 @@ use Test::Registry::Fixtures;
 use Test::Registry::Mojo;
 use Mojo::Transaction::HTTP;
 use Registry::Controller::Workflows;
+use Registry::WorkflowScreen;
 
 # Set up test data
 my $test_db = Test::Registry::DB->new();
@@ -67,11 +68,11 @@ subtest 'Workflow Progress Data Generation' => sub {
         data => { test_data => 'value' }
     });
     
-    # The real controller, to test the progress method
+    # The real controller, whose routes the progress is told with
     my $controller = controller();
     
     # Test progress data for step 2 (current step)
-    my $progress = $controller->_get_workflow_progress($run, $step2);
+    my $progress = Registry::WorkflowScreen::progress($controller, $run, $step2);
     
     is($progress->{current_step}, 2, 'Current step position is correct');
     is($progress->{total_steps}, 4, 'Total steps count is correct');
@@ -92,14 +93,12 @@ subtest 'Workflow Progress Data Generation' => sub {
 };
 
 subtest 'Step Name Generation' => sub {
-    my $controller = controller();
-    
     # Test slug to name conversion
-    is($controller->_generate_step_name('profile-setup'), 'Profile Setup', 
+    is(Registry::WorkflowScreen::step_name('profile-setup'), 'Profile Setup', 
         'Converts hyphenated slug to title case');
-    is($controller->_generate_step_name('landing'), 'Landing', 
+    is(Registry::WorkflowScreen::step_name('landing'), 'Landing', 
         'Converts single word slug to title case');
-    is($controller->_generate_step_name('multi-word-step-name'), 'Multi Word Step Name', 
+    is(Registry::WorkflowScreen::step_name('multi-word-step-name'), 'Multi Word Step Name', 
         'Converts multi-word slug correctly');
 };
 
@@ -132,7 +131,7 @@ subtest 'Progress with Auto-generated Step Names' => sub {
     });
     
     my $controller = controller();
-    my $progress = $controller->_get_workflow_progress($run, $step1);
+    my $progress = Registry::WorkflowScreen::progress($controller, $run, $step1);
     
     my @step_names = split(',', $progress->{step_names});
     is($step_names[0], 'User Registration', 'Auto-generated name from slug for step 1');
@@ -154,7 +153,7 @@ subtest 'Progress with No Steps' => sub {
     });
     
     my $controller = controller();
-    my $progress = $controller->_get_workflow_progress($run, undef);
+    my $progress = Registry::WorkflowScreen::progress($controller, $run, undef);
     
     is_deeply($progress, {}, 'Returns empty hash for workflow with no steps');
 };
@@ -186,7 +185,7 @@ subtest 'Progress with Different Current Step Positions' => sub {
         data => {}
     });
     
-    my $progress1 = $controller->_get_workflow_progress($run1, $steps[0]);
+    my $progress1 = Registry::WorkflowScreen::progress($controller, $run1, $steps[0]);
     is($progress1->{current_step}, 1, 'First step position correct');
     is($progress1->{completed_steps}, '', 'No completed steps when on first step');
     
@@ -197,7 +196,7 @@ subtest 'Progress with Different Current Step Positions' => sub {
         data => {}
     });
     
-    my $progress3 = $controller->_get_workflow_progress($run3, $steps[2]);
+    my $progress3 = Registry::WorkflowScreen::progress($controller, $run3, $steps[2]);
     is($progress3->{current_step}, 3, 'Middle step position correct');
     is($progress3->{completed_steps}, '1,2', 'Previous steps marked as completed');
     
@@ -208,7 +207,7 @@ subtest 'Progress with Different Current Step Positions' => sub {
         data => {}
     });
     
-    my $progress5 = $controller->_get_workflow_progress($run5, $steps[4]);
+    my $progress5 = Registry::WorkflowScreen::progress($controller, $run5, $steps[4]);
     is($progress5->{current_step}, 5, 'Last step position correct');
     is($progress5->{completed_steps}, '1,2,3,4', 'All previous steps marked as completed');
 };
@@ -242,7 +241,7 @@ subtest 'URL Generation for Navigation' => sub {
     });
     
     my $controller = controller();
-    my $progress = $controller->_get_workflow_progress($run, $step2);
+    my $progress = Registry::WorkflowScreen::progress($controller, $run, $step2);
     
     my @urls = split(',', $progress->{step_urls}, -1);
     like($urls[0], qr/url-test-workflow.*start/, 'URL contains workflow slug and step slug');

@@ -76,7 +76,8 @@ subtest 'full create flow with inline new-user contact' => sub {
         capacity       => 20,
         time_zone      => 'America/New_York',
     })->status_is(200)
-      ->content_like(qr/Contact Person/, 'landed on contact form');
+      ->content_like(qr/Contact Person/, 'landed on contact form')
+      ->element_exists_not('ul.errors', 'and no list of errors, for there are none');
 
     # Step 3: create a new contact user inline
     $body = $t->tx->res->body;

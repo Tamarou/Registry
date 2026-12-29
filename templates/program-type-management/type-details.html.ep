@@ -3,9 +3,9 @@
 
 <h2><%= stash('editing') ? 'Edit Program Type' : 'New Program Type' %></h2>
 
-% if (my $errors = stash('errors')) {
+% if (my @errors = @{ stash('errors') // [] }) {
     <ul class="errors">
-        % for my $e (@$errors) {
+        % for my $e (@errors) {
             <li><%= $e %></li>
         % }
     </ul>

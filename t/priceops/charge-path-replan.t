@@ -39,7 +39,7 @@ my $v1   = $kiln->draft( $db, kiln_terms(0.03) )->publish($db);
 # A run that carries a chosen version, exactly as the review step stores it.
 sub run_having_chosen ($version_id) {
     my $run = $workflow->new_run($db);
-    $run->update_data( $db, { selected_offer_version => $version_id } );
+    $run->update_data( $db, { selected_offer_version => $version_id, name => 'Kiln Studio', admin_name => 'Kim', admin_email => 'kim@kiln.example' } );
     return $run;
 }
 
@@ -58,7 +58,7 @@ subtest 'a superseded choice is not charged' => sub {
 
     isnt $payment->get_subscription_config( $db, $run )->{revenue_share_percent}, 3,
         'the superseded rate is not what would be charged';
-    my $result = $payment->process( $db, {}, $run );
+    my $result = $payment->process( $db, { terms_accepted => 1 }, $run );
     like "@{ $result->{errors} // [] }", qr/choose one of the plans/i,
         'and the commit refuses until a current plan is chosen';
 };
@@ -70,7 +70,7 @@ subtest 'a withdrawn offer is not charged' => sub {
 
     isnt $payment->get_subscription_config( $db, $run )->{revenue_share_percent}, 4,
         'the withdrawn offer is not what would be charged';
-    my $result = $payment->process( $db, {}, $run );
+    my $result = $payment->process( $db, { terms_accepted => 1 }, $run );
     like "@{ $result->{errors} // [] }", qr/choose one of the plans/i, 'and the commit refuses';
 };
 

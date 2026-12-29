@@ -57,8 +57,10 @@ for my $file (@files) {
         $dao->db,
         $run->next_step( $dao->db ),
         {
-            users => [
-                { username => 'Alice', name => 'Alice', email => 'alice@cups.example' },
+            admin_username => 'Alice',
+            admin_name     => 'Alice',
+            admin_email    => 'alice@cups.example',
+            team_members   => [
                 { username => 'Bob', name => 'Bob', email => 'bob@cups.example' },
             ]
         }

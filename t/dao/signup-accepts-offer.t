@@ -119,7 +119,7 @@ subtest 'signup with solo grants stamped entitlement' => sub {
     for my $slug_ (qw( profile users )) {
         $processor->process_workflow_run_step( $run, $workflow->get_step( $db, { slug => $slug_ } ), {} );
     }
-    $processor->process_workflow_run_step( $run, $review, { offer_version => $SOLO_CURRENT } );
+    $processor->process_workflow_run_step( $run, $review, { terms_accepted => 1, offer_version => $SOLO_CURRENT } );
     $processor->process_workflow_run_step( $run, $workflow->get_step( $db, { slug => 'complete' } ), {} );
     ok $run->completed($db), 'the signup run completed';
 
@@ -134,7 +134,7 @@ subtest 'signup with solo grants stamped entitlement' => sub {
 
 subtest 'provisioning and acceptance commit together' => sub {
     my $slug = 'together_studio';
-    signup_run($slug)->process( $db, $review, { offer_version => $SOLO_CURRENT } );
+    signup_run($slug)->process( $db, $review, { terms_accepted => 1, offer_version => $SOLO_CURRENT } );
     my ($e) = held($slug)->@* or return fail 'no entitlement';
     my $xid = sub ( $table, $id ) { $db->query( "SELECT xmin::text FROM registry.$table WHERE id = ?", $id )->array->[0] };
     my $admin = Registry::DAO::User->find( $db, { username => "${slug}_admin" } );
@@ -147,7 +147,7 @@ subtest 'provisioning and acceptance commit together' => sub {
 subtest 're-run provisioning leaves one tenant and one entitlement' => sub {
     my $slug = 'rerun_studio';
     my $run  = signup_run($slug);
-    $run->process( $db, $review, { offer_version => $SOLO_CURRENT } );
+    $run->process( $db, $review, { terms_accepted => 1, offer_version => $SOLO_CURRENT } );
     my $again = eval { $review->_provision_tenant( $db, $run ) };
     is $@, '', 'provisioning the run again does not die';
     is $again && $again->{tenant}, tenant_id($slug), 'and answers with the same tenant';
@@ -182,7 +182,7 @@ subtest 'foreign offer version refused at signup' => sub {
 
     my $before = entitlement_count();
     my $slug   = 'foreign_studio';
-    my $result = signup_run($slug)->process( $db, $review, { offer_version => $theirs->id } );
+    my $result = signup_run($slug)->process( $db, $review, { terms_accepted => 1, offer_version => $theirs->id } );
     ok $result->{errors}, 'signup refuses the posted foreign version';
 
     my $run = signup_run("${slug}_2");
@@ -210,7 +210,7 @@ subtest 'client holder version or plan fields ignored' => sub {
     my $run       = $processor->new_run( $workflow, { %{ signup_data($slug) }, %forged } );
     $processor->process_workflow_run_step( $run, $workflow->get_step( $db, { slug => $_ } ), \%forged )
         for qw( profile users );
-    $processor->process_workflow_run_step( $run, $review, { %forged, offer_version => $SOLO_CURRENT } );
+    $processor->process_workflow_run_step( $run, $review, { %forged, terms_accepted => 1, offer_version => $SOLO_CURRENT } );
 
     my ($e) = held($slug)->@* or return fail 'no entitlement';
     is $e->holder_tenant_id, tenant_id($slug), 'held by the new tenant';
@@ -284,7 +284,7 @@ subtest 'failed provisioning leaves nothing behind' => sub {
     $db->query('ALTER TABLE registry.program_types ADD CONSTRAINT refuse_copy CHECK (false) NOT VALID');
     my $slug   = 'failing_studio';
     my $before = entitlement_count();
-    my $ok     = eval { signup_run($slug)->process( $db, $review, { offer_version => $SOLO_CURRENT } ); 1 };
+    my $ok     = eval { signup_run($slug)->process( $db, $review, { terms_accepted => 1, offer_version => $SOLO_CURRENT } ); 1 };
     $db->query('SET search_path = registry, public');
     $db->query('ALTER TABLE registry.program_types DROP CONSTRAINT refuse_copy');
     ok !$ok, 'provisioning failed';
@@ -309,7 +309,7 @@ subtest 're-versioned solo refused and re-quoted with no tenant' => sub {
 
     my ( $blocked, $child ) = while_blocked( $adb, $tx, sub ($cdb) {
         my $result = Registry::DAO::WorkflowRun->find( $cdb, { id => $run->id } )
-            ->process( $cdb, $review, { offer_version => $SOLO_CURRENT } );
+            ->process( $cdb, $review, { terms_accepted => 1, offer_version => $SOLO_CURRENT } );
         return join '; ', ( $result->{errors} // ['no errors'] )->@*;
     } );
     ok $blocked, 'the accept waited on the re-versioning';
@@ -323,7 +323,7 @@ subtest 're-versioned solo refused and re-quoted with no tenant' => sub {
     is $run->data->{selected_offer_version}, $next->id, 'the run now carries Solo\'s current version';
     is $review->get_subscription_config( $db, $run )->{revenue_share_percent}, 3, 'and quotes its terms';
 
-    $run->process( $db, $review, { offer_version => $next->id } );
+    $run->process( $db, $review, { terms_accepted => 1, offer_version => $next->id } );
     is held($slug)->[0] && held($slug)->[0]->offer_version_id, $next->id, 'accepting again grants the current version';
 };
 

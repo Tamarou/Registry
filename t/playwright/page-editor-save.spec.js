@@ -256,6 +256,8 @@ test.describe('editing a page', () => {
       await box(page).fill(text);
       await save(page);
       await expect(alert(page)).toBeFocused();
+      // The message has the focus before the script has made a button of the line.
+      await expect(page.getByRole('button', { name: 'Line 125' })).toBeVisible();
       await page.keyboard.press('Tab');
       await expect(page.getByRole('button', { name: 'Line 125' })).toBeFocused();
       await page.keyboard.press('Enter');
