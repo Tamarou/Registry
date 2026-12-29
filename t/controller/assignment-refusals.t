@@ -78,12 +78,15 @@ subtest 'a place that is none is refused' => sub {
 subtest 'a capacity is a whole number of seats' => sub {
     my $field = "location_configs[$kite][capacity]";
     my $other = "location_configs[$robot][capacity]";
-    my $wrong = sub ($name) { "Capacity must be a whole number from 1 to 999999999 for location: $name" };
+    my $wrong = sub ( $name, $typed = '' ) {
+        return "Capacity can be at most 999999999 for location: $name" if $typed =~ /\A[1-9][0-9]{9,}\z/;
+        return "Capacity must be a whole number, at least 1, for location: $name";
+    };
     begin( { location_ids => [ $kite, $robot ] } );
 
     for my $bad ( '12abc', '0.5', '1e3', '-3', '0', '007', '', '1000000000', '99999999999999', 'abc', "\x{663}" ) {
         send_form( $field => $bad, $MONDAY => '15:00', "location_configs[$kite][notes]" => 'Bring <kites>', $other => 7 );
-        is_deeply error(), [ $wrong->('Kite Hall') ], "'" . ( $bad =~ s/([^ -~])/sprintf '\\x{%x}', ord $1/ger ) . "' is refused in words";
+        is_deeply error(), [ $wrong->( 'Kite Hall', $bad ) ], "'" . ( $bad =~ s/([^ -~])/sprintf '\\x{%x}', ord $1/ger ) . "' is refused in words";
         is page(), 'configure-location', 'on the same page';
         my $shown = $t->tx->res->dom;
         is $shown->at(qq{[name="$field"]})->attr('value'), $bad, 'which has it as it was typed';

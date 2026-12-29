@@ -26,7 +26,12 @@ method process ($db, $form_data, $run) {
             my $most  = Registry::DAO::Resource->MAX_CAPACITY;
             return {
                 next_step => $self->id,
-                errors => [ map { "Capacity must be a whole number from 1 to $most for location: $_->{name}" } @wrong ],
+                errors => [ map {
+                    # Nothing but too many is wrong with a whole number.
+                    ( $configs{ $_->{id} }{capacity} // '' ) =~ /\A[1-9][0-9]*\z/
+                        ? "Capacity can be at most $most for location: $_->{name}"
+                        : "Capacity must be a whole number, at least 1, for location: $_->{name}"
+                } @wrong ],
                 data => $shown,
                 typed => { step_data => { %$shown, typed => \%configs } },
             };

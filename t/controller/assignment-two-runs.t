@@ -97,7 +97,7 @@ subtest 'a refused form shows the run it was sent to' => sub {
 
     my $id = $place{Kite}->id;
     send_form( $first, "location_configs[$id][capacity]" => 0 );
-    like words($first), qr/Capacity must be a whole number from 1 to 999999999 for location: Kite Hall/, 'a capacity of 0 is refused in words';
+    like words($first), qr/Capacity must be a whole number, at least 1, for location: Kite Hall/, 'a capacity of 0 is refused in words';
     $first->element_exists( qq{[name="location_configs[$id][capacity]"]}, 'with the field of its own place' );
     unlike $first->tx->res->body, qr/Robot/, 'and nothing of the other';
 
