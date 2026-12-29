@@ -178,8 +178,14 @@ method create_session_for_location ($db, $project_data, $location, $params, $tea
             if Registry::DAO::Resource->find( $db, { name => "$title, $range" } );
         Registry::DAO::Resource->create_session( $db, { %session, name => "$title, $range", title => $title } );
     };
-    return { error => "$project_data->{project_name} already has a session at $location->{name} on the same days at the same times, "
-            . ( $from eq $to ? "on $from" : "from $from to $to" ) . '. Choose other dates.' } if $same;
+    if ($same) {
+        my $status = $same->session_status($db);
+        return { error => "$project_data->{project_name} already has a session at $location->{name} on the same days at the same times: "
+            . $same->name_with_days($db) . '. '
+            . ( $status eq 'draft'
+                ? 'It is a draft, so families do not see it. An administrator can price it in session setup and publish it on the admin dashboard.'
+                : "It is $status. Choose other dates." ) };
+    }
     # The error itself names rows, so it is not shown.
     return { error => "Could not add the session for $location->{name}" } unless $session;
 

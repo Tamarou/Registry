@@ -225,6 +225,13 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
         return $self;
     }
 
+    # published or closed when every one of its days is, and else draft: what the admin dashboard says of the session.
+    method session_status ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $all = $db->query( 'SELECT DISTINCT status FROM events WHERE session_resource_id = ?', $id )->arrays->flatten;
+        return $all->size == 1 && ( $all->first // '' ) =~ /\A(published|closed)\z/ ? $1 : 'draft';
+    }
+
     # The programs its days belong to, by name: a session may span several.
     method session_projects ($db) {
         $db = $db->db if $db isa Registry::DAO;

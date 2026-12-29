@@ -36,8 +36,8 @@ my $monday = DateTime->new( year => $y, month => $m, day => $d );
 $monday->add( days => ( 8 - $monday->day_of_week ) % 7 );
 my $day = sub ($n) { $monday->clone->add( days => $n )->ymd };
 
-# Assigns the program to these places, from choosing them on. Gives what the last step says.
-sub assign ( $where, $project, $location_ids, $schedule, $start, $weeks ) {
+# A run that has the program and these places, and what gives it the form of the last step, on any handle.
+sub configured ( $where, $project, $location_ids, $schedule, $start, $weeks ) {
     my $db  = $where->{db};
     my $workflow = Registry::DAO::Workflow->find( $db, { slug => 'program-location-assignment' } );
     my $run = $workflow->new_run( $db, { data => { project_id => $project->id, project_name => $project->name, user => { id => $where->{admin}->id, role => 'admin' } } } );
@@ -47,8 +47,14 @@ sub assign ( $where, $project, $location_ids, $schedule, $start, $weeks ) {
         my $id = $_;
         ( "location_configs[$id][capacity]" => 8, map { ( "location_configs[$id][schedule][$_]" => $schedule->{$_} ) } keys %$schedule )
     } @$location_ids } );
-    return $answer->( 'generate-events', { confirm_generation => 1, 'generation_params[start_date]' => $start, 'generation_params[duration_weeks]' => $weeks } );
+    my $last = $workflow->get_step( $db, { slug => 'generate-events' } );
+    return sub ($on) {
+        return $last->process( $on, { confirm_generation => 1, 'generation_params[start_date]' => $start, 'generation_params[duration_weeks]' => $weeks }, $run );
+    };
 }
+
+# Assigns the program to these places. Gives what the last step says.
+sub assign ( $where, @how ) { return configured( $where, @how )->( $where->{db} ) }
 
 for my $which ( sort keys %in ) {
     my $where = $in{$which};
@@ -83,12 +89,24 @@ for my $which ( sort keys %in ) {
             my ( $what, $week, $start, $weeks ) = @$season;
             my $refused = assign( $where, $project, $here, $week, $start, $weeks );
             like $refused->{errors}[0] // 'no error',
-                qr/\AKite Club already has a session at Kite Hall on the same days at the same times, from \S+ to \S+\. Choose other dates\.\z/, "$what again is refused";
+                qr/\AKite Club already has a session at Kite Hall on the same days at the same times: Kite Club at Kite Hall.*, \S+ to \S+\. It is a draft/, "$what again is refused";
         }
         my $same = assign( $where, $project, $here, { monday => '10:00', friday => '10:00' }, $day->(-2), 2 );
-        is_deeply $same->{errors}, ["Kite Club already has a session at Kite Hall on the same days at the same times, from ${\$day->(0)} to ${\$day->(11)}. Choose other dates."],
-            'also when it is asked from a day on which nothing is';
+        my $there = "Kite Club already has a session at Kite Hall on the same days at the same times: Kite Club at Kite Hall, ${\$day->(0)} to ${\$day->(11)}.";
+        is_deeply $same->{errors}, ["$there It is a draft, so families do not see it. An administrator can price it in session setup and publish it on the admin dashboard."],
+            'also when it is asked from a day on which nothing is, and the sentence says that it is a draft';
+        my ($first) = grep { $_->name eq 'Kite Club at Kite Hall, ' . $day->(0) . ' to ' . $day->(11) } Registry::DAO::Resource->sessions_of( $db, $project->id )->@*;
+        $first->set_session_published( $db, 1 );
+        is_deeply assign( $where, $project, $here, $seasons[0]->@[ 1 .. 3 ] )->{errors}, ["$there It is published. Choose other dates."], 'or that it is published';
         is scalar $names->($project)->@*, scalar @seasons, 'and nothing was made';
+
+        # One that was named by hand in session setup, of which one day is not published.
+        Registry::DAO::Resource->create_session( $db, { name => 'Dawn Kites', capacity => 5, project_id => $project->id, location_id => $place{Kite}->id,
+            teacher_id => $where->{admin}->id, days => [ $day->(1), $day->(8) ], start => '06:00', minutes => 30 } );
+        my @dawn = ( { tuesday => '06:00' }, $day->(0), 2 );
+        like assign( $where, $project, $here, @dawn )->{errors}[0], qr/times: Dawn Kites, \S+ to \S+\. It is published\. Choose other dates\.\z/, 'one named by hand is named so';
+        $db->query( q{UPDATE events SET status = 'draft' WHERE id = (SELECT e.id FROM events e JOIN resources r ON r.id = e.session_resource_id WHERE r.name = 'Dawn Kites' LIMIT 1)} );
+        like assign( $where, $project, $here, @dawn )->{errors}[0], qr/It is a draft/, 'and is a draft as the dashboard has it, when a day is one';
     };
 
     subtest "$which: a refusal for one place makes none" => sub {
