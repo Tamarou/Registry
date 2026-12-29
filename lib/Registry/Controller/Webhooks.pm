@@ -721,6 +721,7 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
             unless !ref $payment_id && $payment_id =~ UUID;
 
         require Registry::DAO::Payment;
+        require Registry::DAO::WorkflowRun;
         # FOR UPDATE: this path carries its own copy of the amount and completed
         # checks rather than calling _apply_intent, so it needs its own lock --
         # locking one site and not the other leaves the two racing each other.
@@ -812,6 +813,10 @@ class Registry::Controller::Webhooks :isa(Registry::Controller) {
         else {
             $self->app->log->info(
                 "payment $payment_id not completed from status @{[ $payment->status ]}");
+            # The payer's own page may have settled it and then stopped before the run went on.
+            my $run = $payment->status eq 'completed' && $payment->is_quoted && $meta->{workflow_run_id}
+                && Registry::DAO::WorkflowRun->find( $db, { id => $meta->{workflow_run_id} } );
+            $$continue_run = $run->id if $run && !$run->completed($db);
         }
     }
 

@@ -1,0 +1,299 @@
+#!/usr/bin/env perl
+# ABOUTME: The pages of a payment say that nothing was charged, and offer to start again, only when Stripe says so or was never asked.
+# ABOUTME: Real pages, runs and webhooks over HTTP; only Stripe is a fake one, on a port of this machine.
+BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
+
+use 5.42.0;
+use warnings;
+use lib qw(lib t/lib);
+use Test::More;
+use Mojo::URL;
+use Test::Registry::DB;
+use Test::Registry::FakeStripe;
+use Test::Registry::Fixtures;
+use Test::Registry::Helpers qw( authenticate_as days_from_now import_all_workflows );
+use Test::Registry::Mojo;
+use Test::Registry::Offers qw( offer_terms );
+use Test::Registry::PricingProbe qw( state_platform_terms );
+use Test::Registry::SessionCheckout qw( drive post_succeeded );
+use Test::Registry::Sessions qw( held_cart make_session session_offer );
+use Registry;
+use Registry::DAO::FamilyMember;
+use Registry::DAO::Offer;
+use Registry::DAO::Payment;
+use Registry::DAO::Project;
+use Registry::DAO::Resource;
+use Registry::DAO::WorkflowRun;
+use Registry::PriceOps::Hold;
+use Registry::Terms;
+
+local $ENV{STRIPE_SECRET_KEY}             = 'sk_test_placeholder_not_real';
+local $ENV{STRIPE_CONNECT_WEBHOOK_SECRET} = 'whsec_local_payment_pages';
+
+my $test_db = Test::Registry::DB->new;
+my $dao     = $test_db->db;
+my $db      = $dao->db;
+$ENV{DB_URL} = $test_db->uri;
+import_all_workflows($dao);
+my $stripe = Test::Registry::FakeStripe->new( seconds => 0.01 );
+
+my $seller = Test::Registry::Fixtures::platform_seller($db);
+$db->query( q{UPDATE registry.tenants SET stripe_charges_enabled = TRUE, stripe_details_submitted = TRUE WHERE slug = ?}, $seller );
+state_platform_terms( $db, $seller, { rate => '0.025' } );
+my $account = $db->query( 'SELECT stripe_connect_account_id FROM registry.tenants WHERE slug = ?', $seller )->array->[0];
+
+my $t      = Test::Registry::Mojo->new('Registry');
+my $minion = $t->app->minion;
+my $parent = Test::Registry::Fixtures::create_user( $dao, { username => 'pages_parent', name => 'Pages Parent',
+    email => 'pages_parent@test.example', user_type => 'parent' } );
+authenticate_as( $t, $parent );
+$t->ua->max_redirects(5);
+
+# What goes to the log is kept from the output, and read where a test is of it.
+my @logged;
+local $SIG{__WARN__} = sub { push @logged, @_ };
+
+my $NOTHING     = qr/Nothing (?:more )?has been charged/;
+my $NOT_CHECKED = qr/Your payment could not be checked just now\. Wait a moment, then press Pay again: a payment that went through is not taken twice\./;
+my $ANEW        = qr/Start a new (?:checkout|booking)/;
+my $kids        = 0;
+
+# A cart of one child held and owing $150: { run, at, session }.
+sub cart () {
+    my $kid     = Registry::DAO::FamilyMember->create( $db, { family_id => $parent->id, child_name => 'Kid ' . ++$kids, birth_date => '2016-01-01' } );
+    my $session = make_session( $db, days => [ map { days_from_now($_) } 30 .. 32 ] );
+    my ($run) = held_cart( $dao, $parent->id, [ $kid->id, $session->id, session_offer( $db, $session, price_cents => 15000 )->id, 'pay' ] );
+    return { run => $run, at => "/session-checkout/@{[ $run->id ]}/payment", seats => $session, kid => $kid };
+}
+
+# One seat of a class next week, held through the booking's own pages and owing $30.
+sub booking () {
+    my $n       = ++$kids;
+    my $teacher = Test::Registry::Fixtures::create_user( $dao, { username => "pages_teacher_$n", name => 'T', email => "t$n\@test.example", user_type => 'staff' } );
+    my $room    = Test::Registry::Fixtures::create_location( $db, { name => "Room $n", slug => "room-$n", time_zone => 'America/New_York' } );
+    my $class   = Registry::DAO::Project->create( $db, { name => "Class $n", seats_per_occurrence => 6, metadata => { location_id => $room->id } } );
+    my $event   = $db->query( q{INSERT INTO events (project_id, location_id, teacher_id, time, duration, capacity, status)
+        VALUES (?, ?, ?, now() + interval '7 days', 90, 6, 'published') RETURNING id}, $class->id, $room->id, $teacher->id )->array->[0];
+    my $seats   = Registry::DAO::Resource->for_occurrence( $db, $event );
+    my $version = Registry::DAO::Offer->create( $db, { name => 'One seat' } )->draft( $db, offer_terms( undef, class_project_id => $class->id,
+        price_cents => 3000, policies => { refund => { kind => 'none' }, expiry => { kind => 'end_of_occurrence' } } ) )->publish($db);
+    $t->post_ok('/in-studio-booking');
+    for my $form ( { occurrence_id => $seats->id }, { offer_version_id => $version->id, count => 1, agree_to_terms => 1,
+            terms_version_shown => Registry::Terms::VERSION }, { action => 'continue_logged_in' }, {} ) {
+        $t->post_ok( $t->tx->res->dom->at('#workflow-content form')->attr('action') => form => $form );
+    }
+    my $at = $t->tx->req->url->path->to_string;
+    my ($id) = $at =~ m{/in-studio-booking/([^/]+)/payment\z} or die "not at payment but at $at";
+    return { run => Registry::DAO::WorkflowRun->find( $db, { id => $id } ), at => $at, seats => $seats };
+}
+
+sub payments_of ($c) {
+    map { Registry::DAO::Payment->find( $db, { id => $_ } ) }
+        $db->query( q{SELECT id FROM payments WHERE metadata->>'workflow_run_id' = ? ORDER BY created_at}, $c->{run}->id )->arrays->flatten->each;
+}
+sub data_of ($c) { Registry::DAO::WorkflowRun->find( $db, { id => $c->{run}->id } )->data }
+sub shown () { return $t->tx->res->dom->at('main')->all_text =~ s/\s+/ /gr }
+sub says ( $what, $why ) { local $Test::Builder::Level = $Test::Builder::Level + 1; like shown(), $what, $why }
+sub says_not ( $what, $why ) { local $Test::Builder::Level = $Test::Builder::Level + 1; unlike shown(), $what, $why }
+sub press ($c) { $t->post_ok( $c->{at} )->status_is(200); return $t }
+sub back_from_stripe ( $c, $intent ) { $t->get_ok( Mojo::URL->new( $c->{at} )->query( payment_intent => $intent ) )->status_is(200) }
+sub form_secret () { my $form = $t->tx->res->dom->at('#payment-form'); return $form && $form->attr('data-client-secret') }
+
+# The payer has the card form: the intent it is for.
+sub started ($c) {
+    press($c);
+    ok form_secret(), 'the payer has the card form';
+    return ( payments_of($c) )[-1]->stripe_payment_intent_id;
+}
+sub lapse ($c) { $db->query( q{UPDATE holds SET expires_at = clock_timestamp() - interval '1 second' WHERE workflow_run_id = ?}, $c->{run}->id ) }
+
+# Somebody else takes every seat that is left.
+sub fill ($c) {
+    my $other = $c->{run}->workflow($db)->new_run($db);
+    Registry::PriceOps::Hold->place( $db, { resource_id => $c->{seats}->id, units => $c->{seats}->free_units($db), workflow_run_id => $other->id,
+        expires_at => \"clock_timestamp() + interval '1 hour'" } );
+}
+sub entitlements ($c) { $db->query( q{SELECT count(*) FROM entitlements WHERE payment_id = ANY(?)}, [ map { $_->id } payments_of($c) ] )->array->[0] }
+sub refunds ($c) { my %of = map { $_->stripe_payment_intent_id // '' => 1 } payments_of($c); grep { $_->{path} eq 'refunds' && $of{ $_->{payment_intent} } } @{ $stripe->seen->{made} } }
+sub intents ($c) { grep { $_->{path} eq 'payment_intents' && $_->{'metadata[workflow_run_id]'} eq $c->{run}->id } @{ $stripe->seen->{made} } }
+sub cancels ($intent) { scalar grep { $_->{path} eq "payment_intents/$intent/cancel" } @{ $stripe->seen->{made} } }
+
+# The page knows that the payment could not be checked, and says no more than that.
+sub only_unchecked () {
+    says( $NOT_CHECKED, 'the page says that the payment could not be checked' ); says_not( $NOTHING, 'and not that nothing was charged' ); says_not( $ANEW, 'nor does it offer to start again' );
+}
+sub booked_once ($c) {
+    is entitlements($c), 1, 'it is booked, once';
+    is scalar( refunds($c) ), 0, 'and not refunded';
+    is scalar( intents($c) ), 1, 'and was charged once';
+}
+sub refunded_once ( $c, $cents ) {
+    is entitlements($c), 0, 'nothing is booked';
+    is_deeply [ map { $_->{amount} } refunds($c) ], [$cents], 'and all of it is refunded, once';
+}
+
+for my $kind ( [ 'a cart', \&cart, 15000 ], [ 'a booking', \&booking, 3000 ] ) {
+    my ( $what, $make, $cents ) = @$kind;
+
+    subtest "$what: paid, the return could not ask Stripe, the seats lapsed, and Pay is pressed when Stripe is up again" => sub {
+        for my $is_full ( 0, 1 ) {
+            my $c      = $make->();
+            my $intent = started($c);
+            $stripe->set( intent => $intent, status => 'succeeded' )->set( down => '.' );
+            back_from_stripe( $c, $intent );
+            only_unchecked();
+            lapse($c);
+            fill($c) if $is_full;
+            press($c);
+            only_unchecked();
+            $stripe->set( down => '' );
+            press($c);
+            says_not( $NOTHING, 'the page does not say that nothing was charged' );
+            is_deeply [ map { $_->status } payments_of($c) ], [ $is_full ? 'refunded' : 'completed' ], 'the payment is known to have gone through';
+            if ($is_full) {
+                refunded_once( $c, $cents );
+                says( qr/refunded/, 'and the page says so' );
+            }
+            else { booked_once($c); says( qr/You are booked/, 'and the page says so' ) }
+
+            # Its webhook comes last and changes nothing.
+            post_succeeded( $t, ( payments_of($c) )[0], $account )->status_is(200);
+            drive($minion);
+            $is_full ? refunded_once( $c, $cents ) : booked_once($c);
+        }
+    };
+
+    subtest "$what: paid in another tab, its webhook late, Stripe down" => sub {
+        for my $is_full ( 0, 1 ) {
+            my $c      = $make->();
+            my $intent = started($c);
+            $stripe->set( intent => $intent, status => 'succeeded' )->set( down => '.' );
+            press($c);
+            only_unchecked();
+            lapse($c);
+            fill($c) if $is_full;
+            press($c);
+            only_unchecked();
+            post_succeeded( $t, ( payments_of($c) )[0], $account )->status_is(200);
+            $stripe->set( down => '' );
+            drive($minion);
+            $is_full ? refunded_once( $c, $cents ) : booked_once($c);
+        }
+    };
+
+    subtest "$what: the seats lapsed under an open card form" => sub {
+        my $c      = $make->();
+        my $intent = started($c);
+        lapse($c);
+        $stripe->set( down => 'POST .*cancel' );
+        press($c);
+        says( qr/Your earlier payment could not be stopped just now/, 'while it cannot be cancelled the page says so' ); says_not( $NOTHING, 'and nothing of a charge' ); says_not( $ANEW, 'nor does it offer to start again' );
+        $stripe->set( down => '' );
+        press($c);
+        is cancels($intent), 1, 'the intent is cancelled, so the open form cannot pay it';
+        says( qr/The seats held for this payment (?:lapsed|were let go)\. Nothing has been charged\./, 'and then the page says so' ); says( $ANEW, 'and offers to start again' );
+    };
+}
+
+subtest 'the payer paid in another tab and has another email address now' => sub {
+    my $c      = cart();
+    my $intent = started($c);
+    $db->query( q{UPDATE user_profiles SET email = 'other@test.example' WHERE user_id = ?}, $parent->id );
+    press($c);
+    is form_secret(), "${intent}_secret", 'while it is not paid the same form is shown';
+    is scalar( intents($c) ), 1, 'for the one intent';
+    $stripe->set( intent => $intent, status => 'succeeded' );
+    press($c);
+    says_not( $NOTHING, 'once it is paid nothing says otherwise' ); says( qr/You are booked/, 'and it is booked' );
+    booked_once($c);
+};
+
+subtest 'Registry has lost its key, or its tenant is not ready, after the payer paid' => sub {
+    my $c      = cart();
+    my $intent = started($c);
+    $stripe->set( intent => $intent, status => 'succeeded' );
+    { delete local $ENV{STRIPE_SECRET_KEY}; press($c); only_unchecked(); }
+    $db->query( 'UPDATE registry.tenants SET stripe_charges_enabled = FALSE WHERE slug = ?', $seller );
+    press($c);
+    booked_once($c);
+
+    my $open = do { $db->query( 'UPDATE registry.tenants SET stripe_charges_enabled = TRUE WHERE slug = ?', $seller ); cart() };
+    my $unpaid = started($open);
+    $db->query( 'UPDATE registry.tenants SET stripe_charges_enabled = FALSE WHERE slug = ?', $seller );
+    press($open);
+    is cancels($unpaid), 1, 'one that is not paid is cancelled';
+    says( qr/This payment cannot be taken right now\. Nothing has been charged\./, 'before the page says that nothing was charged' );
+    $db->query( 'UPDATE registry.tenants SET stripe_charges_enabled = TRUE WHERE slug = ?', $seller );
+};
+
+subtest 'a declined card' => sub {
+    my $c      = cart();
+    my $intent = started($c);
+    $stripe->set( intent => $intent, decline => 'Your card was declined.' );
+    back_from_stripe( $c, $intent );
+    says( qr/Your card was declined\./, 'the page says so' ); says_not( $ANEW, 'and offers no new checkout while the form in the other tab can still pay' );
+    $stripe->set( down => 'POST .*cancel' );
+    press($c);
+    ok !form_secret(), 'no new form is given while the old one could still pay';
+    is scalar( payments_of($c) ), 1, 'nor a second payment made';
+    $stripe->set( down => '' );
+    press($c);
+    isnt form_secret(), "${intent}_secret", 'a new form comes once the old intent is cancelled';
+    is cancels($intent), 1, 'which it is, once';
+};
+
+subtest 'a payment that is settling, and one that Stripe gave up' => sub {
+    my $c      = cart();
+    my $intent = started($c);
+    $stripe->set( intent => $intent, status => 'processing' );
+    lapse($c);
+    for my $look ( sub { press($c) }, sub { back_from_stripe( $c, $intent ) } ) {
+        $look->();
+        says( qr/being processed/, 'the page says that it is being processed' ); says_not( $ANEW, 'and does not offer to start again' );
+    }
+    is cancels($intent), 0, 'and nothing is cancelled';
+    $stripe->set( intent => $intent, status => 'canceled' );
+    press($c);
+    says( qr/Nothing has been charged\./, 'a cancelled one took nothing' ); says( $ANEW, 'and one may start again' );
+};
+
+subtest 'a payment that went through for another amount' => sub {
+    my $c      = cart();
+    my $intent = started($c);
+    $stripe->set( intent => $intent, status => 'succeeded', amount => 999 );
+    for my $look ( sub { press($c) }, sub { back_from_stripe( $c, $intent ) } ) {
+        $look->();
+        says( qr/Your earlier payment went through, but it does not pay for what is owed now\. Nothing more has been charged\. Please get in touch\./, 'the page says so' ); says_not( $ANEW, 'and does not offer to start again' );
+    }
+};
+
+subtest "the payer's page learned that it was paid and then stopped, so the run did not go on" => sub {
+    my $c       = cart();
+    my $intent  = started($c);
+    my $payment = ( payments_of($c) )[0];
+    $payment->mark_completed( $db, $intent );
+    post_succeeded( $t, $payment, $account )->status_is(200);
+    drive($minion);
+    booked_once($c);
+};
+
+subtest 'the page while a paid booking is made, or cannot be made' => sub {
+    my $c = booking();
+    my $intent = started($c);
+    $c->{run} = Registry::DAO::WorkflowRun->find( $db, { id => $c->{run}->id } );
+    my $complete = $c->{run}->workflow($db)->get_step( $db, { slug => 'complete' } );
+    $t->get_ok( $c->{at} =~ s/payment\z/${\ $complete->slug}/r )->status_is(200); says( qr/We are confirming your payment/, 'it says that the payment is being confirmed' ); says_not( $ANEW, 'and does not offer to start again' );
+};
+
+subtest 'the log says which error of Stripe it was, and not in its words' => sub {
+    my $c = cart();
+    started($c);
+    @logged = ();
+    $stripe->set( down => '.' );
+    press($c);
+    $stripe->set( down => '' );
+    like "@logged", qr/api_error.*503.*req_fake/, 'its type, the status and the id of the request';
+    unlike "@logged", qr/payer\@test/, 'and no address';
+};
+
+done_testing;

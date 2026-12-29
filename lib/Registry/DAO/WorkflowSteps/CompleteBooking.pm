@@ -135,6 +135,14 @@ class Registry::DAO::WorkflowSteps::CompleteBooking :isa(Registry::DAO::Workflow
             $meta );
     }
 
+    # Why the paid booking was not made, and that its payment comes back, in the booker's words.
+    sub _told ($refund) {
+        my $why = $WHY{ $refund->{reason} // 'full' } // $WHY{full};
+        return sprintf 'Your payment went through after %s, so you are not booked. '
+            . 'Your payment of $%.2f is being refunded in full.',
+            $why->[0] =~ s/\Athe class has/the class had/r, $refund->{amount_cents} / 100;
+    }
+
     # Refunds a paid booking that was not made, in full, under a key for the
     # run, so the driver's retries and the person's return ask Stripe once.
     # The platform's fee is kept, as on every refund (ADR 003). A failure is
@@ -142,10 +150,7 @@ class Registry::DAO::WorkflowSteps::CompleteBooking :isa(Registry::DAO::Workflow
     # attempt puts the run before the admins.
     method _refund ( $db, $run, $refund ) {
         my $payment = Registry::DAO::Payment->find( $db, { id => $refund->{payment_id} } );
-        my $why  = $WHY{ $refund->{reason} // 'full' } // $WHY{full};
-        my $told = sprintf 'Your payment went through after %s, so you are not booked. '
-            . 'Your payment of $%.2f is being refunded in full.',
-            $why->[0] =~ s/\Athe class has/the class had/r, $refund->{amount_cents} / 100;
+        my $told = _told($refund);
         # From a resolved promise, so a guard's die is a rejection handled below.
         return Mojo::Promise->resolve->then( sub {
             $payment->refund_async( $db, { $refund->%{qw( amount_cents idempotency_key )} } );
@@ -170,9 +175,11 @@ class Registry::DAO::WorkflowSteps::CompleteBooking :isa(Registry::DAO::Workflow
     }
 
     # The booking this run made, as its pages show it: the offer, how many,
-    # the seats, the class's local start and the policies it was sold under.
+    # the seats, the class's local start and the policies it was sold under. For one that could not be made, why.
     method prepare_template_data ( $db, $run, $params = {} ) {
         $db = $db->db if $db isa Registry::DAO;
+        my $refund = $run->data->{booking_refund};
+        return { not_booked => _told($refund) } if ref $refund eq 'HASH';
         my $id = $run->data->{owed_payment_id};
         my ($e) = defined $id && !ref $id && $id =~ $UUID
             ? Registry::DAO::Entitlement->created_by_payment( $db, $id ) : ();

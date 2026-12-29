@@ -44,44 +44,77 @@ sub new ( $class, %opt ) {
 }
 
 sub _answer ( $daemon, $seconds ) {
-    my ( %kept, @made, $in_use );
+    my ( %kept, @made, $in_use, %intent, $down );
     $in_use = 0;
     $daemon->unsubscribe('request')->on( request => sub ( $d, $tx ) {
         my $path = $tx->req->url->path->to_string =~ s{\A/v1/}{}r;
         my $give = sub ( $code, $body ) {
             $tx->res->code($code);
             $tx->res->headers->content_type('application/json');
+            $tx->res->headers->header( 'Request-Id' => 'req_fake' );
             $tx->res->body( encode_json($body) );
             $tx->resume;
         };
         return $give->( 200, { made => \@made, in_use => $in_use } ) if $path eq '/seen';
+        if ( $path eq '/set' ) {
+            my $set = $tx->req->query_params->to_hash;
+            $down = $set->{down} if exists $set->{down};
+            if ( my $was = $intent{ $set->{intent} // '' } ) {
+                $was->{$_} = $set->{$_} for grep { exists $set->{$_} } qw( status amount );
+                $was->{last_payment_error} = { message => $set->{decline} } if $set->{decline};
+            }
+            return $give->( 200, {} );
+        }
 
-        my $key  = $tx->req->headers->header('Idempotency-Key');
         my $sent = $tx->req->body;
+        return $give->( 503, { error => { type => 'api_error', message => 'We are down, payer@test.example.' } } )
+            if length( $down // q{} ) && join( q{ }, $tx->req->method, $path ) =~ /$down/;
+        if ( $tx->req->method eq 'GET' && $path =~ m{\Apayment_intents/(\w+)\z} && $intent{$1} ) { return $give->( 200, $intent{$1} ) }
+
+        my $key = $tx->req->headers->header('Idempotency-Key');
         if ( defined $key && ( my $first = $kept{$key} ) ) {
-            return $give->( 400, { error => { type => 'idempotency_error', message => 'Other parameters under one key' } } )
+            return $give->( 400, { error => { type => 'idempotency_error', message => 'Other parameters under one key, payer@test.example' } } )
                 if $first->{sent} ne $sent;
-            return $give->( 200, $first->{body} ) if $first->{body};
+            return $give->( $first->{code}, $first->{body} ) if $first->{body};
             $in_use++;
             return $give->( 409, { error => { type => 'invalid_request_error', code => 'idempotency_key_in_use',
                 message => 'There is currently another request in progress using this idempotency key.' } } );
         }
-        my $slot = { sent => $sent };
+        my $slot = { sent => $sent, code => 200 };
         $kept{$key} = $slot if defined $key;
         Mojo::IOLoop->timer( $seconds => sub {
-            my $n    = @made + 1;
-            my $body = $path eq 'payment_intents' ? { id => "pi_fake_$n", client_secret => "pi_fake_${n}_secret", status => 'requires_payment_method' }
-                : $path eq 'customers'                           ? { id => "cus_fake_$n" }
-                : $path =~ m{\Apayment_intents/(\w+)/cancel\z} ? { id => $1, status => 'canceled' }
-                : $path eq 'accounts'                            ? { id => "acct_fake_$n" }
-                : $path eq 'account_links'                       ? { id => "link_$n", url => 'https://connect.stripe.com/setup/fake' }
-                :                                                  { id => "obj_fake_$n" };
-            push @made, { path => $path, id => $body->{id}, %{ $tx->req->body_params->to_hash } };
+            my $n       = @made + 1;
+            my $asked   = $tx->req->body_params->to_hash;
+            my ($ended) = $path =~ m{\Apayment_intents/(\w+)/cancel\z};
+            if ( $ended && ( $intent{$ended} // {} )->{status} && $intent{$ended}{status} =~ /\A(?:succeeded|processing|canceled)\z/ ) {
+                $slot->@{qw( code body )} = ( 400, { error => { type => 'invalid_request_error', code => 'payment_intent_unexpected_state',
+                    message => "You cannot cancel this PaymentIntent because it has a status of $intent{$ended}{status}." } } );
+                return $give->( $slot->@{qw( code body )} );
+            }
+            $intent{$ended}{status} = 'canceled' if $ended;
+            my $body = $path eq 'payment_intents'
+                    ? { id => "pi_fake_$n", client_secret => "pi_fake_${n}_secret", status => 'requires_payment_method', amount => $asked->{amount},
+                        metadata => { map { /\Ametadata\[(.+)\]\z/ ? ( $1 => $asked->{$_} ) : () } keys %$asked } }
+                : $path eq 'customers'     ? { id => "cus_fake_$n" }
+                : $ended                   ? { id => $ended, status => 'canceled' }
+                : $path eq 'refunds'       ? { id => "re_fake_$n", status => 'succeeded', $asked->%{qw( amount payment_intent )} }
+                : $path eq 'accounts'      ? { id => "acct_fake_$n" }
+                : $path eq 'account_links' ? { id => "link_$n", url => 'https://connect.stripe.com/setup/fake' }
+                :                            { id => "obj_fake_$n" };
+            $intent{ $body->{id} } = {%$body} if $path eq 'payment_intents';
+            push @made, { path => $path, id => $body->{id}, %$asked };
             $slot->{body} = $body;
             $give->( 200, $body );
         } );
     } );
     return;
+}
+
+# set(intent => its id, status =>, amount =>, decline => what the card's bank said): what became of an intent.
+# set(down => pattern): it fails each request whose "METHOD path" matches, and with '' none.
+sub set ( $self, %state ) {
+    Mojo::UserAgent->new->get( "http://127.0.0.1:$self->{port}/set" => form => \%state )->result;
+    return $self;
 }
 
 # What it made, in order, each { path, id, and the parameters sent }; and how often a key was in use.

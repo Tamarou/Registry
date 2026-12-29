@@ -9,7 +9,8 @@ class Registry::Service::Stripe {
     use Mojo::UserAgent;
     use Mojo::JSON qw(encode_json decode_json);
     use Digest::SHA qw(hmac_sha256_hex);
-    use Carp qw(croak);
+    use Carp qw(croak shortmess);
+    use Registry::Service::Stripe::Error;
 
     field $ua :reader = Mojo::UserAgent->new;
     field $api_key :param;
@@ -117,20 +118,19 @@ class Registry::Service::Stripe {
             my $res = $tx->result;
             
             unless ($res->is_success) {
-                my $error_body = $res->body;
-                my $error_data;
-                
-                try {
-                    $error_data = decode_json($error_body);
-                } catch ($e) {
-                    croak "Stripe API Error: HTTP " . $res->code . " - " . ($error_body // 'Unknown error');
+                my $error_body = $res->body // '';
+                my %is = ( status => $res->code, request_id => $res->headers->header('Request-Id') );
+                my $said;
+                try { $said = decode_json($error_body)->{error} }
+                catch ($e) {
+                    die Registry::Service::Stripe::Error->new( %is, type => 'API Error',
+                        text => shortmess("Stripe API Error: HTTP $is{status} - $error_body") );
                 }
-                
-                my $error_msg = $error_data->{error}{message} // 'Unknown Stripe error';
-                my $error_type = $error_data->{error}{type} // 'api_error';
-                my $error_code = $error_data->{error}{code} // '';
-                
-                croak "Stripe $error_type: $error_msg" . ($error_code ? " ($error_code)" : '');
+
+                my $type = $said->{type} // 'api_error';
+                my $code = $said->{code} // '';
+                die Registry::Service::Stripe::Error->new( %is, type => $type, code => $code, param => $said->{param},
+                    text => shortmess( "Stripe $type: " . ( $said->{message} // 'Unknown Stripe error' ) . ( $code ? " ($code)" : '' ) ) );
             }
             
             return decode_json($res->body);

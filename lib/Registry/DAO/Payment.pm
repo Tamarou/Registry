@@ -6,6 +6,7 @@ use Object::Pad;
 class Registry::DAO::Payment :isa(Registry::DAO::Object) {
 
 use Registry::Service::Stripe;
+use Registry::Service::Stripe::Error;
 use Registry::PriceOps::RevenueShare;
 use Registry::PriceOps::PlatformTerms ();
 use Registry::PriceOps::Instalments ();
@@ -1930,14 +1931,16 @@ field $_stripe_client = undef;
         # retry until the key expires (24 hours), so staff are told rather than
         # left to a row that quietly cannot be paid.
         if ( !$unsent && ( $error // '' ) =~ /\AStripe idempotency_error:/ ) {
-            warn "payment $id: Stripe refused the retried create as a changed request under the same key: $error\n";
+            warn "payment $id: Stripe refused the retried create as a changed request under the same key: "
+              . Registry::Service::Stripe::Error->for_log($error) . "\n";
             require Registry::DAO::Notification;
             Registry::DAO::Notification->alert_admins( $db, 'A payment could not be started',
                 "Stripe will not accept payment $id again for 24 hours: its request changed after "
               . 'it was first sent. The family can pay again from a new checkout.',
                 { payment_id => $id } );
         }
-        die "Failed to create payment intent: $error";
+        my $before = 'Failed to create payment intent: ';
+        die ref $error && $error isa Registry::Service::Stripe::Error ? $error->after($before) : $before . $error;
     }
 
     method create_payment_intent ($db, $args = {}) {
@@ -2428,7 +2431,7 @@ SQL
         $db = $db->db if $db isa Registry::DAO;
 
         my $from  = __CLASS__->_legal_predecessors('failed');
-        my $moved = $db->query( <<'SQL', $error, $id, $from )->rows;
+        my $moved = $db->query( <<'SQL', "$error", $id, $from )->rows;
             UPDATE payments
                SET status = 'failed', error_message = ?
              WHERE id = ? AND status = ANY(?)
@@ -2436,7 +2439,7 @@ SQL
         return 0 unless $moved;
 
         $status        = 'failed';
-        $error_message = $error;
+        $error_message = "$error";
         return 1;
     }
 
@@ -2871,6 +2874,40 @@ SQL
             );
     }
     
+    # Asks Stripe what became of this payment's intent: a promise of the intent. One that is paid, settling or
+    # cancelled is written on the row. An answer that did not come is a rejection, and changes nothing.
+    method ask_stripe_async ($db) {
+        my $intent_id = $stripe_payment_intent_id;
+        return Mojo::Promise->resolve->then( sub { $self->stripe_client->retrieve_payment_intent_async($intent_id) } )->then( sub ($intent) {
+            my $is = $intent->{status} // '';
+            if ( $is eq 'succeeded' || $is eq 'processing' ) {
+                my $tx = $db->begin;
+                $self->_apply_intent( $db, $intent, $intent_id );
+                $tx->commit;
+            }
+            $self->record_cancelled($db) if $is eq 'canceled';
+            return $intent;
+        } );
+    }
+
+    # Stripe says that this payment's intent is cancelled: nobody can pay it any more. The row fails, unless its money has moved.
+    method record_cancelled ($db) {
+        $self->_record_intent_failure_write( $db, 'Cancelled before it was paid.' ) unless $status eq 'failed';
+        $db->query( q{UPDATE payments SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('cancelled_intent_id', ?::text)
+                       WHERE id = ?}, $stripe_payment_intent_id, $id );
+        $metadata->{cancelled_intent_id} = $stripe_payment_intent_id;
+        return;
+    }
+
+    # The person came back from Stripe, which says that their card was declined for $why.
+    method record_decline ( $db, $why ) { $self->_record_intent_failure_write( $db, $why ) }
+
+    # Whether this payment has an intent that is not known to be cancelled: it may be paid, now or later.
+    method has_open_intent {
+        return 0 unless defined $stripe_payment_intent_id;
+        return ( ( $metadata // {} )->{cancelled_intent_id} // '' ) eq $stripe_payment_intent_id ? 0 : 1;
+    }
+
     # Every failure before the request is dispatched carries this. Nothing
     # downstream of create_refund_async may use it.
     use constant REFUND_NOT_SENT => 'REFUND_NOT_SENT';

@@ -25,43 +25,31 @@ class Registry::DAO::WorkflowSteps::PayChangeDifference :isa(Registry::DAO::Work
             return { stay => 1, errors => [$refusal] };
         }
         return {} unless $change->{charge_cents};
+        return $self->SUPER::process( $db, $form_data, $run );
+    }
+
+    # Asked before a charge, and, when the run has one, only once Stripe has said that it is not paid. A run that
+    # is refused here has its charge cancelled first (_refuse): nobody would move the booking for it.
+    method before_charge ( $db, $run ) {
+        my $entitlement = Registry::DAO::Entitlement->find( $db, { id => $run->data->{change_hold}{entitlement_id} } );
         my $payer = Registry::DAO::WorkflowSteps::ChooseChangeTarget->payer_id($entitlement)
             or return { stay => 1, errors => ['This booking has no family to bill for the change'] };
         # An approved change's payer comes when the email is read, which may be after the hold the
         # driver placed ran out: a fresh one is taken, checked as hold-target checks it, at the price quoted.
-        if ( !defined $form_data->{payment_intent_id} && $self->_hold_lapsed( $db, $run ) ) {
+        if ( $self->_hold_lapsed( $db, $run ) ) {
             my $hold = $self->workflow($db)->get_step( $db, { slug => 'hold-target' } )->rehold( $db, $run );
-            return $self->_refuse_after_retiring( $db, $run, $hold ) if $hold->{change_refused};
             return $hold if %$hold;
         }
         # The booking's family pays, even when staff or an admin run the change for them.
         $run->update_data( $db, { payment_user_id => $payer } );
-        return $self->SUPER::process( $db, $form_data, $run );
+        return $self->SUPER::before_charge( $db, $run );
     }
 
-    # The run is to end refused, but its charge may be open at Stripe, where the old card form could still
-    # pay it (nobody would then move the booking or be told). Its intent is cancelled first; one that
-    # succeeded meanwhile is settled and the run goes on through complete-change's late-payment path,
-    # and one still settling is waited for.
-    method _refuse_after_retiring ( $db, $run, $refusal ) {
-        my $payment = $self->_run_payment( $db, $run );
-        return $refusal unless $payment && defined $payment->stripe_payment_intent_id
-            && ( $payment->status eq 'pending' || $payment->status eq 'processing' );
-        return $self->_retire_intent( $db, $run, $payment, 1 )->then(
-            sub ($paid) { $paid ? {} : $refusal },
-            sub ($why)  { $self->_stay( errors => [ $self->_in_plain_words( $run, $why,
-                'Your earlier payment could not be checked just now. Nothing more has been charged. Wait a moment, then press Pay again.' ) ] ) },
-        );
-    }
-
-    # An approved change run whose payment is not made and whose hold is no longer live.
+    # An approved change run whose hold is no longer live.
     method _hold_lapsed ( $db, $run ) {
         my $owed = $run->data->{owed_payment};
         my $id   = ref $owed eq 'HASH' ? $owed->{hold_id} : undef;
-        return 0 unless defined $id && !ref $id && !$self->_paid( $db, $run );
-        # A payment still settling is waited for, never refused over: it may yet be paid.
-        my $open = $self->_run_payment( $db, $run );
-        return 0 if $open && $open->status eq 'processing';
+        return 0 unless defined $id && !ref $id;
         my $asked = Registry::DAO::EntitlementRequest->for_run( $db, $run->id );
         return 0 unless $asked && $asked->state eq 'approved';
         my $live = Registry::PriceOps::Hold->live_sql('holds');

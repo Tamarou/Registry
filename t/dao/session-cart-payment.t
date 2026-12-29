@@ -222,6 +222,9 @@ subtest 'a retry after a decline cancels the declined intent first' => sub {
     is $declined->status, 'failed', 'declined';
     my @cancelled;
     no warnings 'redefine';
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = sub ( $s, $id ) {
+        Mojo::Promise->resolve( { id => $id, status => 'requires_payment_method' } );
+    };
     local *Registry::Service::Stripe::cancel_payment_intent_async = sub ( $s, $id, $p = {} ) {
         push @cancelled, [ $id, $p->{_idempotency_key}, $s->stripe_account ];
         Mojo::Promise->resolve( { id => $id, status => 'canceled' } );

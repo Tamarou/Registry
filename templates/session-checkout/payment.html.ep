@@ -8,8 +8,8 @@
 % my $saves_card = grep { ref $_ eq 'HASH' && ( $_->{kind} // '' ) eq 'instalments' } @{ ref $owed->{lines} eq 'ARRAY' ? $owed->{lines} : [] };
 %= include 'in-studio-booking/_errors'
 
-% if (@{ stash('errors') // [] }) {
-%# Refused (a lapsed hold, checkout closed): a way out. A new run each time,
+% if (@{ stash('errors') // [] } && stash('may_start_anew')) {
+%# Refused, and no card form of this run can still be paid (a lapsed hold, checkout closed): a way out. A new run each time,
 %# so a POST: a GET of the workflow resumes this run, still at payment.
 <form method="POST" action="<%= url_for('workflow_start', workflow => 'session-checkout') %>">
   <div class="form-actions">

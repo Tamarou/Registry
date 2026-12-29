@@ -183,7 +183,11 @@ Send customers to `/in-studio-booking`. The screens are:
 
 If the hold lapses before the customer pays, the payment screen says "The
 seats held for this payment lapsed. Nothing has been charged." and the
-customer starts again.
+customer starts again. The screen says so only when that is known: if a card
+form was already shown, Registry first asks Stripe whether it was paid, and
+cancels it if it was not. If it was paid, the booking is made, or refunded in
+full when the seats are gone. If Stripe cannot be asked, the screen says "Your
+payment could not be checked just now." and nothing of a charge.
 
 **When the studio cannot take payment yet**, the payment screen says "This
 payment cannot be taken right now. Nothing has been charged." This happens
