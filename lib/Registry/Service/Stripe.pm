@@ -5,6 +5,7 @@ use 5.42.0;
 use Object::Pad;
 
 class Registry::Service::Stripe {
+    use Mojo::Promise;
     use Mojo::UserAgent;
     use Mojo::JSON qw(encode_json decode_json);
     use Digest::SHA qw(hmac_sha256_hex);
@@ -60,9 +61,30 @@ class Registry::Service::Stripe {
         );
     }
 
+    # The seconds between the tries of a request whose idempotency key is in use.
+    my @IN_USE_WAITS = ( 0.25, 0.5, 1, 2, 4 );
+
+    # Stripe refuses a request while another with the same idempotency key still
+    # runs, as when a button is pressed twice at once. It did nothing for the
+    # refused one, and soon answers it as it answered the first, so it is sent
+    # again, on a timer that keeps nobody else waiting.
+    method _request_async($method, $endpoint, $data = {}, $idempotency_key = undef, $on_platform = 0) {
+        my @waits = @IN_USE_WAITS;
+        my $send = sub { $self->_send_async( $method, $endpoint, $data, $idempotency_key, $on_platform ) };
+        return $send->() unless defined $idempotency_key;
+        my $try = sub {
+            my $again = __SUB__;
+            return $send->()->catch( sub ($error) {
+                die $error unless @waits && $error =~ /\(idempotency_key_in_use\)/;
+                return Mojo::Promise->timer( shift @waits )->then($again);
+            } );
+        };
+        return $try->();
+    }
+
     # $on_platform drops Stripe-Account, for objects only the platform's own
     # account holds.
-    method _request_async($method, $endpoint, $data = {}, $idempotency_key = undef, $on_platform = 0) {
+    method _send_async($method, $endpoint, $data, $idempotency_key, $on_platform) {
         my $url = "https://api.stripe.com/v1/$endpoint";
         my $headers = {
             'Authorization' => "Bearer $api_key",

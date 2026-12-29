@@ -85,6 +85,7 @@ method _charge ( $db, $run ) {
     my $owed = $self->owed_payment( $db, $run );
     return $self->_stay( errors => $owed->{errors} ) if $owed->{errors};
     my $payment = $owed->{payment};
+    return {} if $owed->{is_paid};
 
     my $user = Registry::DAO::User->find( $db, { id => $payment->user_id } );
     return $payment->create_payment_intent_async( $db, {
@@ -115,14 +116,36 @@ method moved_on ( $db, $run ) {
 # controller hands it to process only for a step that has this.
 method handle_payment_callback ( $db, $run, $form_data ) { $self->process( $db, $form_data, $run ) }
 
-# owed_payment($db, $run) -> { payment => Payment } | { errors => [...] }
+# owed_payment($db, $run) -> { payment => Payment, is_paid? } | { errors => [...] }
 #
-# The pending payment for what the run owes: this run's own still-open row
-# when there is one, otherwise a new row stamped with the offer version and
-# the seller's platform terms (Payment->create). Refused, with no row written,
-# for anything that would charge the wrong amount, nothing, or the wrong account.
+# The payment for what the run owes: this run's own still-open row when there
+# is one, otherwise a new row stamped with the offer version and the seller's
+# platform terms (Payment->create). One that was paid meanwhile says so.
+#
+# Looking it up and making it are one, under the lock of the run's row: of two
+# requests at once the second waits, reads the run again, and gets the first
+# one's payment. The lock is let go before Stripe is asked.
 method owed_payment ( $db, $run ) {
     $db = $db->db if $db isa Registry::DAO;
+    my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+    $run->update_data( $db, {} );    # takes the lock and reads the data again
+    my $owed;
+    if ( $self->_paid( $db, $run ) ) {
+        $owed = { payment => $self->_run_payment( $db, $run ), is_paid => 1 };
+    }
+    else {
+        $owed = $self->owed_row( $db, $run );
+        $owed = $self->open_or_create_payment( $db, $run, $owed ) unless $owed->{errors};
+    }
+    $tx->commit if $tx;
+    return $owed;
+}
+
+# owed_row($db, $run) -> { amount_cents, offer_version_id, metadata } | { errors => [...] }
+#
+# What the payment is to say. Refused, with no row written, for anything that
+# would charge the wrong amount, nothing, or the wrong account.
+method owed_row ( $db, $run ) {
     my sub refuse ($why) { return { errors => [$why] } }
 
     my $owed = $run->data->{owed_payment};
@@ -146,11 +169,11 @@ method owed_payment ( $db, $run ) {
              WHERE v.id = ? AND p.id = ? AND v.published_at IS NOT NULL
         }, $version, $plan )->rows;
 
-    return $self->open_or_create_payment( $db, $run, {
+    return {
         amount_cents     => $amount,
         offer_version_id => $version,
         metadata         => { payment_plan_id => $plan },
-    } );
+    };
 }
 
 # payer_id($run) -> the user the payment is made for: the one a step named
@@ -187,7 +210,7 @@ method payer_and_seller_refusal ( $db, $run ) {
 # open_or_create_payment($db, $run, { amount_cents, offer_version_id, metadata })
 #   -> { payment => Payment } | { errors => [...] }
 #
-# This run's open payment is reused, so a second submit sends the same
+# Called by owed_payment, which holds the run's lock. This run's open payment is reused, so a second submit sends the same
 # idempotency key and Stripe makes one intent. One that no longer matches
 # what is owed is refused rather than re-priced under the same key.
 # shortcut: a changed amount dead-ends the run; cancel and rotate as the
