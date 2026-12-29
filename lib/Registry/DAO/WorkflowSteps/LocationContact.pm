@@ -8,6 +8,7 @@ class Registry::DAO::WorkflowSteps::LocationContact :isa(Registry::DAO::Workflow
 use constant CONNECTOR => 'access';
 
 use Registry::DAO::Location;
+use Registry::DAO::Tenant;
 use Registry::DAO::User;
 
 # The page makes "the location's details" a link to that step.
@@ -45,13 +46,10 @@ method process ($db, $form_data, $run = undef) {
         push @errors, 'Contact email is required' unless length $email;
 
         unless (@errors) {
-            # Pre-check: if a user already has this email, point Victoria
-            # at the existing-user picker instead of hitting the DB
-            # unique-constraint error.
+            # Pre-check: if a user already has this email, say what can be
+            # done instead of hitting the DB unique-constraint error.
             if ( Registry::DAO::User->email_taken( $raw, $email ) ) {
-                push @errors,
-                  "A user with email $email already exists. "
-                  . "Pick them from the existing-contact list instead.";
+                push @errors, $self->_is_known( $raw, $email );
             }
             else {
                 my $user = eval {
@@ -63,15 +61,13 @@ method process ($db, $form_data, $run = undef) {
                     });
                 };
                 if ( $user ) {
-                    require Registry::DAO::Tenant;
                     Registry::DAO::Tenant->admit_new_account( $db, $user );
                 }
                 if (my $e = $@) {
                     my $msg = "$e";
                     if ($msg =~ /duplicate key|unique constraint|already exists/i) {
                         push @errors,
-                          "A user with that email already exists. "
-                          . "Pick them from the existing-contact list instead.";
+                          'An account with that email address has just been made. Send the form again.';
                     }
                     else {
                         push @errors, "Failed to create contact user: $msg";
@@ -130,6 +126,24 @@ method _candidates ($db) {
                                        THEN u.user_type END) IN ('admin', 'staff')
           ORDER BY 2, u.id}
     )->hashes->to_array;
+}
+
+# What to do when somebody is to be a new contact whose address an account here has: choose them, when the form offers
+# them. The People page lists by user_type, so it has not everybody who left the staff, and it can change the role only
+# of who has one here.
+method _is_known ($db, $email) {
+    my %is_offered = map { $_->{id} => 1 } $self->_candidates($db)->@*;
+    my @known      = Registry::DAO::User->list( $db, { email => $email } )->@*;
+    return "A user with email $email already exists. Pick them from the existing-contact list instead."
+        if grep { $is_offered{ $_->id } } @known;
+
+    my %is_known  = map { $_->id => 1 } @known;
+    my $tenant    = $db->query('SELECT current_schema()')->array->[0];
+    my $on_people = grep { $is_known{ $_->id } && Registry::DAO::Tenant->role_in( $db, $tenant, $_->id ) } Registry::DAO::User->people($db);
+    return "$email belongs to an account here that is not on the staff, so it cannot be a new contact. "
+        . ( $on_people
+            ? 'On the People page you can change their role to Staff. Then choose them from the list.'
+            : 'Choose somebody from the list, or give another email address.' );
 }
 
 method prepare_template_data ($db, $run, $params = {}) {

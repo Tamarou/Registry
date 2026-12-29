@@ -266,8 +266,11 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
         return $events;
     }
 
-    # What only a day's list reads, per event: the marks taken and whether it has a register.
+    # What only a day's list reads, per event: the last day of its session, which tells one from another that is alike
+    # until then, the marks taken and whether it has a register.
     my $ATTENDANCE_COLUMNS = qq{,
+                (SELECT to_char(max(d.time AT TIME ZONE dl.time_zone), 'YYYY-MM-DD') FROM events d JOIN locations dl ON dl.id = d.location_id
+                  WHERE d.session_resource_id = e.session_resource_id) AS session_last_day,
                 (SELECT count(*) FROM entitlement_uses x WHERE x.event_id = e.id) AS attendance_taken,
                 (SELECT count(*) FROM entitlement_uses x WHERE x.event_id = e.id AND x.mark = 'present') AS present_count,
                 (SELECT count(*) FROM entitlement_uses x WHERE x.event_id = e.id AND x.mark = 'absent') AS absent_count,
@@ -289,6 +292,7 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
         if ( $to eq $date ) { delete $_->{local_date} for @$results }
 
         for my $event (@$results) {
+            delete $event->{session_last_day} unless defined $event->{session_last_day};    # an occurrence of a class has none
             $event->{attendance_status} =
                   $event->{attendance_taken} > 0       ? 'completed'
                 : !$event->{has_register}              ? 'no_register'

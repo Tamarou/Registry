@@ -7,6 +7,7 @@ use Object::Pad;
 class Registry::DAO::WorkflowSteps::GenerateEvents :isa(Registry::DAO::WorkflowStep) {
 use constant CONNECTOR => 'open';
 
+use Registry::DAO::Location;
 use Registry::DAO::Resource;
 use Registry::DAO::WorkflowSteps::GenerateOccurrences;
 use DateTime;
@@ -180,10 +181,14 @@ method create_session_for_location ($db, $project_data, $location, $params, $tea
     };
     if ($same) {
         my $status = $same->session_status($db);
+        # The range of the dashboard's Program Overview that has it, by the day it is at the location.
+        my $today = DateTime->now( time_zone => Registry::DAO::Location->find( $db, { id => $location->{id} } )->time_zone )->ymd;
+        my $under = $from gt $today ? 'Upcoming' : $to ge $today ? 'Current' : 'All';
         return { error => "$project_data->{project_name} already has a session at $location->{name} on the same days at the same times: "
             . $same->name_with_days($db) . '. '
             . ( $status eq 'draft'
-                ? 'It is a draft, so families do not see it. An administrator can price it in session setup and publish it on the admin dashboard.'
+                ? 'It is a draft, so families do not see it. An administrator can price it in session setup and publish it on the '
+                    . "admin dashboard, where Program Overview shows it under $under."
                 : "It is $status. Choose other dates." ) };
     }
     # The error itself names rows, so it is not shown.

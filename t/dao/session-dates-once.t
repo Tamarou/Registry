@@ -9,8 +9,10 @@ use DateTime;
 use Test::Registry::AdminData qw( family_with_child );
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
-use Test::Registry::Helpers qw( days_from_now import_all_workflows );
+use Test::Registry::Helpers qw( authenticate_as days_from_now import_all_workflows join_tenant );
+use Test::Registry::Mojo;
 use Test::Registry::Sessions qw( add_cart_line book_child cart_run make_session session_offer );
+use Registry;
 use Registry::DAO::AdminDashboard;
 use Registry::DAO::Event;
 use Registry::DAO::Family;
@@ -23,6 +25,7 @@ use Registry::DAO::WorkflowRun;
 my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
+$ENV{DB_URL} = $test_db->uri;
 import_all_workflows($dao);
 
 # Tomorrow and the days after it, so that the family's coming days have one.
@@ -104,6 +107,34 @@ subtest 'the family home and the admin dashboard' => sub {
         is $row->{title}, $TITLE{$which}, "$which: the overview has the name alone";
         is $row->{name}, $session{$which}->name, 'and the whole one, for a list without days';
     }
+};
+
+# One that starts with another at the same hour, and ends later. Staff take attendance from this list.
+subtest 'the list of a day tells sessions apart by their last day' => sub {
+    my $longer = generated( 0, 3 );
+    my $admin  = Test::Registry::Fixtures::create_user( $dao, { username => 'once_admin', name => 'Once Admin', email => 'admin@once.test', user_type => 'admin' } );
+    join_tenant( $dao, $admin, 'admin' );
+    $db->query( 'UPDATE events SET teacher_id = ? WHERE session_resource_id = ?', $admin->id, $longer->id );
+    my $words = sub ($who) {
+        my $t = Test::Registry::Mojo->new('Registry');
+        authenticate_as( $t, $who );
+        my $page = $t->get_ok( '/admin/dashboard/todays_events?date=' . $day->(0) )->status_is(200)->tx->res->dom;
+        return [ sort map { s/\s+/ /gr } $page->find('.item-main')->map('all_text')->each ];
+    };
+    my @club = grep {/Kite Club at Kite Hall/} $words->($admin)->@*;
+    is scalar @club, 2, 'both are listed';
+    like $club[0], qr/until \Q@{[ $day->(7) ]}\E/,  'the shorter has its last day';
+    like $club[1], qr/until \Q@{[ $day->(14) ]}\E/, 'and the longer its own';
+    like $_, qr/until \d{4}-\d\d-\d\d/, 'so has one named by hand' for grep {/Morning Kites/} $words->($admin)->@*;
+
+    my $staff = Test::Registry::Fixtures::create_user( $dao, { username => 'once_staff', name => 'Once Staff', email => 'staff@once.test', user_type => 'staff' } );
+    join_tenant( $dao, $staff, 'staff' );
+    $db->query( 'UPDATE events SET teacher_id = ? WHERE session_resource_id IN (?, ?)', $staff->id, $longer->id, $session{generated}->id );
+    my $t = Test::Registry::Mojo->new('Registry');
+    authenticate_as( $t, $staff );
+    my $week = $t->get_ok('/admin/dashboard/todays_events')->status_is(200)->tx->res->dom->at('#week-ahead');
+    my $said = $week ? $week->all_text : '';
+    like $said, qr/until \Q$_\E/, "the week ahead has the one until $_" for $day->(7), $day->(14);
 };
 
 done_testing;

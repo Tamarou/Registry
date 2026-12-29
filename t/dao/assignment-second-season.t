@@ -14,6 +14,7 @@ use Test::Registry::Fixtures;
 use Test::Registry::Fork qw( forget_inherited_handles reap );
 use Test::Registry::Helpers qw( days_from_now import_all_workflows join_tenant );
 use Test::Registry::SoloVersion qw( accept_solo );
+use Registry::DAO::AdminDashboard;
 use Registry::DAO::Project;
 use Registry::DAO::Resource;
 use Registry::DAO::Workflow;
@@ -96,7 +97,7 @@ for my $which ( sort keys %in ) {
         }
         my $same = assign( $where, $project, $here, { monday => '10:00', friday => '10:00' }, $day->(-2), 2 );
         my $there = "Kite Club already has a session at Kite Hall on the same days at the same times: Kite Club at Kite Hall, ${\$day->(0)} to ${\$day->(11)}.";
-        is_deeply $same->{errors}, ["$there It is a draft, so families do not see it. An administrator can price it in session setup and publish it on the admin dashboard."],
+        is_deeply $same->{errors}, ["$there It is a draft, so families do not see it. An administrator can price it in session setup and publish it on the admin dashboard, where Program Overview shows it under Upcoming."],
             'also when it is asked from a day on which nothing is, and the sentence says that it is a draft';
         my ($first) = grep { $_->name eq 'Kite Club at Kite Hall, ' . $day->(0) . ' to ' . $day->(11) } Registry::DAO::Resource->sessions_of( $db, $project->id )->@*;
         $first->set_session_published( $db, 1 );
@@ -110,6 +111,19 @@ for my $which ( sort keys %in ) {
         like assign( $where, $project, $here, @dawn )->{errors}[0], qr/times: Dawn Kites, \S+ to \S+\. It is published\. Choose other dates\.\z/, 'one named by hand is named so';
         $db->query( q{UPDATE events SET status = 'draft' WHERE id = (SELECT e.id FROM events e JOIN resources r ON r.id = e.session_resource_id WHERE r.name = 'Dawn Kites' LIMIT 1)} );
         like assign( $where, $project, $here, @dawn )->{errors}[0], qr/It is a draft/, 'and is a draft as the dashboard has it, when a day is one';
+    };
+
+    subtest "$which: a draft is where the sentence says" => sub {
+        my $project = Registry::DAO::Project->create( $db, { name => 'Old Club', status => 'published', metadata => {} } );
+        my %daily   = map { $_ => '10:00' } qw( monday tuesday wednesday thursday friday saturday sunday );
+        for my $case ( [ Upcoming => 7, 1 ], [ Current => -7, 3 ], [ All => -30, 1 ] ) {
+            my ( $under, $from, $weeks ) = @$case;
+            my @how = ( $where, $project, [ $place{Kite}->id ], \%daily, days_from_now($from), $weeks );
+            is assign(@how)->{next_step}, 'complete', "one that begins in $from days";
+            like assign(@how)->{errors}[0], qr/shows it under $under\.\z/, "is under $under";
+            my ($listed) = grep { $_->{program_id} eq $project->id } Registry::DAO::AdminDashboard->program_overview( $db, lc $under )->@*;
+            ok scalar( grep { $_->{first_day} eq days_from_now($from) } $listed->{sessions}->@* ), 'and the dashboard has it there';
+        }
     };
 
     subtest "$which: a refusal for one place makes none" => sub {
