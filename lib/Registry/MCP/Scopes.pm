@@ -41,7 +41,7 @@ sub words ( $class, $scopes, $finances ) {
             $finances ? 'Read your revenue, refunds, money owed and prices' : (),
         ) : (),
         $has{$PAGES}
-            ? "Read the pages you can open here, with the names and email addresses of your staff. Children's and families' details are left out."
+            ? "Read the pages you can open here, with the names and email addresses of the staff and admins listed there. Children's and families' details are left out."
             : (),
     );
 }

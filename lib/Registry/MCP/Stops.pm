@@ -79,14 +79,15 @@ sub is_page ( $class, $slug ) { return exists $PAGE{ $slug // '' } }
 sub may_enter ( $class, $reason ) { return exists $MAY_ENTER{ $reason // '' } }
 
 # The first step of $workflow that is closed, as { step => its slug, reason },
-# or undef when the connector can take it to its end.
-sub first_stop ( $class, $db, $workflow ) {
-    my $step = $workflow->first_step($db) or return { step => undef, reason => 'not yet' };
+# or undef when the connector can take it to its end. $walk, a Registry::DAO::WorkflowWalk, has the
+# steps of all workflows of $db, for a caller that asks about many.
+sub first_stop ( $class, $db, $workflow, $walk = undef ) {
+    my $step = ( $walk ? $walk->first($workflow) : $workflow->first_step($db) ) or return { step => undef, reason => 'not yet' };
     my %seen;
     while ( $step && !$seen{ $step->id }++ ) {
         my $reason = $class->reason( $db, $workflow, $step );
         return { step => $step->slug, reason => $reason } if $reason;
-        $step = $step->next_step($db);
+        $step = $walk ? $walk->next($step) : $step->next_step($db);
     }
     return undef;
 }

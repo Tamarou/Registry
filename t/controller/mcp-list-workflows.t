@@ -184,6 +184,35 @@ subtest 'each person is told of what they may use' => sub {
     $db->query( q{UPDATE workflow_steps SET class = 'Registry::DAO::WorkflowSteps::ProgramTypeSelection' WHERE class LIKE '%::Gone'} );
 };
 
+subtest 'the list costs the same however many workflows there are' => sub {
+    my ( $queries, $connections );
+    my $ask = sub ($who) {
+        my ( $query, $connect ) = ( \&Mojo::Pg::Database::query, \&DBI::connect );
+        ( $queries, $connections ) = ( 0, 0 );
+        no warnings 'redefine';
+        local *Mojo::Pg::Database::query = sub { $queries++;     goto &$query };
+        local *DBI::connect              = sub { $connections++; goto &$connect };
+        return scalar given( $who => 'list_workflows' )->{workflows}->@*;
+    };
+    for my $of ( [ platform => 19 ], [ admin => 12 ], [ staff => 7 ] ) {
+        my ( $who, $many ) = @$of;
+        is $ask->($who), $many, "$who: $many workflows";
+        cmp_ok $queries, '<=', 30, "for at most 30 queries" or diag $queries;
+        cmp_ok $connections, '<=', 25, 'on at most 25 connections' or diag $connections;
+    }
+
+    # Those that a tenant built are looked through too.
+    $ask->('admin');
+    my $before = $queries;
+    for my $n ( 1 .. 5 ) {
+        my $own = Registry::DAO::Workflow->create( $db, { slug => "one-more-$n", name => "One more $n", roles => ['admin'] } );
+        own_run_right( $db, $own );
+        $own->add_step( $db, { slug => $_, description => $_, class => 'Registry::DAO::WorkflowSteps::ProgramTypeList' } ) for qw( one two three );
+    }
+    $ask->('admin');
+    is $queries, $before, 'five more with three steps each cost no query';
+};
+
 subtest 'a page is read with its filters and in parts' => sub {
     my $page = given( admin => 'read_page', { page => 'admin-dashboard' } );
     is_deeply [ sort keys %$page ], [qw( filters page panels part parts text )], 'a page is these';
@@ -224,8 +253,8 @@ subtest 'a page is read with its filters and in parts' => sub {
 
     is refusal( admin => 'read_page', { page => 'tenant-storefront', filters => { program_type => 'afterschool', colour => 'red', date_from => '2030-01-01' } } ),
         'The page "tenant-storefront" has no filter "colour" or "date_from". Its filters are: "location", "program_type".', 'filters that it does not offer are refused by name';
-    is refusal( admin => 'read_page', { page => 'admin-dashboard', filters => { section => 'waitlist_management' } } ),
-        'The page "admin-dashboard" has no filter "section". It has none.', 'also one that its code would know';
+    is refusal( admin => 'read_page', { page => 'admin-dashboard', filters => { section => $_ } } ),
+        'The page "admin-dashboard" has no filter "section". It has none.', "also one that its code would know, with $_" for qw( waitlist_management no-such-part );
     my $wrong = refusal( admin => 'read_page', { page => 'tenant-storefront', filters => { program_type => 'After School' } } );
     like $wrong, qr/\A"After School" is not a choice of the filter "program_type"\. Its choices are: /, 'a choice that there is not is refused too, and not an empty page';
     like $wrong, qr/"afterschool" \(/, 'with those that there are';
@@ -263,6 +292,18 @@ subtest 'an answer does not grow with the choices of a filter' => sub {
     my $wrong = refusal( admin => 'read_page', { page => 'tenant-storefront', filters => { location => 'nowhere' } } );
     is scalar( () = $wrong =~ /Session room/g ), 99, 'a refusal has no more of them';
     like $wrong, qr/, and 23 more\.\z/, 'and says how many there are besides';
+};
+
+subtest 'a page with filters is written once' => sub {
+    my $written = 0;
+    my $count   = $m->app->hook( before_render => sub ( $c, $args ) { $written++ if ( $args->{template} // '' ) =~ m{\A(?:tenant-storefront/program-listing|admin-dashboard/waitlist_management)\z} } );
+    my $times   = sub ($code) { $written = 0; $code->(); return $written };
+    is $times->( sub { given( admin => 'read_page', { page => 'tenant-storefront' } ) } ), 1, 'without filters';
+    is $times->( sub { given( admin => 'read_page', { page => 'tenant-storefront', filters => { program_type => 'afterschool' } } ) } ), 1, 'and with one that it offers';
+    is $times->( sub { refusal( admin => 'read_page', { page => 'tenant-storefront', filters => { program_type => 'x' } } ) } ), 1, 'or does not';
+    is $times->( sub { refusal( admin => 'read_page', { page => 'admin-dashboard', filters => { section => 'waitlist_management' } } ) } ), 2,
+        'a page that with one shows no filters is asked again without, what it offers';
+    $m->app->plugins->unsubscribe( before_render => $count );
 };
 
 subtest 'a closed page gives its reason and a link and no text' => sub {
@@ -348,6 +389,30 @@ subtest 'over the limit the answer is a sentence' => sub {
     is_deeply $rows->(), [ $runs, $uses + 3 ], 'no run is begun, and it is not metered';
 
     like $read->('staff')->{result}{structuredContent}{text}, qr/Admin Dashboard/, 'another person is still answered';
+
+    # Everybody waits while a page is written, so pages have a limit of their own, long before that of all calls.
+    local $Registry::Middleware::RateLimit::AUTHENTICATED_LIMIT = 300;
+    $t = Test::Mojo->new( fresh()->app );
+    ok !$read->('admin')->{result}{isError}, "page $_ of a minute is read" for 1 .. 30;
+    my $before = $rows->();
+    my $many   = $read->('admin');
+    is $t->tx->res->code, 200, 'one more is answered';
+    ok $many->{result}{isError}, 'and refused';
+    like $many->{result}{content}[0]{text}, qr/\AYou can read 30 pages a minute\. Please try again in [1-9]\d* seconds\.\z/, 'in a sentence that says when';
+    ok !$many->{result}{structuredContent}, 'with nothing of the page';
+    is_deeply $rows->(), $before, 'no run is begun, and it is not metered';
+    my $overview = mcp( $t, $WHO{admin}->@{qw( host token )}, 'tools/call', { name => 'tenant_overview', arguments => {} } );
+    ok $overview->{result} && !$overview->{result}{isError}, 'the other tools still answer';
+
+    # The list of them is of the same allowance.
+    my $list = sub ($who) { return mcp( $t, $WHO{$who}->@{qw( host token )}, 'tools/call', { name => 'list_workflows', arguments => {} } )->{result} };
+    my $told = $list->('admin');
+    ok $told->{isError}, 'the list is refused too';
+    like $told->{content}[0]{text}, qr/\AYou can read 30 pages a minute\. /, 'with the same sentence';
+    is_deeply $rows->(), [ $before->[0], $before->[1] + 1 ], 'and only the other tool was metered';
+    ok !$list->('staff')->{isError}, 'another person has theirs' for 1 .. 29;
+    ok !$read->('staff')->{result}{isError}, 'and reads as the thirtieth';
+    ok $read->('staff')->{result}{isError}, 'and no more';
 };
 
 subtest 'who the person is now decides, at each call' => sub {

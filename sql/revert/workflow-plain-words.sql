@@ -5,7 +5,7 @@
 
 BEGIN;
 
-SET client_min_messages = 'warning';
+-- No client_min_messages = warning here: the NOTICE names a workflow that keeps its new name, because its old one is taken by now.
 
 CREATE TEMPORARY TABLE plain_words (slug text, old_name text, new_name text, old_description text, new_description text) ON COMMIT DROP;
 INSERT INTO plain_words VALUES
@@ -34,6 +34,7 @@ LOCK TABLE registry.tenants IN SHARE ROW EXCLUSIVE MODE;
 DO $$
 DECLARE
     s name;
+    p record;
 BEGIN
     FOR s IN
         SELECT 'registry'::name
@@ -42,10 +43,14 @@ BEGIN
     LOOP
         CONTINUE WHEN to_regclass(format('%I.workflows', s)) IS NULL;
 
-        EXECUTE format($f$
-            UPDATE %I.workflows w SET name = p.old_name FROM plain_words p
-             WHERE w.slug = p.slug AND w.authored_by = 'registry' AND w.name = p.new_name
-        $f$, s);
+        FOR p IN SELECT DISTINCT slug, old_name, new_name FROM plain_words WHERE old_name <> new_name ORDER BY slug LOOP
+            BEGIN
+                EXECUTE format('UPDATE %I.workflows SET name = $1 WHERE slug = $2 AND authored_by = ''registry'' AND name = $3', s)
+                  USING p.old_name, p.slug, p.new_name;
+            EXCEPTION WHEN unique_violation THEN
+                RAISE NOTICE 'workflow-plain-words: kept the name of %.%, because another workflow there is called %', s, p.slug, p.old_name;
+            END;
+        END LOOP;
         EXECUTE format($f$
             UPDATE %I.workflows w SET description = p.old_description FROM plain_words p
              WHERE w.slug = p.slug AND w.authored_by = 'registry' AND w.description = p.new_description

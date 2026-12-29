@@ -1,5 +1,5 @@
 -- ABOUTME: The names and descriptions of the shipped workflows in plain words, in registry and every tenant schema: a name is that of the menu.
--- ABOUTME: Only a text that Registry shipped is replaced, whatever its blanks. Another one is kept, and a NOTICE names its workflow.
+-- ABOUTME: Only a text that Registry shipped is replaced, whatever its blanks. Another one is kept, as is a name whose successor is taken, and a NOTICE names the workflow.
 
 -- Deploy registry:workflow-plain-words to pg
 -- requires: workflow-run-steps
@@ -37,9 +37,16 @@ INSERT INTO plain_words VALUES
 -- A signup that is still open has copied the old words, and the loop would not see its tenant. This waits for it.
 LOCK TABLE registry.tenants IN SHARE ROW EXCLUSIVE MODE;
 
+-- A name is unique in a schema, and a tenant may have built a workflow that is called "Payments". The words of one
+-- tenant stop nobody's deploy: that name stays with whoever has it. Each is tried by itself, so that this holds too for a
+-- workflow which is built while this runs. No new name is the old name of another, so their order does not matter.
+--
+-- A table of workflows without authored_by would stop this. workflow-provenance gave the column to every schema and
+-- changes since then read it without asking, so there is no such schema that would have come this far.
 DO $$
 DECLARE
     s    name;
+    p    record;
     kept record;
 BEGIN
     FOR s IN
@@ -49,10 +56,14 @@ BEGIN
     LOOP
         CONTINUE WHEN to_regclass(format('%I.workflows', s)) IS NULL;
 
-        EXECUTE format($f$
-            UPDATE %I.workflows w SET name = p.new_name FROM plain_words p
-             WHERE w.slug = p.slug AND w.authored_by = 'registry' AND w.name = p.old_name AND w.name <> p.new_name
-        $f$, s);
+        FOR p IN SELECT DISTINCT slug, old_name, new_name FROM plain_words WHERE old_name <> new_name ORDER BY slug LOOP
+            BEGIN
+                EXECUTE format('UPDATE %I.workflows SET name = $1 WHERE slug = $2 AND authored_by = ''registry'' AND name = $3', s)
+                  USING p.new_name, p.slug, p.old_name;
+            EXCEPTION WHEN unique_violation THEN
+                RAISE NOTICE 'workflow-plain-words: kept the name of %.%, because another workflow there is called %', s, p.slug, p.new_name;
+            END;
+        END LOOP;
         EXECUTE format($f$
             UPDATE %I.workflows w SET description = p.new_description FROM plain_words p
              WHERE w.slug = p.slug AND w.authored_by = 'registry'
@@ -60,7 +71,7 @@ BEGIN
         $f$, s);
         FOR kept IN EXECUTE format($f$
             SELECT DISTINCT w.slug FROM %I.workflows w JOIN plain_words p USING (slug)
-             WHERE w.authored_by = 'registry' AND w.description IS NOT NULL AND (w.name <> p.new_name OR w.description IS DISTINCT FROM p.new_description)
+             WHERE w.authored_by = 'registry' AND w.description IS NOT NULL AND (w.name NOT IN (p.old_name, p.new_name) OR w.description IS DISTINCT FROM p.new_description)
              ORDER BY w.slug
         $f$, s)
         LOOP
