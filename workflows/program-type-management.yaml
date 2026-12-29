@@ -2,7 +2,7 @@
 # ABOUTME: existing ones. Part of the admin program setup orchestrator.
 
 name: Program Type Management
-description: Create or edit the program types that programs can be associated with
+description: Add or change the kinds of programs you offer, such as after-school or summer camp.
 slug: program-type-management
 roles: [admin, staff]
 first_step: list-or-create

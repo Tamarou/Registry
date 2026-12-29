@@ -4,7 +4,7 @@ slug: tenant-storefront
 # workflow with the public mark. t/security/workflow-roles-cover-every-workflow.t
 # enforces that every workflow declares roles or this mark.
 public: true
-description: Public-facing landing page and program listing for a tenant
+description: See your public page, where families find your programs and book them.
 first_step: program-listing
 steps:
   - slug: program-listing

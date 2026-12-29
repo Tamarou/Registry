@@ -2,7 +2,7 @@
 # ABOUTME: An operator page: served to admins of the tenant holding the operator right; never copied to a tenant.
 
 name: Usage
-description: Metered uses per tenant and meter, and the resource limits
+description: See how much each tenant uses, and change the limits.
 slug: platform-usage
 roles: [admin]
 requires_holding: operator

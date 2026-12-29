@@ -1,8 +1,8 @@
 # ABOUTME: Product design for in-studio bookings: an admin generates a class's occurrences from a weekly pattern.
 # ABOUTME: Local times are the location's zone; re-running over an overlapping range adds only what is missing.
 
-name: In-studio Schedule
-description: Generate a class's occurrences from a weekly pattern
+name: Class schedule
+description: Add the dates of a class, from the weekdays and the time it meets.
 slug: in-studio-schedule
 roles: [admin]
 

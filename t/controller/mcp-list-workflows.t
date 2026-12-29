@@ -151,8 +151,15 @@ subtest 'each person is told of what they may use' => sub {
 
     my $people = $of{staff}{'user-creation'};
     is_deeply [ sort keys %$people ], [qw( description is_page is_task name slug stops_at )], 'each says these';
-    is $people->{name}, 'User Creation', 'its name';
-    is $people->{description}, 'A workflow to create new users', 'and its description';
+    is $people->{name}, 'People', 'its name, which is that of the menu';
+    is $people->{description}, 'See your staff and admins, and add a person.', 'and its description';
+    my %menu = map { $_->{slug} => $_->{label} } map { Registry::DAO::Workflow->home_of( $dao->db, $_ )->{menu}->@* } qw( admin-dashboard platform-dashboard );
+    for my $workflow ( sort { $a->{slug} cmp $b->{slug} } values $of{platform}->%* ) {
+        my ( $slug, $says ) = $workflow->@{qw( slug description )};
+        is $workflow->{name}, $menu{$slug}, "$slug has the name of the menu" if $menu{$slug};
+        like $says, qr/\A[A-Z][^.]*\.\z/, "$slug is described in one sentence";
+        unlike $says, qr/workflow|callcc|semantics|occurrence|record\b|step\b|--/i, 'in plain words';
+    }
     call( admin => 'list_workflows' );
     like $m->tx->res->body, qr/"is_page":true,"is_task":false/, 'is_page and is_task are true or false';
     is_deeply [ map { $_->{name} } given( admin => 'list_workflows' )->{workflows}->@* ],
@@ -202,6 +209,8 @@ subtest 'a page is read with its filters and in parts' => sub {
     ok !( grep { length $_->{text} > 20_000 } @parts ), 'none is longer than a part may be';
     my $whole = join ' ', map { $_->{text} } @parts;
     is scalar( grep { $whole !~ /lantern$_ and kettle$_\./ } 1 .. 900 ), 0, 'and together they are the page';
+    ok $all->{filters} && $all->{panels}, 'the first has the filters and panels';
+    is_deeply [ map { sort keys %$_ } @parts[ 1 .. $#parts ] ], [ ( qw( page part parts text ) ) x $#parts ], 'the others do not repeat them';
     is refusal( admin => 'read_page', { page => 'tenant-storefront', part => $all->{parts} + 1 } ),
         sprintf( 'The page "tenant-storefront" has %d parts, and no part %d.', $all->{parts}, $all->{parts} + 1 ), 'one more is refused';
     is refusal( admin => 'read_page', { page => 'admin-dashboard', part => 2 } ), 'The page "admin-dashboard" has 1 part, and no part 2.', 'also of a short page';
@@ -226,6 +235,34 @@ subtest 'a page is read with its filters and in parts' => sub {
         is $r->{error}{code}, -32602, 'refused by the schema: ' . encode_json($bad);
     }
     is call( admin => 'list_workflows', { page => 'x' } )->{error}{code}, -32602, 'list_workflows takes nothing';
+};
+
+subtest 'an answer does not grow with the choices of a filter' => sub {
+    # As many places as a large tenant could have, each with a program on sale.
+    my $tx = $db->begin;
+    for my $n ( 1 .. 120 ) {
+        my $session = make_session( $db, name => "Place $n", days => [ DateTime->now( time_zone => 'America/New_York' )->add( days => 20 )->ymd ], capacity => 5 );
+        session_offer( $db, $session );
+    }
+    $tx->commit;
+    my $page = given( admin => 'read_page', { page => 'tenant-storefront' } );
+    my ($at) = grep { $_->{name} eq 'location' } $page->{filters}->@*;
+    is scalar $at->{choices}->@*, 100, 'a filter gives a hundred choices';
+    is $at->{choices_left_out}, 23, 'and says how many there are besides';    # 122 places, and all of them
+    my ($type) = grep { $_->{name} eq 'program_type' } $page->{filters}->@*;
+    ok !exists $type->{choices_left_out}, 'one with fewer says nothing of it';
+
+    my %is_given = map { $_->{value} => 1 } $at->{choices}->@*;
+    my ($other)  = grep { !$is_given{ $_->{id} } } $db->query(q{SELECT id, name FROM locations WHERE name LIKE 'Session room%'})->hashes->each;
+    my $there    = given( admin => 'read_page', { page => 'tenant-storefront', filters => { location => $other->{id} } } );
+    like $there->{text}, qr/\Q$other->{name}\E/, 'a choice that was left out can be asked for';
+    is scalar( () = $there->{text} =~ /Session room/g ), 1, 'and filters';
+    ($at) = grep { $_->{name} eq 'location' } $there->{filters}->@*;
+    is $at->{value}, $other->{id}, 'and is said to be chosen';
+
+    my $wrong = refusal( admin => 'read_page', { page => 'tenant-storefront', filters => { location => 'nowhere' } } );
+    is scalar( () = $wrong =~ /Session room/g ), 99, 'a refusal has no more of them';
+    like $wrong, qr/, and 23 more\.\z/, 'and says how many there are besides';
 };
 
 subtest 'a closed page gives its reason and a link and no text' => sub {
@@ -262,7 +299,8 @@ subtest 'a closed page gives its reason and a link and no text' => sub {
         is refusal( $who, 'read_page', { page => $slug } ), $none->($slug), "$slug, $who: there is none for them";
     }
     is refusal( admin => 'read_page', { page => $_->[0] } ), $none->( $_->[1] ), 'nor for a name that is none'
-        for [ '/admin-dashboard', '/admin-dashboard' ], [ "a\0b\n\"c\x{202e}d", 'a b c d' ], [ '', '' ], [ 'Ü' x 5_000, 'Ü' x 100 . '…' ];
+        for [ '/admin-dashboard', '/admin-dashboard' ], [ "a\0b\n\"c\x{202e}d", 'ab cd' ],
+            [ "e\x{3164}\x{034f}\x{fe0f}\x{e0101}\x{200d}\x{00ad}\x{115f}\x{2800}\x{e0041}f", 'ef' ], [ "\x{200b}" x 200 . 'g', 'g' ], [ '', '' ], [ 'Ü' x 5_000, 'Ü' x 100 . '…' ];
 
     # A tenant that takes a page away, or whose plan loses it, does so for the next call.
     my $reads = sub { return given( admin => 'read_page', { page => 'program-setup' } )->{text} };
