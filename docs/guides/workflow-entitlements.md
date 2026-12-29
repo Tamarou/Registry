@@ -67,8 +67,8 @@ tenant's schema. A copy without a run right is refused by the gate anyway
 
 ### What Solo grants
 
-A tenant accepts Solo. The version in force is v7, which the migration
-`solo-grants-page-editor` published. Its stored set is:
+A tenant accepts Solo. The version in force is v8, which the migration
+`solo-grants-offer-withdrawal` published. Its stored set is:
 
 - `payment processing` and `email sending`;
 - a run right for each non-draft workflow in `workflows/`, such as
@@ -93,6 +93,7 @@ How the set came to be:
 | v5 | `solo-v5-metering` | `email sending` came |
 | v6 | `retire-stale-workflows` | Seven more retired workflows went |
 | v7 | `solo-grants-page-editor` | `page-editor` came, and `template-editor`, which was deleted, went |
+| v8 | `solo-grants-offer-withdrawal` | `offer-withdrawal` came |
 
 From v3 on, each of these migrations also moved every active holder of the version
 before onto the new one, at the same price.
@@ -268,7 +269,7 @@ For Alex, shipping a new `workflows/<slug>.yml`:
 3. **Publish it to tenants through an offer.** Per ADR 004 ruling (a), "New
    Solo version": a new Solo version lists the workflow. New tenants gain the
    workflow by accepting it, and a migration moves those who hold the version
-   before, as `solo-grants-page-editor` does. Until a new Solo version lists the
+   before, as `solo-grants-offer-withdrawal` does. Until a new Solo version lists the
    slug, no tenant is granted it, and `t/priceops/solo-lists-every-shipped-workflow.t`
    fails the build. The test passes over a YAML with `draft: true`, and a workflow
    that `never_copied` names, which is left out of Solo on purpose.
