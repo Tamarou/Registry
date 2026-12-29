@@ -23,12 +23,16 @@ Before you start:
 ## Connect Claude
 
 1. Sign in to Registry and open your dashboard.
-2. Under **Settings**, choose **Connected apps**.
+2. Scroll down to **Settings**, near the end of the dashboard, and choose
+   **Connected apps**.
 3. Copy the address that ends with `/mcp`.
 4. In claude.ai, open the settings for connectors and add a custom connector.
    Paste the address there, and choose to connect.
 5. Registry opens a page called **Connect an app**. Sign in first if it asks
-   you to. Check that the page names your organization and you.
+   you to. Check that the page names your organization and you. It also says
+   that the app's name is **unverified**. That is normal: Registry only knows
+   the name that the app gave itself. Go on only if you have just started this
+   yourself in claude.ai.
 6. Read what the app will be able to do, and choose **Approve**.
 
 **Connected apps** now lists Claude with **Figures and pages**.
