@@ -9,8 +9,12 @@ use Mojo::IOLoop;
 use Mojo::JSON qw( encode_json );
 use Mojo::Server::Daemon;
 use Mojo::UserAgent;
+use Registry::Service::Stripe;
 use Test::Registry::Fork qw( forget_inherited_handles reap );
 
+# A stand-in for the wire under Registry::Service::Stripe, whose own code all runs. The service has no address of
+# Stripe that a test can set, and makes its user agents itself, so requests are turned round where they are sent:
+# those to api.stripe.com alone, and every other one goes where it was going.
 # new(seconds => how long it takes to answer). Every request this process and the ones it forks
 # then make to api.stripe.com goes there instead, until the object is gone.
 sub new ( $class, %opt ) {
