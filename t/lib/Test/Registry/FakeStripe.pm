@@ -75,8 +75,9 @@ sub _answer ( $daemon, $seconds ) {
             my $of      = $intent{$1};
             my $given   = 0;
             $given     += $_->{amount} for grep { $_->{path} eq 'refunds' && $_->{payment_intent} eq $of->{id} } @made;
-            return $give->( 200, { %$of, latest_charge => { id => "ch_$of->{id}", object => 'charge', amount => 0 + ( $of->{amount} // 0 ), amount_refunded => $given } } );
+            return $give->( 200, { payment_method => 'pm_fake', customer => 'cus_fake', %$of, latest_charge => { id => "ch_$of->{id}", object => 'charge', amount => 0 + ( $of->{amount} // 0 ), amount_refunded => $given } } );
         }
+        if ( $what eq 'GET subscription_schedules' ) { return $give->( 200, { data => [] } ) }
         if ( $what eq 'GET refunds' ) { return $give->( 200, { data => [ grep { $_->{path} eq 'refunds' } @made ] } ) }
 
         my $key = $tx->req->headers->header('Idempotency-Key');

@@ -764,6 +764,32 @@ field $_stripe_client = undef;
         }, $class->entitlement_family( $db, $eid ) )->array->[0];
     }
 
+    # The instalments still to come on the places @eids: { rows => [ { amount_cents, due_date } ], the next one first,
+    # is_known => whether each will be taken as it says }. Before Stripe has a schedule they are what this payment's cart says.
+    method instalments_to_come ( $db, @eids ) {
+        require Registry::DAO::Entitlement;
+        my ( @rows, $is_doubtful );
+        for my $eid (@eids) {
+            if ( __PACKAGE__->schedule_not_made( $db, $eid ) ) {
+                my $entitlement = Registry::DAO::Entitlement->find( $db, { id => $eid } );
+                my $line = ( $entitlement->payment_id // '' ) eq $id ? $self->_line_for( $db, $entitlement ) : undef;
+                my @parts = ( ( $line // {} )->{parts} // [] )->@*;
+                $is_doubtful = 1 unless @parts;
+                push @rows, @parts[ 1 .. $#parts ];
+                next;
+            }
+            my $of = $db->query( q{
+                SELECT amount_cents, due_date::text AS due_date,
+                       status = 'failed' OR due_date < (now() AT TIME ZONE 'UTC')::date AS is_late
+                  FROM payments
+                 WHERE entitlement_id = ANY(?::uuid[]) AND instalment_seq IS NOT NULL AND status IN ('pending', 'failed') AND amount_cents > 0
+            }, __PACKAGE__->entitlement_family( $db, $eid ) )->hashes;
+            $is_doubtful = 1 if grep { $_->{is_late} } @$of;
+            push @rows, @$of;
+        }
+        return { rows => [ sort { $a->{due_date} cmp $b->{due_date} } @rows ], is_known => $is_doubtful ? 0 : 1 };
+    }
+
     # Is $eid awaiting its schedule (instalment_awaiting_schedule) with no instalment rows at all, in
     # its chain? Changing it now would leave the schedule job to run for an entitlement that ended.
     sub schedule_not_made ( $class, $db, $eid ) {

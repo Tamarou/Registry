@@ -6,6 +6,7 @@ use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::OneTimePayment :isa(Registry::DAO::WorkflowStep) {
 
+use Registry::DAO::Entitlement;
 use Registry::DAO::Payment;
 use Registry::DAO::Tenant;
 use Registry::DAO::User;
@@ -59,20 +60,47 @@ method prepare_template_data ( $db, $run, $params = {} ) {
     my $payment = $self->_run_payment( $db, $run );
     return { ( $run->data // {} )->%*,
         may_start_anew => $payment && ( $payment->has_open_intent || $payment->is_starting($db) ) ? 0 : 1,
-        payment_made   => $self->_made_words( $run, $payment ) };
+        payment_made   => $self->_made_words( $db, $run, $payment ) };
 }
 
 # What became of $payment, in the payer's words, when it went through; undef when it did not.
-method _made_words ( $run, $payment ) {
+method _made_words ( $db, $run, $payment ) {
     return undef unless $payment && $payment->status =~ /\A(?:completed|refunded|partially_refunded|refund_pending)\z/;
     my $data = $run->data;
     my $owes = ref $data->{booking_refund} eq 'HASH' || ref $data->{change_refund} eq 'HASH' && !$data->{change_refund}{made}
         || ref $data->{checkout_outcome} eq 'HASH' && ( $data->{checkout_outcome}{refunds} // [] )->@*;
-    return sprintf 'Your payment of $%.2f went through%s', $payment->amount_cents / 100,
+    my $follow = $self->_following_words( $db, $run, $payment );
+    return join ' ', sprintf( 'Your payment of $%.2f went through%s', $payment->amount_cents / 100,
           $payment->status eq 'refunded'           ? ' and has been refunded in full.'
         : $payment->status eq 'partially_refunded' ? ', and part of it has been refunded.'
         : $payment->status eq 'refund_pending' || $owes ? ', and a refund is being made.'
-        :                                            '. There is nothing more to pay.';
+        : $follow                                  ? '.'
+        :                                            '. There is nothing more to pay.' ), $follow // ();
+}
+
+# The instalments that are taken after $payment, on the places that it bought or that it changed, in the payer's words;
+# undef when there are none. While the booking or the change is being made, how much and when is not known.
+method _following_words ( $db, $run, $payment ) {
+    my $on_dates = 'The other payments of your plan are taken on their dates.';
+    my $data     = $run->data;
+    my @places   = map { $_->id } Registry::DAO::Entitlement->created_by_payment( $db, $payment->id );
+    return ( grep { ( $_->{kind} // '' ) eq 'instalments' } ( $payment->metadata->{lines} // [] )->@* ) ? $on_dates : undef
+        if ref $data->{cart_holds} eq 'HASH' && ref $data->{checkout_outcome} ne 'HASH';
+
+    my $change = ref $data->{change_hold} eq 'HASH' ? $data->{change_hold} : undef;
+    push @places, $change->{entitlement_id} if $change;
+    my $come = $payment->instalments_to_come( $db, @places );
+    my @rows = $come->{rows}->@*;
+    return $come->{is_known} ? undef : $on_dates unless @rows;
+    return $on_dates if !$come->{is_known}
+        || $change && ( !( $run->completed($db) || ref $data->{change_resettle} eq 'HASH' )
+            || ref $data->{change_resettle} eq 'HASH' && !$data->{change_resettle}{done} );
+    my $next = sprintf '$%.2f', $rows[0]{amount_cents} / 100;
+    return "One more payment of your plan follows: $next is taken on $rows[0]{due_date}." if @rows == 1;
+    my $all = 0;
+    $all += $_->{amount_cents} for @rows;
+    return sprintf '%d more payments of your plan follow, $%.2f in all. The next one, %s, is taken on %s.',
+        scalar @rows, $all / 100, $next, $rows[0]{due_date};
 }
 
 # Pay was pressed. A payment that has an intent may be paid already, so Stripe is asked about it before anything else.

@@ -184,6 +184,20 @@ subtest 'a cheaper target lowers the pending rows' => sub {
     is_deeply \@refunds, [], 'Stripe is asked for no refund';
 };
 
+subtest 'the page of a change that was paid names the instalments that follow' => sub {
+    my $c = booking( 27000, 30000, fee => 1000 );
+    my ($run) = decided($c);
+    my $made = sub { step('pay')->prepare_template_data( $studio, reload($run) )->{payment_made} };
+    my $done = through($run);
+    ok !$done->{errors}, 'the change completes' or diag explain $done;
+    my $next = $studio->query( 'SELECT min(due_date)::text FROM payments WHERE stripe_schedule_id = ?', $c->{schedule} )->array->[0];
+    is $made->(), "Your payment of \$10.00 went through. 2 more payments of your plan follow, \$210.00 in all. The next one, \$105.00, is taken on $next.",
+        'at their new amounts';
+    $run = reload($run);
+    $run->update_data( $studio, { change_resettle => { %{ $run->data->{change_resettle} }, done => 0 } } );
+    is $made->(), 'Your payment of $10.00 went through. The other payments of your plan are taken on their dates.', 'and not while Stripe has still to be told';
+};
+
 subtest 'schedule params carry proration_behavior none' => sub {
     my $c = booking( 27000, 30000 );
     my ( $run ) = decided($c);

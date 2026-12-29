@@ -14,7 +14,7 @@ use Test::Registry::FakeStripe;
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( authenticate_as days_from_now import_all_workflows join_tenant );
 use Test::Registry::Mojo;
-use Test::Registry::Offers qw( offer_terms );
+use Test::Registry::Offers qw( instalment_plan offer_terms );
 use Test::Registry::PricingProbe qw( state_platform_terms );
 use Test::Registry::SessionCheckout qw( drive post_succeeded );
 use Test::Registry::Sessions qw( held_cart make_session session_offer );
@@ -307,6 +307,45 @@ subtest 'Back to the page of a payment that was made' => sub {
         is_deeply [ grep {/Pay/} $t->tx->res->dom->find('main button')->map('text')->each ], [], 'and has no button to pay';
         $t->post_ok( $t->tx->res->dom->at('main form')->attr('action') )->status_is(200);
     }
+};
+
+# The first of three instalments of $100, $300 in all.
+sub cart_in_parts () {
+    my $kid     = Registry::DAO::FamilyMember->create( $db, { family_id => $parent->id, child_name => 'Kid ' . ++$kids, birth_date => '2016-01-01' } );
+    my $session = make_session( $db, days => [ map { days_from_now($_) } 300 .. 302 ] );
+    my $version = session_offer( $db, $session, price_cents => 30000, payment_plans => [ instalment_plan( count => 3 ) ],
+        policies => { refund => { kind => 'none' }, missed_payment => { kind => 'keep_and_owe' } } );
+    my ($run) = held_cart( $dao, $parent->id, [ $kid->id, $session->id, $version->id, 'parts' ] );
+    return { run => $run, at => "/session-checkout/@{[ $run->id ]}/payment", seats => $session, kid => $kid };
+}
+
+subtest 'Back to the page of the first of three instalments' => sub {
+    my $c      = cart_in_parts();
+    my $intent = started($c);
+    $stripe->set( intent => $intent, status => 'succeeded' );
+    { my $run = Registry::DAO::WorkflowRun->find( $db, { id => $c->{run}->id } );
+      ( payments_of($c) )[0]->mark_completed( $db, $intent );
+      $t->get_ok( $c->{at} )->status_is(200);
+      says( qr/went through\. The other payments of your plan are taken on their dates\./, 'before the booking is made it says that others follow' ); }
+    press($c);
+    my $second = ( payments_of($c) )[0]->metadata->{lines}[0]{parts}[1]{due_date};
+    my $follow = qr/Your payment of \$100\.00 went through\. 2 more payments of your plan follow, \$200\.00 in all\. The next one, \$100\.00, is taken on $second\./;
+    $t->get_ok( $c->{at} )->status_is(200);
+    says( $follow, 'the page names those that follow, before Stripe has their schedule' );
+    my $jobs = $minion->jobs( { tasks => ['instalment_schedule'], states => ['inactive'] } );
+    while ( my $job = $jobs->next ) { $minion->perform_jobs_in_foreground( { id => $job->{id} } ) }
+    is $db->query( q{SELECT count(*) FROM payments WHERE instalment_seq IS NOT NULL AND status = 'pending'} )->array->[0], 2, 'the schedule is made';
+    $t->get_ok( $c->{at} )->status_is(200);
+    says( $follow, 'and after it' );
+    $db->query( q{UPDATE payments SET status = 'failed' WHERE instalment_seq = 2} );
+    $t->get_ok( $c->{at} )->status_is(200);
+    says( qr/went through\. The other payments of your plan are taken on their dates\./, 'when one has failed no date is promised' );
+    $db->query( q{UPDATE payments SET status = 'completed' WHERE instalment_seq = 2} );
+    $t->get_ok( $c->{at} )->status_is(200);
+    says( qr/went through\. One more payment of your plan follows: \$100\.00 is taken on \d{4}-\d\d-\d\d\./, 'then the last one' );
+    $db->query( q{UPDATE payments SET status = 'completed' WHERE instalment_seq = 3} );
+    $t->get_ok( $c->{at} )->status_is(200);
+    says( qr/went through\. There is nothing more to pay\./, 'and then nothing' );
 };
 
 subtest 'the payer paid in another tab and has another email address now' => sub {
