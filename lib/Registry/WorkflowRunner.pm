@@ -10,6 +10,7 @@ class Registry::WorkflowRunner :strict(params) {
     use Registry::DAO::WorkflowStep;
     use Registry::FormNote;
     use Registry::Job::ContinueWorkflowRun;
+    use Registry::MCP::Stops;
     use Registry::WorkflowRunner::Result;
 
     field $app            :param;                 # its log and its minion
@@ -18,10 +19,13 @@ class Registry::WorkflowRunner :strict(params) {
     field $user           :param = undef;         # { id, username, name, email, user_type, role }
     field $started_by     :param = 'anonymous';
     field $remote_address :param = undef;
+    field $client_id      :param = undef;         # the app that acts for the person through the connector: it is stopped before each closed step
     field %is_admitted;                           # ids of the runs that this person made here or may act on
 
     # An id that cannot be one names no run, and never reaches a query: there a hash would be an operator.
-    my $RUN_ID = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
+    my $UUID = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
+
+    ADJUST { croak 'client_id is no id of an app' if defined $client_id && $client_id !~ $UUID }
 
     # A caller that never asked whose run it is dies, before anything is read or stored.
     method _needs_admitted ($run) {
@@ -37,7 +41,15 @@ class Registry::WorkflowRunner :strict(params) {
     }
 
     # Who the record of processed steps (Registry::DAO::WorkflowRunStep) says did it: a visitor is nobody.
-    method _by () { return { person => $user ? $user->{id} : undef } }
+    method _by () { return { person => $user ? $user->{id} : undef, client => $client_id } }
+
+    # Why an app may not take $step, or undef when it may. For the browser every step is open.
+    method _stop ( $run, $step ) {
+        return defined $client_id ? Registry::MCP::Stops->reason( $dao->db, $run->workflow( $dao->db ), $step, $run ) : undef;
+    }
+
+    # The Result when $stop keeps an app from $step, which was given nothing.
+    method _stopped ( $run, $step, $stop ) { return $self->_result( $run, 'stopped', {}, step => $step, stop => $stop ) }
 
     # Makes a run of $workflow, which waits at its first step. With continuation_id, that run waits until this one is
     # finished. Nobody owns the run of a visitor, so the caller notes whose it is, and then calls begin.
@@ -59,12 +71,13 @@ class Registry::WorkflowRunner :strict(params) {
     # Only a form was checked for its token. A link may come from anyone, so of what it carries the step gets nothing
     # but the names it says a link may carry. Nor is a step that is a page and nothing more given a form here,
     # where nobody waits for the promise it may answer with. Gives a Result or a promise of one. No step is passed
-    # over, and no job is queued.
+    # over, and no job is queued. Only an app's run is closed on its last page here too (_pass_over).
     method begin ( $run, $opt ) {
         check_options( begin => $opt, [qw( sent is_form )] );
         $self->_needs_admitted($run);
         croak 'begin is for a run that has not begun' if $run->latest_step( $dao->db );
         my $first = $run->workflow( $dao->db )->first_step( $dao->db );
+        if ( my $stop = $self->_stop( $run, $first ) ) { return $self->_stopped( $run, $first, $stop ) }
         my $sent  = { $opt->{sent}->%* };
         $sent = { map { exists $sent->{$_} ? ( $_ => $sent->{$_} ) : () } $first->link_may_carry }
             if !$opt->{is_form} || ( $first->can('page_only') && $first->page_only );
@@ -72,7 +85,11 @@ class Registry::WorkflowRunner :strict(params) {
         # Asked before the server adds names of its own.
         my $is_unanswered = !grep { $_ ne 'csrf_token' } keys %$sent;
         my $given = $run->process( $dao->db, $first, $self->_ready( $run, $first, $sent ), $self->_by, is_unanswered => $is_unanswered );
-        return $self->_once_given( $given, sub ($settled) { $self->_result( $run, $run->last_outcome, $settled ) } );
+        return $self->_once_given( $given, sub ($settled) {
+            my $outcome = $run->last_outcome;
+            my %after   = defined $client_id && $outcome eq 'moved' ? $self->_pass_over( $run, only_last => 1 ) : ();
+            return $self->_result( $run, $outcome, $settled, %after );
+        } );
     }
 
     # Gives $answers to $step, which the person was asked, or undef when what they were sent for is no step of the
@@ -86,6 +103,9 @@ class Registry::WorkflowRunner :strict(params) {
         my $is_return = $opt->{is_return} && $step && $step->can('handle_payment_callback');
         my $not_taken = $is_return ? undef : $self->_not_taken( $run, $step );
         return $self->_result( $run, 'stayed', {}, not_taken => $not_taken ) if $not_taken;
+
+        # Before anything is stored: _ready writes the person into the run.
+        if ( my $stop = $self->_stop( $run, $step ) ) { return $self->_stopped( $run, $step, $stop ) }
 
         # In this order: the note says what to add, and then goes with the names that no form may send.
         my $data = {%$answers};
@@ -104,6 +124,7 @@ class Registry::WorkflowRunner :strict(params) {
         return $elsewhere->() unless $at->can('revises') && grep { $_ eq $slug } $at->revises($run);
 
         my $step = Registry::DAO::WorkflowStep->find( $db, { workflow_id => $run->workflow_id, slug => $slug } );
+        if ( my $stop = $self->_stop( $run, $step ) ) { return $self->_stopped( $run, $step, $stop ) }
         my $data = {%$answers};
         $self->add_unshown( $run, $step, $opt->{page}, $data ) if $opt->{page};
         my $refused = $run->revise( $db, $at, $slug, $self->_ready( $run, $step, $data ), $self->_by );
@@ -161,30 +182,52 @@ class Registry::WorkflowRunner :strict(params) {
             $self->drive_later( $waiting, 'decision' ) if $waiting;
         }
 
-        $self->_pass_over($run) unless grep { $given->{$_} } qw( _validation_errors errors redirect stay );
-        return $self->_result( $run, $outcome, $given );
+        my %after = ( grep { $given->{$_} } qw( _validation_errors errors redirect stay ) ) ? () : $self->_pass_over($run);
+        return $self->_result( $run, $outcome, $given, %after );
     }
 
+    # What an app is told of a step that died after the answers before it were saved.
+    my $NOT_CARRIED_OUT = 'The next step could not be carried out now. Your answers were saved.';
+
     # A step with nothing to ask this run (a change's pay step on a zero
-    # fee) is processed rather than shown; one that refuses is shown.
-    method _pass_over ($run) {
-        my $db = $dao->db;
-        while ( !$run->completed($db) ) {
-            my $next = $run->next_step($db);
-            last unless $next && $next->can('nothing_to_ask') && $next->nothing_to_ask( $db, $run );
-            my $passed = $run->process( $db, $next, {}, $self->_by );
-            # Not waited on here: Stripe work in flight (a promise, such as a
-            # refund) that fails, or a step asking to be retried, is finished
-            # by the run's driver, which re-enters the step; its work is keyed.
-            # Queued only then, so a driver never races work that succeeds.
-            if ( $passed isa Mojo::Promise ) {
-                $passed->then(
-                    sub ($settled) { $self->drive_later($run) if ref $settled eq 'HASH' && $settled->{retry} },
-                    sub (@)        { $self->drive_later($run) },
-                );
+    # fee) is processed rather than shown; one that refuses is shown. Gives what the Result has to say of it, which for
+    # the browser is nothing: there a step that dies ends the request. An app is stopped before a closed step, and is
+    # told of one that refused or died (not_passed), because the answers before it are saved. Its run is also taken past
+    # the last page, which nobody answers: with only_last => 1 past nothing else.
+    method _pass_over ( $run, %opt ) {
+        my $db     = $dao->db;
+        my $is_app = defined $client_id;
+        my $next;
+        try {
+            while ( !$run->completed($db) ) {
+                $next = $run->next_step($db) or last;
+                if ( my $stop = $self->_stop( $run, $next ) ) { return ( kind => 'stopped', stop => $stop ) }
+                last unless $is_app && $run->rests($db)
+                    || !$opt{only_last} && $next->can('nothing_to_ask') && $next->nothing_to_ask( $db, $run );
+                my $passed = $run->process( $db, $next, {}, $self->_by );
+                # Not waited on here: Stripe work in flight (a promise, such as a
+                # refund) that fails, or a step asking to be retried, is finished
+                # by the run's driver, which re-enters the step; its work is keyed.
+                # Queued only then, so a driver never races work that succeeds.
+                if ( $passed isa Mojo::Promise ) {
+                    $passed->then(
+                        sub ($settled) { $self->drive_later($run) if ref $settled eq 'HASH' && $settled->{retry} },
+                        sub (@)        { $self->drive_later($run) },
+                    );
+                }
+                elsif ( ref $passed eq 'HASH' && $passed->{retry} ) { $self->drive_later($run) }
+                next unless ref $passed ne 'HASH' || grep { $passed->{$_} } qw( _validation_errors errors stay redirect );
+                last unless $is_app && ref $passed eq 'HASH' && $run->last_outcome eq 'refused';
+                my $refused = Registry::WorkflowRunner::Result->new( kind => 'refused', run => $run, given => $passed );
+                return ( not_passed => { step => $next->slug, errors => [ $refused->errors ] } );
             }
-            elsif ( ref $passed eq 'HASH' && $passed->{retry} ) { $self->drive_later($run) }
-            last if ref $passed ne 'HASH' || $passed->{errors} || $passed->{stay} || $passed->{redirect};
+        }
+        catch ($e) {
+            die $e unless $is_app;
+            my $slug = $next ? $next->slug : undef;
+            $app->log->error( sprintf 'Workflow: step %s of run %s died after the answers before it were saved: %s',
+                $slug // '(unknown)', $run->id, "$e" =~ s/\s+\z//r );
+            return ( not_passed => { step => $slug, errors => [$NOT_CARRIED_OUT] } );
         }
         return;
     }
@@ -193,7 +236,8 @@ class Registry::WorkflowRunner :strict(params) {
     # for whoever only wants to know what came of it.
     my @FOR_CALLER = qw( _validation_errors errors field_errors typed redirect stay template_data );
 
-    # The Result for $run, whose step ended with $outcome, as the record has it, and gave $given.
+    # The Result for $run, whose step ended with $outcome, as the record has it, and gave $given. %more adds to it or takes
+    # the place of what it says.
     method _result ( $run, $outcome, $given, %more ) {
         my $db   = $dao->db;
         my %told = map { exists $given->{$_} ? ( $_ => $given->{$_} ) : () } @FOR_CALLER;
@@ -222,7 +266,7 @@ class Registry::WorkflowRunner :strict(params) {
     # with no roles -- would otherwise be reachable through a public slug.
     # undef either way, so callers answer 404 without confirming the run exists.
     method find_run ( $workflow, $id, $session_runs = [] ) {
-        return undef if ( $id // '' ) !~ $RUN_ID;
+        return undef if ( $id // '' ) !~ $UUID;
         my ($run) = $dao->find( WorkflowRun => { id => $id, workflow_id => $workflow->id } );
         return $run && $self->may_act_on( $run, $session_runs ) ? $run : undef;
     }
@@ -420,13 +464,13 @@ class Registry::WorkflowRunner :strict(params) {
     }
 
     # Queues the run's driver (Job::ContinueWorkflowRun) to carry it on with
-    # nobody present; one job waits per run. A queue
+    # nobody present; one job waits per run. The job of an app stops where the app does. A queue
     # that refuses is logged and put before the tenant's admins.
     method drive_later ( $run, $what = 'checkout' ) {
         # The tenant being served: the run is one of its own, whatever its data says.
         my $slug = $tenant // 'registry';
         try {
-            Registry::Job::ContinueWorkflowRun->enqueue( $app->minion, $slug, $run->id, now => $what eq 'decision' );
+            Registry::Job::ContinueWorkflowRun->enqueue( $app->minion, $slug, $run->id, now => $what eq 'decision', client_id => $client_id );
         }
         catch ($e) {
             $app->log->error( 'Workflow: could not queue continue_workflow_run for run '

@@ -13,11 +13,12 @@ class Registry::WorkflowRunner::Result :strict(params) {
     #   refused     the step says that something is wrong: "errors", or its page, says what
     #   redirected  the person has to go to $given->{redirect} first, and the run waits
     #   finished    the run is over; "parent" is where to go on, if another run waited for it
-    #   stopped     the step was not processed, and "stop" says why
+    #   stopped     "step" is closed to the app that asked and was not processed, and "stop" says why. The answers to an open
+    #               step before it are taken
     field $kind :param :reader;
     field $run  :param :reader;
 
-    # The step at which the run now waits, or undef when it is over.
+    # The step at which the run now waits, or undef when it is over. After "stopped" the closed step.
     field $step :param :reader = undef;
 
     # What the step returned for its caller, such as redirect and template_data.
@@ -26,6 +27,10 @@ class Registry::WorkflowRunner::Result :strict(params) {
     # { workflow, run, step } of the run that waited for this one, once this one is over.
     field $parent :param :reader = undef;
     field $stop   :param :reader = undef;
+
+    # { step => its slug, errors => [texts] } when the answers were saved and a step after them, which had nothing to ask,
+    # refused or died. Only an app is told; "kind" is then what came of the answers.
+    field $not_passed :param :reader = undef;
 
     # Why no step was given the answers, or undef when one was. Nothing has changed then.
     #   over            the run is over
