@@ -33,7 +33,7 @@
   % for my $session (@sessions) {
     <li>
       <strong><%= $session->{name} %></strong>:
-      <%= Registry::DAO::Resource->range_words( $session->@{qw( first_day last_day )} ) %>, <%= $session->{days} %> days,
+      <%= day_range( $session->@{qw( first_day last_day )} ) %>, <%= $session->{days} %> days,
       <%= $session->{capacity} %> seats,
       % if ($session->{waitlist}{kind} eq 'queue') {
       a waitlist holding a freed seat <%= $session->{waitlist}{offer_hold_hours} %> hours
