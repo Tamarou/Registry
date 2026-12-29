@@ -5,10 +5,13 @@ use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use DateTime;
+use Mojo::JSON qw( decode_json encode_json );
+use POSIX ();
 use Test::More;
 use Test::Registry::Connector qw( connector_tenant );
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
+use Test::Registry::Fork qw( forget_inherited_handles reap );
 use Test::Registry::Helpers qw( days_from_now import_all_workflows join_tenant );
 use Test::Registry::SoloVersion qw( accept_solo );
 use Registry::DAO::Project;
@@ -124,5 +127,45 @@ for my $which ( sort keys %in ) {
         is_deeply $names->($project), [ 'Twice Club at Kite Hall, ' . $day->(1) ], 'and makes one session, whose name has its only day';
     };
 }
+
+# Two admins at once, each on a connection of their own: the first has made the session and has not committed. Both runs
+# are there before, because a run that begins waits for other reasons.
+subtest 'two at the same moment make it once' => sub {
+    my $where   = $in{tenant};
+    my $db      = $where->{db};
+    my $project = Registry::DAO::Project->create( $db, { name => 'Race Club', status => 'published', metadata => {} } );
+    my $here    = Test::Registry::Fixtures::create_location( $db, { name => 'Race Hall', slug => 'race-hall' } );
+    my ( $one, $other ) = map { configured( $where, $project, [ $here->id ], { tuesday => '10:00' }, $day->(0), 2 ) } 1, 2;
+
+    pipe( my $reads, my $writes ) or die "pipe: $!";
+    my $first = $dao->connect_schema('sacp')->db;
+    my $tx    = $first->begin;
+    is $one->($first)->{next_step}, 'complete', 'the first makes it';
+    my $holder = $first->query('SELECT pg_backend_pid()')->array->[0];
+
+    my $pid = fork() // die "fork: $!";
+    if ( !$pid ) {
+        close $reads;
+        forget_inherited_handles();
+        my $own  = Registry::DAO->new( url => $test_db->uri, schema => 'sacp' )->db;
+        my $said = eval { $other->($own) } // { died => "$@" };
+        print $writes encode_json( { map { $_ => $said->{$_} } grep { defined $said->{$_} } qw( next_step errors died ) } );
+        close $writes;
+        POSIX::_exit(0);
+    }
+    close $writes;
+    my ( $waits, $ended, $deadline ) = ( 0, 0, time + 30 );
+    until ( $waits || $ended || time > $deadline ) {
+        select undef, undef, undef, 0.05;
+        $waits = $db->query( 'SELECT count(*) FROM pg_stat_activity WHERE ? = ANY (pg_blocking_pids(pid))', $holder )->array->[0];
+        $ended = waitpid( $pid, POSIX::WNOHANG() );
+    }
+    ok $waits, 'the second waits for the first';
+    $tx->commit;
+    reap($pid) unless $ended;
+    my $said = decode_json( do { local $/; readline $reads } || '{"died":"it wrote nothing"}' );
+    like $said->{errors}[0] // $said->{died} // 'it made one too', qr/\ARace Club already has a session at Race Hall/, 'and is then refused';
+    is scalar Registry::DAO::Resource->sessions_of( $db, $project->id )->@*, 1, 'there is one';
+};
 
 done_testing;
