@@ -137,7 +137,13 @@ sub register ( $class, $server ) {
             properties           => { run => { type => 'string', description => 'The id of a run, as run_status or start_run gave it.' } },
             additionalProperties => false,
         },
-        code => sub ( $args, $x ) { return _told( $x, defined $args->{run} ? _status( $x->{c}, $args->{run} ) : _runs( $x->{c} ) ) },
+        code => sub ( $args, $x ) {
+            try { return _told( $x, defined $args->{run} ? _status( $x->{c}, $args->{run} ) : _runs( $x->{c} ) ) }
+            catch ($e) {
+                $x->{c}->app->log->error("mcp run_status: $e");
+                return _told( $x, undef, 'Something went wrong in Registry, so this cannot be told now.' );
+            }
+        },
     );
     return;
 }
@@ -321,15 +327,20 @@ sub _start ( $c, $slug ) {
         return undef, sprintf 'Something went wrong in Registry, and the task %s was not started.', _quoted($slug);
     }
 
-    my $stands = sub (@) { return _stands( $c, $run, died => $DIED ) };
-    my $died   = sub ($e) {
-        $c->app->log->error( sprintf 'mcp start_run: the first step of run %s of %s died: %s', $run->id, $slug, $e );
-        return _stands( $c, $run, died => $DIED, errors => [$DIED] );
+    my $log   = sub ( $what, $e ) { $c->app->log->error( sprintf 'mcp start_run: %s of run %s of %s: %s', $what, $run->id, $slug, $e ) };
+    my $tells = sub (%more) {
+        try { return _stands( $c, $run, died => $DIED, %more ) }
+        catch ($e) {
+            $log->( 'the place', $e );
+            return { outcome => 'waiting', run => $run->id, workflow => $slug, errors => [$DIED] };
+        }
     };
+    my $stands = sub ($result) { return $tells->() };
+    my $died   = sub ($e) { $log->( 'the first step', $e ); return $tells->( errors => [$DIED] ) };
     my $given;
     try { $given = $runner->begin( $run, { sent => {}, is_form => 1 } ) }
     catch ($e) { return $died->($e) }
-    return $given isa Mojo::Promise ? $given->then( $stands, $died ) : $stands->();
+    return $given isa Mojo::Promise ? $given->then( $stands, $died ) : $stands->($given);
 }
 
 # Where the run with this id stands, or undef and the sentence that says why it is not told.
@@ -370,7 +381,7 @@ sub _runs ($c) {
         my $step  = $run->next_step($db);
         my ($at)  = grep { $steps->[$_]{id} eq $step->id } keys @$steps;
         push @told, {
-            run => $run->id, workflow => $slug, step => $step->slug, position => $at + 1 . ' of ' . @$steps,
+            run => $run->id, workflow => $slug, step => $step->slug, position => ( $at // 0 ) + 1 . ' of ' . @$steps,
             started => $run->created_at =~ s/ /T/r =~ s/\.\d+//r =~ s/([+-]\d\d)\z/$1:00/r,
         };
     }

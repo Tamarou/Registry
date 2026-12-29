@@ -503,7 +503,7 @@ subtest 'a step that dies is told in a fixed sentence' => sub {
     ok $told->{options}, 'and what its page asks, which could be written';
     my @error = grep { /^error: / } @logged;
     is scalar @error, 1, 'one line of the log';
-    like $error[0], qr/\Aerror: mcp start_run: the first step of run $told->{run} of location-management died: .*the kiln of Zoe is cold/s, 'has the error';
+    like $error[0], qr/\Aerror: mcp start_run: the first step of run $told->{run} of location-management: .*the kiln of Zoe is cold/s, 'has the error';
     ok grep( { $_ eq $told->{run} } listed('admin')->@* ), 'and the run is found again';
 
     # The page of the step.
@@ -526,6 +526,16 @@ subtest 'a step that dies is told in a fixed sentence' => sub {
 };
 
 subtest 'a run that was started is never an error' => sub {
+    # Not even when the step at which it now waits cannot be read.
+    $db->query( q{UPDATE workflow_steps SET class = 'Registry::DAO::WorkflowSteps::Gone' WHERE slug = 'info' AND workflow_id = (SELECT id FROM workflows WHERE slug = 'user-creation')} );
+    my $begun = given( admin => 'start_run', { workflow => 'user-creation' } );
+    is_deeply $begun, { outcome => 'waiting', run => $begun->{run}, workflow => 'user-creation', errors => [$DIED] }, 'the run is named, with the sentence';
+    ok run_of($begun), 'and is there';
+    @logged = ();
+    is refusal( admin => 'run_status', { run => $begun->{run} } ), 'Something went wrong in Registry, so this cannot be told now.', 'who asks for it is told in a sentence';
+    like join( "\n", @logged ), qr/^error: mcp run_status: .*Gone/m, 'and the log has why';
+    $db->query( q{UPDATE workflow_steps SET class = 'Registry::DAO::WorkflowStep' WHERE class LIKE '%::Gone'} );
+
     my $before = counted();
     @logged = ();
     my ($told) = while_failing( 'registry.metering_events', q{NEW.source_kind = 'mcp_tool_call'}, 'ledger closed', sub { given( admin => 'start_run', { workflow => 'session-setup' } ) } );
