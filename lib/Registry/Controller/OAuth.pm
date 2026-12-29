@@ -78,7 +78,8 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
     }
 
     # Everything GET and POST must agree on. $write is true when the person chose that the app may make changes. Returns
-    # { params, client, tenant, resource, scopes, has_choice } when the request is good, { page => [ $status, $sentence ] } when it must not be redirected anywhere, or
+    # { params, client, tenant, resource, scopes, has_choice } when the request is good, where has_choice says whether this
+    # person may choose that, { page => [ $status, $sentence ] } when it must not be redirected anywhere, or
     # { error => $code, redirect_uri, state } when the client may be told.
     method _authorize_request ( $src, $write = 0 ) {
         my %all = map { $_ => $src->every_param($_) } @FIELDS;
