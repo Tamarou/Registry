@@ -6,14 +6,25 @@
 % my $step_data = stash('step_data') // {};
 %= include 'entitlement-change/_errors'
 
+% unless (stash('payment_made')) {
 <section class="card">
   <p>To pay: $<%= sprintf '%.2f', ($change->{charge_cents} // 0) / 100 %></p>
   % if (my $message = $step_data->{message}) {
   <p><%= $message %></p>
   % }
 </section>
+% }
 
-% if ($step_data->{show_stripe_form}) {
+% if (my $made = stash('payment_made')) {
+<section class="card">
+  <p><%= $made %></p>
+</section>
+<form method="POST" action="<%= $action %>">
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">Continue</button>
+  </div>
+</form>
+% } elsif ($step_data->{show_stripe_form}) {
 %# stripe-payment.js reads the payment from these attributes, and enables the button once Stripe's fields are mounted.
 <form id="payment-form"
       data-publishable-key="<%= $ENV{STRIPE_PUBLISHABLE_KEY} // '' %>"

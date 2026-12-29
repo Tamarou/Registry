@@ -58,7 +58,21 @@ method process ( $db, $form_data, $run = undef ) {
 method prepare_template_data ( $db, $run, $params = {} ) {
     my $payment = $self->_run_payment( $db, $run );
     return { ( $run->data // {} )->%*,
-        may_start_anew => $payment && ( $payment->has_open_intent || $payment->is_starting($db) ) ? 0 : 1 };
+        may_start_anew => $payment && ( $payment->has_open_intent || $payment->is_starting($db) ) ? 0 : 1,
+        payment_made   => $self->_made_words( $run, $payment ) };
+}
+
+# What became of $payment, in the payer's words, when it went through; undef when it did not.
+method _made_words ( $run, $payment ) {
+    return undef unless $payment && $payment->status =~ /\A(?:completed|refunded|partially_refunded|refund_pending)\z/;
+    my $data = $run->data;
+    my $owes = ref $data->{booking_refund} eq 'HASH' || ref $data->{change_refund} eq 'HASH' && !$data->{change_refund}{made}
+        || ref $data->{checkout_outcome} eq 'HASH' && ( $data->{checkout_outcome}{refunds} // [] )->@*;
+    return sprintf 'Your payment of $%.2f went through%s', $payment->amount_cents / 100,
+          $payment->status eq 'refunded'           ? ' and has been refunded in full.'
+        : $payment->status eq 'partially_refunded' ? ', and part of it has been refunded.'
+        : $payment->status eq 'refund_pending' || $owes ? ', and a refund is being made.'
+        :                                            '. There is nothing more to pay.';
 }
 
 # Pay was pressed. A payment that has an intent may be paid already, so Stripe is asked about it before anything else.

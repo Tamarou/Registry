@@ -486,6 +486,9 @@ for my $moment ( sort keys %MOMENT ) {
             $ends->();
             $first eq 'press' ? $webhook->() : $press->();
             $ends->();
+            $t->get_ok("$page/pay")->status_is(200)->content_like( qr/Your payment of \$10\.00 went through/, 'the payment page says so' )
+                ->element_exists_not('#payment-form');
+            is_deeply [ grep {/Pay/} $t->tx->res->dom->find('main button')->map('text')->each ], [], 'and has no button to pay';
         }
     };
 }

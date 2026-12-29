@@ -292,6 +292,23 @@ subtest 'a card form that is still being made' => sub {
     says( $ANEW, 'one may start again' );
 };
 
+subtest 'Back to the page of a payment that was made' => sub {
+    for my $case ( [ \&cart, 0 ], [ \&booking, 0 ], [ \&cart, 1 ], [ \&booking, 1 ] ) {
+        my ( $make, $is_full ) = @$case;
+        my $c      = $make->();
+        my $intent = started($c);
+        $stripe->set( intent => $intent, status => 'succeeded' );
+        lapse($c);
+        fill($c) if $is_full;
+        press($c);
+        $t->get_ok( $c->{at} )->status_is(200);
+        says( $is_full ? qr/Your payment of \$\d+\.00 went through and has been refunded in full\./
+            : qr/Your payment of \$\d+\.00 went through\. There is nothing more to pay\./, 'the page says what became of it' );
+        is_deeply [ grep {/Pay/} $t->tx->res->dom->find('main button')->map('text')->each ], [], 'and has no button to pay';
+        $t->post_ok( $t->tx->res->dom->at('main form')->attr('action') )->status_is(200);
+    }
+};
+
 subtest 'the payer paid in another tab and has another email address now' => sub {
     my $c      = cart();
     my $intent = started($c);

@@ -18,6 +18,7 @@
 </form>
 % }
 
+% unless (stash('payment_made')) {
 <section class="card">
   <p>Due today: $<%= $amount %></p>
   % if ($saves_card) {
@@ -27,8 +28,18 @@
   <p><%= $message %></p>
   % }
 </section>
+% }
 
-% if ($step_data->{show_stripe_form}) {
+% if (my $made = stash('payment_made')) {
+<section class="card">
+  <p><%= $made %></p>
+</section>
+<form method="POST" action="<%= $action %>">
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">Continue</button>
+  </div>
+</form>
+% } elsif ($step_data->{show_stripe_form}) {
 %# stripe-payment.js reads the payment from these attributes, and enables the button once Stripe's fields are mounted.
 <form id="payment-form"
       data-publishable-key="<%= $ENV{STRIPE_PUBLISHABLE_KEY} // '' %>"
