@@ -72,10 +72,11 @@ test('a visitor in signup', async ({ browser, browserName }, testInfo) => {
 
 // Rows that a script added are in no page that the browser keeps, so repeat-rows.js brings them back.
 for (const isWhole of [false, true]) {
-  test(`the team rows of signup, when Back ${isWhole ? 'has the page whole' : 'loads the page again'}`, async () => {
-    const browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM_PATH || undefined,
-      ignoreDefaultArgs: isWhole ? ['--disable-back-forward-cache'] : [] });
-    const context = await browser.newContext({ baseURL: PLATFORM });
+  test(`the team rows of signup, when Back ${isWhole ? 'has the page whole' : 'loads the page again'}`, async ({ browser, browserName }) => {
+    // Only a Chromium that is started for it keeps a page whole. Another browser does as it does, and has the rows too.
+    const own = isWhole && browserName === 'chromium' ? await chromium.launch({
+      executablePath: process.env.PW_CHROMIUM_PATH || undefined, ignoreDefaultArgs: ['--disable-back-forward-cache'] }) : null;
+    const context = await (own || browser).newContext({ baseURL: PLATFORM });
     const page = await context.newPage();
     await page.goto('/tenant-signup');
     const next = () => page.locator('main form button[type="submit"]').last().click();
@@ -104,8 +105,10 @@ for (const isWhole of [false, true]) {
     await expect(refusal(page)).toBeVisible();
     await context.addCookies(cookies);
     await page.goBack();
-    await expect(page.locator('#admin_name')).toHaveValue('Ann');
-    expect(await rows()).toEqual(typed);
+    await expect(page.locator('#admin_name')).toBeVisible();
+    // What the page itself asks is the browser's to bring back.
+    if (browserName === 'chromium') await expect(page.locator('#admin_name')).toHaveValue('Ann');
+    await expect.poll(rows).toEqual(typed);
     await page.click('#add-member-btn');
     await expect(page.locator('#member_name_3')).toBeVisible();
 
@@ -139,7 +142,8 @@ for (const isWhole of [false, true]) {
     await next();
     await expect(page).toHaveURL(/\/review$/);
     expect(await page.evaluate(() => sessionStorage.getItem('refused'))).toBeNull();
-    await browser.close();
+    await context.close();
+    if (own) await own.close();
   });
 }
 
