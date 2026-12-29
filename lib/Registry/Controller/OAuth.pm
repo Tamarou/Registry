@@ -132,6 +132,7 @@ class Registry::Controller::OAuth :isa(Registry::Controller) {
         return $self->_redirect_with( $r->{redirect_uri}, error => $r->{error}, state => $r->{state} ) if $r->{error};
         $self->render(
             template => 'oauth/consent', client => $r->{client}, tenant => $r->{tenant}, person => $user, has_choice => $r->{has_choice},
+            answers_go_to => $r->{client}->answers_go_to( $r->{params}{redirect_uri} ),
             fields => [ map { [ $_ => $r->{params}{$_} ] } grep { defined $r->{params}{$_} } @FIELDS ],
             words => [ Registry::MCP::Scopes->words( $r->{scopes},
                 Registry::DAO::Tenant->can_see_finances( $self->dao('registry')->db, $self->tenant, $user->{id} ) ) ],

@@ -7,15 +7,18 @@
 <h1><%= title %></h1>
 
 <div class="card">
-    <p><strong data-test="consent-client"><%= $client->client_name %> (unverified: the name this app gave itself)</strong>
-       wants to connect to <strong data-test="consent-tenant"><%= $tenant->name %></strong>
-       as <%= $person->{name} %> (<%= $person->{email} %>).</p>
-    <p>It will be able to:</p>
-    <ul>
-        % for my $sentence (@$words) {
-        <li><%= $sentence %></li>
-        % }
-    </ul>
+    <div class="page-content">
+        <p><strong data-test="consent-client"><%= $client->client_name %> (unverified: the name this app gave itself)</strong>
+           wants to connect to <strong data-test="consent-tenant"><%= $tenant->name %></strong>
+           as <%= $person->{name} %> (<%= $person->{email} %>).</p>
+        <p>Your answer is sent to <strong data-test="consent-return"><%= $answers_go_to %></strong>.</p>
+        <p>It will be able to:</p>
+        <ul>
+            % for my $sentence (@$words) {
+            <li><%= $sentence %></li>
+            % }
+        </ul>
+    </div>
     % my $only_reads = 'It cannot change anything in Registry.';
     % if (!$has_choice) {
     <p><%= $only_reads %></p>

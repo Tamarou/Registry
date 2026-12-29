@@ -69,6 +69,55 @@ subtest 'refuses redirect uris it cannot trust' => sub {
     refused_with( 'invalid_redirect_uri', redirect_uris => [ ($ok) x 11 ] );
 };
 
+# Where a browser goes is not always what Perl reads as the host, and a person decides by it.
+subtest 'refuses an address of which it cannot say where a browser goes' => sub {
+    refused_with( 'invalid_redirect_uri', redirect_uris => [$_] ) for
+        'https://evil.example\\.claude.ai/cb', 'https://evil.example%2F.claude.ai/cb', 'https://evil.example%23.claude.ai/cb',
+        'https://claude.ai%20.evil.example/cb', 'https://@evil.example/cb', 'https://claude.ai:/cb', 'https://claude.ai:443x/cb',
+        'https://claude..ai/cb', 'https://.claude.ai/cb', 'https://2130706433/cb', 'https://0x7f.1/cb', 'https://127.1/cb',
+        'https://0177.0.0.1/cb', 'https://127.0.0.1./cb', 'https://256.1.1.1/cb', 'https://[::1/cb', 'https://[claude.ai]/cb', 'https://[1::2::3]/cb';
+};
+
+subtest 'says where an answer is sent' => sub {
+    my $here = 'an app on this computer';
+    for my $of (
+        [ 'https://claude.ai/api/mcp/auth_callback' => 'claude.ai' ],
+        [ 'https://CLAUDE.ai:443/cb'                => 'claude.ai' ],
+        [ 'https://claude.ai:8443/cb'               => 'claude.ai:8443' ],
+        [ 'https://claude.ai.evil.example/cb'       => 'claude.ai.evil.example' ],
+        [ 'https://evil.example/claude.ai?claude.ai' => 'evil.example' ],
+        [ 'https://%65vil.example/cb'               => 'evil.example' ],
+        [ "https://cl\x{430}ude.ai/cb"              => 'xn--clude-5ve.ai' ],
+        [ 'https://xn--clude-5ve.ai/cb'             => 'xn--clude-5ve.ai' ],
+        [ 'https://192.0.2.7/cb'                    => '192.0.2.7' ],
+        [ 'https://[2001:DB8:0:0:0:0:0:1]:444/cb'   => '[2001:db8::1]:444' ],
+        [ 'https://' . ( 'a' x 60 . '.' ) x 20 . 'example/cb' => ( 'a' x 60 . '.' ) x 20 . 'example' ],
+        ( map { [ $_ => $here ] } 'http://localhost:33418/cb', 'http://127.0.0.1:8080/cb', 'https://LOCALHOST/cb', 'https://localhost./cb',
+            'https://claude.ai.localhost/cb', 'https://127.9.9.9/cb', 'https://[::1]:9/cb', 'https://[0:0:0:0:0:0:0:1]/cb' ),
+    ) {
+        my ( $uri, $place ) = @$of;
+        my $c = Registry::DAO::OAuthClient->register( $db, { client_name => 'Claude', redirect_uris => [$uri] } );
+        ( my $what = substr $uri, 0, 60 ) =~ s/([^\x20-\x7e])/sprintf '\\x{%X}', ord $1/ge;
+        ok $c->allows_redirect($uri), $what;
+        is $c->answers_go_to($uri), $place, '  goes to ' . substr $place, 0, 60;
+    }
+};
+
+subtest 'an address that was registered before it was refused is not allowed' => sub {
+    my $uri = 'https://evil.example\\.claude.ai/cb';
+    my $c   = Registry::DAO::OAuthClient->create( $db->db, { client_name => 'Claude', redirect_uris => [ $uri, $ok ] } );
+    ok !$c->allows_redirect($uri), 'the bad one';
+    ok $c->allows_redirect($ok),   'the good one is';
+};
+
+subtest 'refuses names that look blank or hide something' => sub {
+    refused_with( 'invalid_client_metadata', client_name => $_ ) for
+        "\x{3164}", "\x{2800}", "\x{FFA0}", "\x{115F}\x{1160}", "\x{1D159}", "\x{34F}", "\x{FE0F}", "\x{E0100}", "\x{A0}\x{3000}", "\x{301}",
+        "\x{200B}", "\x{2028}", "Claude\x{3164}", "Cl\x{2800}aude", "Claude\x{2029}by Registry";
+    is Registry::DAO::OAuthClient->register( $db, { client_name => $_, redirect_uris => [$ok] } )->client_name, $_, 'others are taken'
+        for 'Claude Code (2)', "\x{30AF}\x{30ED}\x{30FC}\x{30C9}", "Jose\x{301}", "\x{0639}\x{0631}";
+};
+
 subtest 'refuses names it cannot show' => sub {
     refused_with( 'invalid_client_metadata', client_name => '' );
     refused_with( 'invalid_client_metadata', client_name => "Claude\nAllow all" );
