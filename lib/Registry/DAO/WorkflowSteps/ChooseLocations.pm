@@ -45,9 +45,10 @@ method process ($db, $form_data, $run) {
         return { next_step => 'configure-location' };
     }
     
-    # Show selection form
+    # A form with nothing ticked sends nothing.
     return {
         next_step => $self->id,
+        errors => ['Choose at least one location.'],
         data => $self->prepare_data($db, $run)
     };
 }

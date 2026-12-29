@@ -71,8 +71,25 @@ subtest 'a place that is none is refused' => sub {
         is page(), 'choose-locations', 'on the same page';
         ok !run()->data->{selected_locations}, 'and nothing is saved';
     }
+    for my $none ( {}, { location_ids => '' } ) {
+        send_form(%$none);
+        is_deeply error(), ['Choose at least one location.'], 'nothing chosen is refused in words';
+        is page(), 'choose-locations', 'on the same page';
+    }
     send_form( location_ids => $kite );
     is page(), 'configure-location', 'one of the list is taken';
+};
+
+subtest 'a program that is none is refused' => sub {
+    $t->post_ok('/program-location-assignment')->status_is(302);
+    $t->get_ok( $t->tx->res->headers->location )->status_is(200);
+    is_deeply error(), [], 'the page begins without an error';
+    for my $bad ( 'junk', '', '00000000-0000-0000-0000-000000000000', $kite, [ 'junk', 'junk' ] ) {
+        send_form( project_id => $bad );
+        is_deeply error(), ['Choose one of the programs listed here'], 'in words';
+        is page(), 'select-program', 'on the same page';
+        ok !run()->data->{project_id}, 'and nothing is saved';
+    }
 };
 
 subtest 'a capacity is a whole number of seats' => sub {

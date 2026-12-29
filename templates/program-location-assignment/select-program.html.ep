@@ -2,6 +2,16 @@
 % title 'Select Program';
 % stash description => 'Choose an existing program to assign to one or more locations.';
 
+% if (my @errors = @{ stash('errors') // [] }) {
+<div class="alert alert-error" role="alert">
+  <ul>
+  % for my $error (@errors) {
+    <li><%= ref $error ? $error->{message} : $error %></li>
+  % }
+  </ul>
+</div>
+% }
+
 <form method="POST" action="<%= $action %>">
     <div class="stack">
         <% my $projects = stash('step_data')->{projects} || []; %>
