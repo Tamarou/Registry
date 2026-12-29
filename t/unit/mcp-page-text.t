@@ -209,9 +209,10 @@ subtest 'a form is the one that submits the step' => sub {
 };
 
 subtest 'each kind of field' => sub {
-    for my $type (qw( text number date time email )) {
-        is_deeply field_of(qq{<label for="x">What</label><input id="x" type="$type" name="n" value="5" min="1" max="9" required aria-describedby="h none"><p id="h">Some help</p>}),
-            { name => 'n', label => 'What', type => $type, required => 1, value => '5', min => '1', max => '9', help => 'Some help' }, $type;
+    my %value = ( text => 'x', number => '5', date => '2027-06-07', time => '09:30', email => 'a@example.test' );
+    for my $type ( sort keys %value ) {
+        is_deeply field_of(qq{<label for="x">What</label><input id="x" type="$type" name="n" value="$value{$type}" min="1" max="9" required aria-describedby="h none"><p id="h">Some help</p>}),
+            { name => 'n', label => 'What', type => $type, required => 1, value => $value{$type}, min => '1', max => '9', help => 'Some help' }, $type;
     }
     is field_of(qq{<input type="$_->[0]" name="n">})->{type}, $_->[1], "$_->[0] is $_->[1]"
         for [ range => 'number' ], [ tel => 'text' ], [ url => 'text' ], [ 'datetime-local' => 'text' ], [ NUMBER => 'number' ], [ odd => 'text' ];
@@ -259,6 +260,8 @@ subtest 'each kind of field' => sub {
         [ { %buttons, required => 1 } ], 'named buttons are a choice, and none is pressed yet';
     is_deeply fields_of("<h2>Go on</h2>$buttons<button>Save</button>"), [ { %buttons, required => 0 } ], 'which is not needed where another button has no name';
 
+    is_deeply [ @{ form_of("$buttons<button name=\"b\"></button><textarea name=\"t\"></textarea>") }{qw( buttons multiline )} ], [ [qw( action b )], ['t'] ],
+        'the form has the names of its buttons, and of what takes several lines';
     is fields_of('<h2>Schedule</h2><button name="confirm" value="1">Create program</button>')->[0]{label}, 'Create program', 'one named button alone is called by its own words';
 
     is_deeply [ map { $_->{label} } @{ fields_of( '<fieldset><legend>Which?</legend>' . join '', map { qq{<input type="radio" name="$_" value="1">} } qw( a b ) ) } ],
@@ -286,6 +289,21 @@ subtest 'a value is what a browser would send' => sub {
     is field_of('<input name="n" value="  a&amp;b &lt;i&gt;  # ">')->{value}, '  a&b <i>  # ', 'a value is not cleaned';
 
     is field_of(qq{<input name="n" value="a\r\nb\nc">})->{value}, 'abc', 'an input drops line breaks';
+
+    # As Chromium sends each: a value that an input of its type would not write is emptied, or written as it would.
+    for (
+        [ number => map { [ $_, $_ ] } qw( 5 .5 -.5 -0 1e3 1E+3 15.00 ) ], [ number => map { [ $_, '' ] } ' 5 ', '+5', '5.', '1e400', 'abc', '0x5', '-', '1,5', '٣' ],
+        [ date => map { [ $_, $_ ] } qw( 2027-06-07 2028-02-29 0001-01-01 12027-01-01 ) ],
+        [ date => map { [ $_, '' ] } '2027-6-7', '2027-02-29', '1900-02-29', '0000-01-01', '2027-06-07 00:00', '2027-13-01', '2027-04-31' ],
+        [ time => map { [ $_, $_ ] } qw( 09:30 09:30:15 09:30:15.123 09:30:00 ) ], [ time => map { [ $_, '' ] } qw( 9:30 24:00 09:30:15.1234 23:59:60 ) ],
+        [ 'datetime-local' => [ '2027-06-07T09:30', '2027-06-07T09:30' ], [ '2027-06-07 09:30:00', '2027-06-07T09:30' ], [ '2027-06-07T09:30:15', '2027-06-07T09:30:15' ],
+            [ '2027-06-07T09:30:15.120', '2027-06-07T09:30:15.12' ], map { [ $_, '' ] } '2027-06-07T09:30Z', '2027-02-30T09:30', '2027-06-07', 'x' ],
+        [ email => [ ' a@b.test ', 'a@b.test' ], [ 'x', 'x' ] ], [ tel => [ ' 5 ', ' 5 ' ] ],
+    ) {
+        my ( $type, @values ) = @$_;
+        is field_of(qq{<input type="$type" name="n" value="$_->[0]">})->{value}, $_->[1], "$type: '$_->[0]'" for @values;
+    }
+
     is_deeply [ map { $_->{name} } @{ fields_of( <<~'HTML' ) } ], [qw( one five six )], 'what a disabled fieldset holds is not sent, but for its first legend';
         <fieldset disabled><legend><input name="one"></legend><legend><input name="two"></legend><input name="three"></fieldset><fieldset disabled><div><legend><input name="four"></legend></div></fieldset>
         <div role="group" disabled><input name="five"></div><input name="six">
