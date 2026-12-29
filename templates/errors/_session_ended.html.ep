@@ -16,7 +16,7 @@
 % if ( $is_fragment ) {
 <p>Anything you typed is still on this page. Copy what you want to keep.</p>
 % } else {
-<p>If you typed something, press Back to see it, and copy what you want to keep.</p>
+<p>If you typed something, your browser may still have it: press Back to look, and copy what you want to keep.</p>
 % }
 % if ( $refused->{sign_in} && $refused->{again} ) {
 <p>If you were signed in, sign in again. If not, <%= $again %>.</p>
