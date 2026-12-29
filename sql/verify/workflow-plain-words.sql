@@ -1,5 +1,5 @@
 -- ABOUTME: Verify that no workflow by Registry still has a name or a description of an earlier release, in registry or a tenant schema.
--- ABOUTME: Words that are neither the old nor the new are the tenant's own, which the deploy kept, and pass.
+-- ABOUTME: Words that are neither the old nor the new are the tenant's own, which the deploy kept, and pass. So does an old name whose successor another workflow has.
 
 -- Verify registry:workflow-plain-words on pg
 
@@ -44,8 +44,9 @@ BEGIN
             SELECT min(w.slug) FROM %I.workflows w JOIN plain_words p USING (slug)
              WHERE w.authored_by = 'registry'
                AND (   w.name = p.old_name AND p.old_name <> p.new_name
+                        AND NOT EXISTS (SELECT 1 FROM %I.workflows other WHERE other.name = p.new_name)
                     OR btrim(regexp_replace(w.description, '\s+', ' ', 'g')) = p.old_description )
-        $f$, s) INTO old;
+        $f$, s, s) INTO old;
         IF old IS NOT NULL THEN
             RAISE EXCEPTION 'workflow-plain-words: %.% has the words of an earlier release', s, old;
         END IF;
