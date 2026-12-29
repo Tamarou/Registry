@@ -74,9 +74,29 @@ If you become one again, it can again, until you disconnect it.
   the names and email addresses of the staff and admins listed there.
 
 Claude can also tell you which tasks there are in Registry, such as adding a
-location. You carry them out in Registry yourself.
+location, and how far you are with those you started. See the next part.
 
 What Claude reads becomes part of your conversation in claude.ai.
+
+## Start something, and find it again
+
+If Claude may make changes, you can ask it to start a task, such as "Set up
+sessions for a new program". It starts the task in your name and tells you what
+the first step asks. Each start counts as one use of the task in your plan, as
+it does when you press the button in Registry.
+
+You can ask "What have I started and not finished?" at any time, also when
+Claude only reads. Claude finds what was started in conversation and what you
+began in Registry yourself, says at which step each one waits, and what that
+step asks. It finds only your own. Nobody else's Claude finds yours.
+
+Some steps are closed to Claude: those that take money, give somebody access or
+accept terms, and those that show families. Claude then tells you why and gives
+you a link. Open it, signed in as yourself, fill in the page and press its
+button. What was answered before is kept.
+
+If Claude got no answer when it started something, ask it to look for what you
+have started before it tries again. Otherwise you may have it twice.
 
 ## What Claude does not see
 
