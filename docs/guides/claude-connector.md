@@ -11,7 +11,7 @@ covers:
 You can connect Claude to Registry and ask it about your programs, your
 bookings and what is on your pages.
 
-Claude can only read. It cannot change anything in Registry.
+Claude only reads, unless you are an admin and choose that it may make changes.
 
 Before you start:
 
@@ -33,12 +33,32 @@ Before you start:
    that the app's name is **unverified**. That is normal: Registry only knows
    the name that the app gave itself. Go on only if you have just started this
    yourself in claude.ai.
-6. Read what the app will be able to do, and choose **Approve**.
+6. Read what the app will be able to do. If you are an admin, the page may also
+   ask you to choose what it may do. See the next part.
+7. Choose **Approve**.
 
-**Connected apps** now lists Claude with **Figures and pages**.
+**Connected apps** now lists Claude with **Figures and pages**, and says whether
+it is **Read-only** or **Can make changes**.
 
 If it says **Figures only**, Claude can read your numbers but not your pages.
 Choose **Disconnect** there, then connect again from claude.ai.
+
+## Choose whether Claude may make changes
+
+Only an admin is asked this. For staff, Claude always only reads. Neither answer
+is chosen for you:
+
+- **Only read**: Claude cannot change anything in Registry.
+- **Read and make changes**: Claude can set up programs, classes, sessions,
+  locations and offers as you, and publish them. It cannot take payments, make
+  refunds, add people or accept terms.
+
+If you are not sure, choose **Only read**. To change your answer later,
+disconnect Claude as described below, then connect it again. Disconnect first: an
+earlier connection keeps the answer it was given.
+
+If you stop being an admin, Claude can no longer make changes from that moment.
+If you become one again, it can again, until you disconnect it.
 
 ## What Claude can see
 
@@ -84,6 +104,6 @@ number.
 2. Choose **Disconnect** beside the app. If Claude is listed more than once,
    disconnect each.
 
-Claude can read nothing more from that moment. What it has read stays in your
+Claude can read and change nothing more from that moment. What it has read stays in your
 conversations until you delete them in claude.ai. You can remove the connector
 there too.

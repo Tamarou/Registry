@@ -23,9 +23,10 @@ sub asked ( $class, $parameter ) {
     return @names ? \@names : [$FIGURES];
 }
 
-# Those of @$asked that $who, { role, write }, is given: reading for an admin or a member of the staff, and making changes
-# only for an admin with write, which is their choice. Whoever asks for more than figures gets all that reading takes, with
-# the choice or without: an app that was refused a page or a change may ask for that scope alone, and would lose its other tools.
+# Those of @$asked that $who, { role, write }, may be given: the two of reading for an admin or a member of the staff, and
+# that of making changes for an admin who chose it, which is what write says. Making changes brings pages with it, also when
+# it is not given, and pages bring figures. An app that was refused a page or a change may ask for that scope alone, and would
+# lose its other tools.
 sub granted ( $class, $asked, $who ) {
     return [] unless ( $who->{role} // '' ) =~ /\A(?:admin|staff)\z/;
     my %is_given = map { $_ => 1 } @$asked;
