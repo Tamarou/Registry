@@ -7,16 +7,35 @@ use Object::Pad;
 class Registry::DAO::WorkflowSteps::RequirementsAndPatterns :isa(Registry::DAO::WorkflowStep) {
 use constant CONNECTOR => 'open';
 
+# The numbers that the form asks for: what each is called, and the least and the most it may be.
+my @NUMBERS = (
+    [ min_age                  => 'Minimum age',              0,  99 ],
+    [ max_age                  => 'Maximum age',              0,  99 ],
+    [ duration_weeks           => 'Duration in weeks',        1,  999 ],
+    [ sessions_per_week        => 'Sessions per week',        1,  7 ],
+    [ session_duration_minutes => 'Session duration in minutes', 15, 1440 ],
+);
+
 method process ($db, $form_data, $run = undef) {
     $run //= do { my $w = $self->workflow($db); $w->latest_run($db) };
 
     # No form submission -- stay on this step to show the form
     return { stay => 1 } unless exists $form_data->{min_age};
 
-    my @errors;
-    my $min_age = length($form_data->{min_age} // '') ? $form_data->{min_age} + 0 : undef;
-    my $max_age = length($form_data->{max_age} // '') ? $form_data->{max_age} + 0 : undef;
+    # A browser sends numbers and times where the form asks for them, and an app may send anything.
+    my ( @errors, %number );
+    for (@NUMBERS) {
+        my ( $field, $called, $least, $most ) = @$_;
+        my $sent = $form_data->{$field} // '';
+        next unless length $sent;
+        if ( !ref $sent && $sent =~ /\A[0-9]{1,4}\z/ && $sent >= $least && $sent <= $most ) { $number{$field} = $sent + 0 }
+        else { push @errors, "$called must be a whole number from $least to $most" }
+    }
+    my $start = $form_data->{default_start_time} // '';
+    push @errors, 'Default start time must be a time like 15:30'
+        if length $start && $start !~ /\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\z/;
 
+    my ( $min_age, $max_age ) = @number{qw( min_age max_age )};
     if (defined $min_age && defined $max_age && $min_age > $max_age) {
         push @errors, 'Minimum age cannot be greater than maximum age';
     }
@@ -35,10 +54,10 @@ method process ($db, $form_data, $run = undef) {
         },
         schedule_pattern => {
             type                     => $form_data->{pattern_type}             || 'weekly',
-            duration_weeks           => $form_data->{duration_weeks}           || 1,
-            sessions_per_week        => $form_data->{sessions_per_week}        || 1,
-            session_duration_minutes => $form_data->{session_duration_minutes} || 60,
-            default_start_time       => $form_data->{default_start_time}       || '15:00',
+            duration_weeks           => $number{duration_weeks}                // 1,
+            sessions_per_week        => $number{sessions_per_week}             // 1,
+            session_duration_minutes => $number{session_duration_minutes}      // 60,
+            default_start_time       => $start                                 || '15:00',
         },
     };
 }

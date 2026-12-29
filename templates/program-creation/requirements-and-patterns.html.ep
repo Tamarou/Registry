@@ -11,11 +11,11 @@
         <div>
             <label for="min_age">Minimum Age</label>
             <input type="number" id="min_age" name="min_age" min="0" max="99"
-                   value="<%= stash('min_age') || '' %>">
+                   value="<%= stash('min_age') // '' %>">
 
             <label for="max_age">Maximum Age</label>
             <input type="number" id="max_age" name="max_age" min="0" max="99"
-                   value="<%= stash('max_age') || '' %>">
+                   value="<%= stash('max_age') // '' %>">
         </div>
         <div>
             <label for="min_grade">Minimum Grade</label>
