@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::HoldSessionSeats :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'people';
     use Registry::DAO::Family;
     use Registry::DAO::FamilyMember;
     use Registry::DAO::OfferVersion;

@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::ApplyFeeRefundException :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'money';
     use Mojo::Promise;
     use Registry::DAO::Payment;
     use Registry::DAO::WorkflowSteps::FindTenantPayment;

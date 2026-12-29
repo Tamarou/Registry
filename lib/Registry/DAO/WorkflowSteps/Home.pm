@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::Home :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'open';
 
     # The page is its GET: the workflow controller starts no run of a
     # workflow whose first step says this.

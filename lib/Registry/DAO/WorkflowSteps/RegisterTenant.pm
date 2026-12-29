@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::RegisterTenant :isa(Registry::DAO::WorkflowStep) {
+use constant CONNECTOR => 'not yet';
 
 use Registry::DAO::Workflow;
 use Registry::Utility::BaseDomain ();

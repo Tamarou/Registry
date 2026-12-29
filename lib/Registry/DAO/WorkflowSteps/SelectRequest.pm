@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::SelectRequest :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'people';
     method process ( $db, $form_data, $run = undef ) { return {} }
 }
 

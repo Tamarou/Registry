@@ -2,7 +2,7 @@
 # ABOUTME: Each session is one finite resource whose days are its events; then a price over some of them, published as an offer version.
 
 name: Session Setup
-description: Create a program, add its sessions, and publish a price over some of them
+description: Add the sessions of a program with their days and places, and publish a price for them.
 slug: session-setup
 roles: [admin]
 

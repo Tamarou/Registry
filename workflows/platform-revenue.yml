@@ -2,7 +2,7 @@
 # ABOUTME: An operator page: served to admins of the tenant holding the operator right; never copied to a tenant.
 
 name: Revenue
-description: The revenue share each tenant's charges recorded
+description: See the share that Registry has of what each tenant took in.
 slug: platform-revenue
 roles: [admin]
 requires_holding: operator

@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::CompleteBooking :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'people';
     use Registry::DAO::Entitlement;
     use Registry::DAO::Event;
     use Registry::DAO::Notification;

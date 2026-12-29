@@ -115,19 +115,18 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
         }, $id, $first_step // '' )->array->[0] ? 1 : 0;
     }
 
-    # The workflow $slug in the schema $db is on, or undef, with background (above) answered by the
-    # same query: the run gate (may_start_workflow) asks both of every menu entry on every page.
-    sub find_for_gate ( $class, $db, $slug ) {
+    # The workflows @slugs in the schema $db is on, those that are there, with background (above) answered by the
+    # same query: the run gate (may_start_workflows) asks both of every menu entry on every page.
+    sub find_for_gate ( $class, $db, @slugs ) {
         $db = $db->db if $db isa Registry::DAO;
-        my $row = $db->query( q{
+        return $db->query( q{
             SELECT w.*,
                    EXISTS (SELECT 1 FROM workflow_steps s
                             WHERE s.workflow_id = w.id AND s.slug = w.first_step
                               AND s.metadata -> 'background' = 'true'::jsonb) AS background
               FROM workflows w
-             WHERE w.slug = ?
-        }, $slug )->expand->hash or return undef;
-        return $class->new( $row->%* );
+             WHERE w.slug = ANY(?::text[])
+        }, \@slugs )->expand->hashes->map( sub { $class->new( $_->%* ) } )->to_array->@*;
     }
 
     # Dies with the reason unless $home is a valid home for the schema $db is on:
@@ -252,41 +251,62 @@ class Registry::DAO::Workflow :isa(Registry::DAO::Object) {
     # preferred, else any live one, else none ( undef, 'no_right' ): the caller proceeds regardless.
     sub can_run ( $class, $db, $workflow, $runner ) {
         $db = $db->db if $db isa Registry::DAO;
+        return $class->can_run_each( $db, [$workflow], $runner )->{ $workflow->slug }->@* if !$runner->{system};
         return ( undef, 'disabled' ) if $workflow->disabled_at;
         require Registry::DAO::MeteringEvent;
         my ( $schema, $resource ) = ( $workflow->authored_by, 'run:' . $workflow->slug );
         return ( undef, 'no_right' ) unless $db->query( 'SELECT 1 FROM pg_namespace WHERE nspname = ?', $schema )->rows;
-        my $by     = $runner->{started_by} // 'anonymous';
+        my $labels = { workflow => $workflow->slug, provenance => $schema, started_by => 'system' };
+        my ( @live, $fresh );
+        for my $right ( Registry::DAO::MeteringEvent->entitlements_for( $db, { tenant_id => $runner->{tenant_id} }, $resource, 'workflow_runs', schema => $schema ) ) {
+            push @live, $right;
+            my $left = Registry::DAO::MeteringEvent->remaining( $db, $right, $resource, $labels, schema => $schema );
+            $fresh //= $right if !defined $left || $left > 0;
+        }
+        my $pick = $fresh // $live[0];
+        return $pick ? ( $pick, $schema ) : ( undef, 'no_right' );
+    }
+
+    # What can_run says of each of @$workflows to one $runner, who is not the system: { slug => [ its answer ] }. The rights
+    # to all of one author are asked for together; only an allowance is counted for each.
+    sub can_run_each ( $class, $db, $workflows, $runner ) {
+        $db = $db->db if $db isa Registry::DAO;
+        require Registry::DAO::MeteringEvent;
+        my $by = $runner->{started_by} // 'anonymous';
         # Judged against the label the event records, so a run's allowance is spent in the label it is metered under.
         # An operator acting as the studio is support work: audience-matched as staff, labelled operator.
         my $audience_as = $by eq 'operator' ? 'staff' : $by;
-        my $labels = { workflow => $workflow->slug, provenance => $schema, started_by => $runner->{system} ? 'system' : $by };
         # The person's own right first, then the instance's if its version's audience covers the runner.
         my @holders = ( ( $runner->{user_id} ? { user_id => $runner->{user_id} } : () ), { tenant_id => $runner->{tenant_id} } );
-        my $spent;
-        if ( $runner->{system} ) {
-            my ( @live, $fresh );
-            for my $right ( Registry::DAO::MeteringEvent->entitlements_for( $db, { tenant_id => $runner->{tenant_id} }, $resource, 'workflow_runs', schema => $schema ) ) {
-                push @live, $right;
-                my $left = Registry::DAO::MeteringEvent->remaining( $db, $right, $resource, $labels, schema => $schema );
-                $fresh //= $right if !defined $left || $left > 0;
-            }
-            my $pick = $fresh // $live[0];
-            return $pick ? ( $pick, $schema ) : ( undef, 'no_right' );
+
+        my ( %answer, %by_author );
+        for my $workflow (@$workflows) {
+            if ( $workflow->disabled_at ) { $answer{ $workflow->slug } = [ undef, 'disabled' ] }
+            else                          { push $by_author{ $workflow->authored_by }->@*, $workflow->slug }
         }
-        for my $holder (@holders) {
-            for my $right ( Registry::DAO::MeteringEvent->entitlements_for( $db, $holder, $resource, 'workflow_runs', schema => $schema ) ) {
-                if ( $holder->{tenant_id} ) {
-                    my $audience = Registry::DAO::MeteringEvent->run_audience( $db, $right, schema => $schema );
-                    # A stored audience that is not a list covers no one.
-                    next if defined $audience && !( ref $audience eq 'ARRAY' && grep { $_ eq $audience_as } @$audience );
+        for my $schema ( sort keys %by_author ) {
+            my @slugs = $by_author{$schema}->@*;
+            $answer{$_} = [ undef, 'no_right' ] for @slugs;
+            next unless $db->query( 'SELECT 1 FROM pg_namespace WHERE nspname = ?', $schema )->rows;
+            for my $holder (@holders) {
+                my @open = grep { !$answer{$_}[0] } @slugs or last;
+                my $rights = Registry::DAO::MeteringEvent->rights_to( $db, $holder, [ map {"run:$_"} @open ], 'workflow_runs', schema => $schema );
+                for my $slug (@open) {
+                    for my $right ( $rights->{"run:$slug"}->@* ) {
+                        my $audience = $holder->{tenant_id} ? $right->{audience} : undef;
+                        # A stored audience that is not a list covers no one.
+                        next if defined $audience && !( ref $audience eq 'ARRAY' && grep { $_ eq $audience_as } @$audience );
+                        my $left = $right->{has_allowance}
+                            ? Registry::DAO::MeteringEvent->remaining( $db, $right->{entitlement}, "run:$slug",
+                                { workflow => $slug, provenance => $schema, started_by => $by }, schema => $schema )
+                            : undef;
+                        $answer{$slug} = !defined $left || $left > 0 ? [ $right->{entitlement}, $schema ] : [ undef, 'allowance_spent' ];
+                        last if $answer{$slug}[0];
+                    }
                 }
-                my $left = Registry::DAO::MeteringEvent->remaining( $db, $right, $resource, $labels, schema => $schema );
-                return ( $right, $schema ) if !defined $left || $left > 0;
-                $spent = 1;
             }
         }
-        return ( undef, $spent ? 'allowance_spent' : 'no_right' );
+        return \%answer;
     }
 
     # The slug of the workflow that $tenant, whose schema $db is on, serves at /: the first of these that is installed,

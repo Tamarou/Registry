@@ -274,11 +274,16 @@ Safe alone: no tool changes anything. Connections made before keep `registry:rea
 
 **`%PAGE`, open to `read_page`:** `admin-dashboard`, `program-setup`, `offer-publishing`, `user-creation`, `tenant-storefront`, `registry-storefront`, `platform-dashboard`, `platform-tenants`, `platform-revenue`, `platform-usage`, `platform-runbook`, `platform-settings`.
 
-**All 119 steps:** 65 open, 37 people, 8 not yet, 6 money, 2 access, 1 agreement. Steps in *italics* use the base class, and are in `%BASE_STEP`.
+Until task 9 puts their private parts into `private_details` and opens them in the same commit, `admin-dashboard` and `platform-runbook` are `people` and not in `%PAGE`.
+
+`user-creation/info` is open: the person gives the name and address themselves, the page shows nothing that is stored, and the step that makes the account is closed.
+
+**All 119 steps:** 63 open, 39 people, 8 not yet, 6 money, 2 access, 1 agreement. Steps in *italics* use the base class, and are in `%BASE_STEP`.
 
 | Workflow | Steps | To the connector |
 |---|---|---|
-| `admin-dashboard`, `program-setup`, `tenant-storefront`, `registry-storefront`, `platform-dashboard`, `platform-tenants`, `platform-revenue`, `platform-usage`, `platform-runbook`, `platform-settings` | 1 each | open |
+| `program-setup`, `tenant-storefront`, `registry-storefront`, `platform-dashboard`, `platform-tenants`, `platform-revenue`, `platform-usage`, `platform-settings` | 1 each | open |
+| `admin-dashboard`, `platform-runbook` | 1 each | people until task 9, then open |
 | `in-studio-class-setup` | 10 | open, *complete* too |
 | `in-studio-schedule` | 2 | open, *complete* too |
 | `offer-publishing` | 11 | open, *complete* too |
@@ -317,7 +322,7 @@ Classes that no shipped workflow uses: `RecordEntitlementUse` people, `PlatformP
 **Produces:** `Registry::MCP::PageText->read( $html, { action, own_path } )` returns `{ text, forms, filters, panels, follow_ups }`, and `->part( $text, $n )` returns `{ text, part, parts }`.
 
 - **Text** is that of `main`, else of `body`. Left out: `script`, `style`, `template`, `svg`, `nav`, `noscript`, whatever has the attribute `hidden` or the class `hidden`, buttons, and the labels and choices that `forms` gives. Headings become `#` lines, list items `- ` lines, and table rows `| a | b |`.
-- **Private:** an element with `data-private` becomes the line `[hidden: a person's details]`. It is taken out before anything else is read, with its fields.
+- **Private:** an element with `data-private` becomes the line `[hidden: a person's details]`. It is taken out before anything else is read, with its fields. This is the second line: for the connector a template writes such an element empty (task 9). A form that holds one is `withheld => 1`.
 - **Panels:** an element with `hx-trigger` that contains `load`: `{ name => its nearest heading, page => slug }`. `page` is given when `hx-get` is `/<slug>` of an open page. Its text is not given.
 - **Forms:** one whose `action` is `$action` submits the step. One to `/callcc/<slug>` starts that workflow and is `{ starts => slug }`. A GET form to `own_path` gives `filters`. One that posts to `/<slug>`, which starts a workflow of its own, gives an entry of `follow_ups`: `{ workflow => slug, label => its button }`, each pair once. Every other form is left out.
 - **Field:** `{ name, label, type, required, value, choices, min, max, help }`. Types: `text`, `number`, `date`, `time`, `email`, `choice` (select, radios, named buttons), `choices` (checkboxes, `select multiple`), `yes_no` (one checkbox whose value is `1`, `on` or `yes`). The label is that of `label`, `aria-label` or `aria-labelledby`. A group takes its `legend`, else the heading before it. `help` is what `aria-describedby` names.
@@ -338,9 +343,12 @@ Classes that no shipped workflow uses: `RecordEntitlementUse` people, `PlatformP
 - `Registry::DAO::WorkflowRun->unsaved( $workflow, $data )`: a run with the nil UUID. `update_data` on it croaks, as for any id that is not there.
 - `Registry::Controller::Connector->page_html( $workflow, \%filters )`: the HTML, or undef for a refusal. Its data comes from a `$c->dao` with `read_only` called. With `<slug>/index` it uses `WorkflowScreen::of_landing`, else `of_step` on an unsaved run with the person's `user`, `user_id` and `__tenant_slug`.
 - Afterwards the request's session is dropped, `delete @{ $c->stash }{qw( mojo.session mojo.active_session )}`. The layout makes a CSRF token, and tried without this, `/mcp` answered with a cookie.
-- `data-private`: the payer on the runbook; on the dashboard each entry of the waitlist and of the requests, and everything in the notifications. Titles and counts stay.
+- The commit that puts these parts into the helper opens `admin-dashboard` and `platform-runbook`: both classes, `%PAGE`, and the table and counts of `t/security/connector-stops.t`.
+- `private_details`, a helper that takes a block and holds what shows a child, a family or a payer. On the screens it gives the block as it is. For the connector it does not run the block and writes only `<span data-private></span>`, so nothing private is in the HTML. It knows by `registry.for_connector` in the stash, which `Registry::Controller::Connector` alone sets, around the rendering, and no request can.
+- A platform web component uses the same helper, or says `is_private`: then its `data` is not asked for and the same empty element stands in its place.
+- In it: the payer on the runbook; on the dashboard each entry of the waitlist and of the requests, and everything in the notifications. Titles and counts stay. A control that shows a person goes in as a whole, inside its form.
 
-- [ ] **Failing tests:** each of the 12 pages renders for the person whom the gate admits. Every table of the schema has as many rows after as before, except `metering_events`. No answer sets a cookie. A step that writes while it reads, planted in `t/lib`, dies with "read-only transaction". The browser's page has the same text as before.
+- [ ] **Failing tests:** each of the 12 pages renders for the person whom the gate admits. Every table of the schema has as many rows after as before, except `metering_events`. No answer sets a cookie. A step that writes while it reads, planted in `t/lib`, dies with "read-only transaction". The browser's page has the same text as before. A private block is not run for the connector. No request can set or unset the value. A child, a parent and a payer with unmistakable names are in no open page or step.
 - [ ] Implement; PASS, with `t/security/{every-page-is-reached,every-route-has-a-journey,connector-isolation}.t`; commit.
 
 ### Task 10: `list_workflows`, `read_page` and `registry:pages`
@@ -446,7 +454,7 @@ Safe alone: nobody has `registry:write` until they connect again and choose it. 
 
 - It starts from every present value and every hidden one, and lays the answers over them. `""` empties a text. `[]` or `false` unticks. A `yes_no` that is false is left out, as a browser does.
 - The hidden ones include the note of a theme's page, `_page_note`, so the runner can tell what the page did not show.
-- Refused, each by its name: a field that the form does not have, a hidden one too; a value that is not among the choices, with the choices listed when there are 20 or fewer; a list for a field that takes one; a missing named button ("Say which: Add this session, or Continue"). `required`, lengths and formats are the step's to refuse.
+- Refused, each by its name: a field that the form does not have, a hidden one too; a value that is not among the choices, with the choices listed when there are 20 or fewer; a list for a field that takes one; a missing named button ("Say which: Add this session, or Continue"). A form with `withheld` is always refused, and the person is sent to the browser. `required`, lengths and formats are the step's to refuse.
 
 - [ ] **Failing tests:** each rule; a page's note is in the data as it was; for every open form of every shipped workflow, filled with stored values, `lay( $form, {} )` gives exactly the pairs that `Mojo::DOM`'s `val` gives for that form's successful controls; a teacher who has left: the shown value is the first choice, and `lay` sends the same.
 - [ ] Implement; PASS; commit.

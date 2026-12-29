@@ -4,11 +4,7 @@
 name: Admin Dashboard
 slug: admin-dashboard
 roles: [admin, staff]
-description: |
-  Single-step admin dashboard. Loads overview stats, program data,
-  events, waitlist, and notifications. Filter actions use stay
-  semantics. Admin tools (drop/transfer approval, program creation)
-  launch via callcc continuations.
+description: See how your programs, bookings and waitlists stand, and what is waiting for you.
 
 steps:
   - slug: dashboard-overview

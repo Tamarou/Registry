@@ -5,6 +5,7 @@ use 5.42.0;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::LocationContact :isa(Registry::DAO::WorkflowStep) {
+use constant CONNECTOR => 'access';
 
 use Registry::DAO::Location;
 use Registry::DAO::User;

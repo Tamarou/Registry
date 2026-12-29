@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::InstalmentPaymentPlan :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'open';
     use Registry::PriceOps::Instalments qw( fits parts );
 
     my %CADENCE = map { $_ => 1 } qw( weekly monthly quarterly );

@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::FindTenantPayment :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'money';
     use Registry::DAO::Tenant;
     use Registry::DAO::Payment;
 

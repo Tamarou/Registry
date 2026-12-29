@@ -58,7 +58,7 @@ $claude->ua->max_redirects(0);
 my ( $laptop, $phone ) = map { my $t = Test::Registry::Mojo->new('Registry'); $t->ua->max_redirects(0); $t } 1 .. 2;
 
 my $mcp;
-my ( $mcp_path, $mcp_host, $mcp_url, $metadata_url, $as_url, $registration, $authorization_endpoint, $token_endpoint, $revocation_endpoint, $client_id );
+my ( $mcp_path, $mcp_host, $mcp_url, $metadata_url, $as_url, $registration, $authorization_endpoint, $token_endpoint, $revocation_endpoint, $client_id, @scopes );
 my ( $authorize_url, $login_url, $code, $access, $refresh, $legacy_names, $legacy_overview );
 
 my $legacy = { jsonrpc => '2.0', id => 1, method => 'initialize',
@@ -86,6 +86,8 @@ subtest 'authorization-server metadata offers S256, registration and revocation'
     my $doc = $claude->tx->res->json;
     ( $registration, $authorization_endpoint, $token_endpoint, $revocation_endpoint ) =
       @$doc{qw( registration_endpoint authorization_endpoint token_endpoint revocation_endpoint )};
+    @scopes = $doc->{scopes_supported}->@*;
+    is_deeply \@scopes, [qw( registry:pages registry:read )], 'and the scopes there are';
     ok $_, 'has one' for $registration, $authorization_endpoint, $token_endpoint, $revocation_endpoint;
 };
 
@@ -102,7 +104,7 @@ subtest 'dynamic registration returns a public client' => sub {
 subtest 'authorize sends Jordan to login with return_to' => sub {
     $authorize_url = Mojo::URL->new($authorization_endpoint)->query( [
         response_type => 'code', client_id => $client_id, redirect_uri => $callback, state => $state,
-        code_challenge => s256($verifier), code_challenge_method => 'S256', resource => $mcp_url,
+        code_challenge => s256($verifier), code_challenge_method => 'S256', resource => $mcp_url, scope => "@scopes",
     ] )->to_string;
     my ( $path, $h ) = at($authorize_url);
     $laptop->get_ok( $path => $h )->status_is(302);
@@ -137,6 +139,7 @@ subtest 'she signs in by magic link and lands back on authorize' => sub {
 subtest "consent shows Registry's tenant and her name" => sub {
     $laptop->text_like( '[data-test=consent-tenant]' => qr/Connector sacp/ )
       ->text_like( '[data-test=consent-client]' => qr/Claude \(unverified/ )
+      ->text_like( '.card li:last-child' => qr/\ARead the pages you can open here/ )
       ->content_like( qr/\Q@{[ $jordan->name ]}\E/ )->content_like( qr/\Q@{[ $jordan->email ]}\E/ );
 };
 
@@ -188,7 +191,8 @@ subtest 'initialize, tools/list and tools/call as a 2025-11-25 client' => sub {
     $claude->post_ok( $mcp_path => \%next => json => { jsonrpc => '2.0', id => 2, method => 'tools/list' } )->status_is(200);
     my @names = sort map { $_->{name} } $claude->tx->res->json('/result/tools')->@*;
     is_deeply \@names, [ sort qw( tenant_overview revenue_summary outstanding_instalments booked_revenue capacity_and_pricing
-        list_programs get_program enrollment_trends waitlists upcoming_events ) ], 'ten tools for Jordan, who may see the money';
+        list_programs get_program enrollment_trends waitlists upcoming_events list_workflows read_page ) ],
+        'for Jordan, who may see the money, the ten tools of figures and the two that read pages';
 
     $claude->post_ok( $mcp_path => \%next => json => { jsonrpc => '2.0', id => 3, method => 'tools/call', params => { name => 'tenant_overview', arguments => {} } } )
       ->status_is(200);
@@ -201,6 +205,18 @@ subtest 'initialize, tools/list and tools/call as a 2025-11-25 client' => sub {
     is_deeply $card->{'Monthly Revenue'}, [ map { sprintf '%s %.2f', $_->{currency}, $_->{cents} / 100 } $got->{monthly_revenue}->@* ], 'and its revenue';
     is_deeply $got->{monthly_revenue}, [ { currency => 'USD', cents => 25000 } ], 'the seeded payment is this month\'s revenue';
     ok $got->{active_enrollments} && $got->{waitlist_entries} && $got->{todays_events}, 'none of them is an empty zero';
+
+    # She asks what is on her dashboard, which waits for her with a child's booking and another in line.
+    $claude->post_ok( $mcp_path => \%next => json => { jsonrpc => '2.0', id => 7, method => 'tools/call', params => { name => 'list_workflows', arguments => {} } } )->status_is(200);
+    my ($page) = grep { $_->{name} eq 'Admin Dashboard' } $claude->tx->res->json('/result/structuredContent/workflows')->@*;
+    $claude->post_ok( $mcp_path => \%next => json => { jsonrpc => '2.0', id => 8, method => 'tools/call', params => { name => 'read_page', arguments => { page => $page->{slug} } } } )
+      ->status_is(200);
+    my $text = $claude->tx->res->json('/result/structuredContent/text');
+    like $text, qr/^### Active Enrollments\n$card->{'Active Enrollments'}[0]$/m, 'the page has the numbers of the dashboard';
+    like $text, qr/^\[hidden: a person's details\]$/m, 'says where it leaves somebody out';
+    unlike $claude->tx->res->body, qr/Overview Kid|Waiting Kid/, 'and names no child';
+    $laptop->content_like( qr/Overview Kid/, 'whom the browser shows' );
+
     ($legacy_names, $legacy_overview) = ( \@names, $got );
 };
 
@@ -209,7 +225,7 @@ subtest 'the same calls as a current-revision client' => sub {
     my $found  = $client->discover;
     is $found->{_meta}{'io.modelcontextprotocol/serverInfo'}{name}, 'Registry', 'server/discover names the server';
     is_deeply $found->{supportedVersions}, [PROTOCOL_VERSION], 'and the revision it speaks';
-    is_deeply [ sort map { $_->{name} } $client->list_tools->{tools}->@* ], $legacy_names, 'tools/list shows the same ten tools';
+    is_deeply [ sort map { $_->{name} } $client->list_tools->{tools}->@* ], $legacy_names, 'tools/list shows the same tools';
     my $result = $client->call_tool( tenant_overview => {} );
     ok !$result->{isError}, 'tools/call answers';
     is_deeply $result->{structuredContent}, $legacy_overview, 'with the same numbers, which are the dashboard\'s';
@@ -224,7 +240,7 @@ subtest 'refresh rotates, the old access token stops working and the new one wor
     isnt $new_refresh, $refresh, 'the refresh token rotated';
     $claude->post_ok( $mcp_path => { %$mcp, Authorization => "Bearer $access", 'MCP-Protocol-Version' => '2025-11-25' } => json => { jsonrpc => '2.0', id => 4, method => 'tools/list' } )->status_is(401);
     $claude->post_ok( $mcp_path => { %$mcp, Authorization => "Bearer $new_access", 'MCP-Protocol-Version' => '2025-11-25' } => json => { jsonrpc => '2.0', id => 5, method => 'tools/list' } )->status_is(200);
-    is scalar $claude->tx->res->json('/result/tools')->@*, 10, 'and offers the ten tools';
+    is scalar $claude->tx->res->json('/result/tools')->@*, 12, 'and offers what it did';
 };
 
 subtest 'revoke ends the connection: /mcp answers 401 and /admin/connections lists nothing' => sub {

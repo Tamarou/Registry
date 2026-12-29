@@ -1,8 +1,8 @@
 # ABOUTME: Product design for in-studio bookings: an admin defines a class and publishes one of its offers.
 # ABOUTME: A class step, then step 4's offer-publishing steps in class mode; no policy is pre-filled.
 
-name: In-studio Class Setup
-description: Define a class and publish an offer covering its occurrences
+name: Class setup
+description: Set up a class that people book by the date, and publish its price.
 slug: in-studio-class-setup
 roles: [admin]
 

@@ -6,6 +6,7 @@ use utf8;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::SignupPlace :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'not yet';
     use Registry::DAO::MeteringEvent;
     use Registry::DAO::Resource;
     use Registry::DAO::WaitlistEntry;

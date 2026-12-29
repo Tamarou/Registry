@@ -1,8 +1,8 @@
 # ABOUTME: Workflow for managing locations -- create new locations or edit
 # ABOUTME: existing ones, and assign a user as contact person.
 
-name: Location Management
-description: Create or edit the locations where programs are held
+name: Locations
+description: Add or change the places where your programs are held.
 slug: location-management
 roles: [admin, staff]
 first_step: list-or-create

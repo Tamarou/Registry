@@ -1,10 +1,7 @@
 name: Program Creation
 slug: program-creation
 roles: [admin]
-description: |
-  Workflow for creating new programs. Admin selects a program type,
-  fills in curriculum details and scheduling requirements, reviews
-  everything, and the system creates the Project record.
+description: "Add a program: its type, what is taught in it, and what it needs."
 
 steps:
   - slug: program-type-selection

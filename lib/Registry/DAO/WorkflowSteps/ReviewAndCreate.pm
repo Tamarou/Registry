@@ -5,6 +5,7 @@ use 5.42.0;
 use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::ReviewAndCreate :isa(Registry::DAO::WorkflowStep) {
+use constant CONNECTOR => 'open';
 
 use Registry::DAO::Project;
 use Mojo::JSON qw(encode_json);
