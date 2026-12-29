@@ -151,6 +151,17 @@ subtest 'a closed step is not passed over' => sub {
     is_deeply [ $result->kind, $result->stop ], [ 'stopped', 'not yet' ], 'a class that does not say what it is';
     is_deeply last_of($run), [ 'type-details' => 'moved' ], 'is not processed';
 
+    # A step that refuses and lets the run move on.
+    last_step_is($REFUND);
+    $Test::PassedOver::DOES = sub { return { step_outcome => 'refused' } };
+    for my $by ( $APP, undef ) {
+        $run = with_last( 'Test::PassedOver', 'type-details' );
+        $run->update_data( $db, { refund_refused => 'no' } );
+        $result = submit( $run, answers(), client_id => $by );
+        is_deeply [ $result->kind, $result->stop ], [ 'refused', undef ], ( $by ? 'an app' : 'the browser' ) . ' is told of a refusal, and of no stop in its place';
+        is_deeply last_of($run), $by ? [ 'type-details' => 'refused' ] : [ complete => 'moved' ], $by ? 'and passes over nothing' : 'and goes on, as before';
+    }
+
     # begin.
     my $runner = runner_of( client_id => $APP );
     my $refund = $runner->create_run( workflow_named('entitlement-refund') );
@@ -216,17 +227,24 @@ subtest 'what the next step refuses is told after the save' => sub {
 
 subtest 'a next step that dies loses no answer' => sub {
     last_step_is($PLAIN);
-    local $Test::PassedOver::DOES = sub { die "the kiln is cold\n" };
+    local $Test::PassedOver::DOES = sub { die 'no room for Zoe Typed' };
     my $run = with_last('Test::PassedOver');
     my ( $result, $log, $why ) = logged( sub { submit( $run, answers() ) } );
     is $why, '', 'an app gets an answer';
     is $result->kind, 'moved', 'that says what came of the answers';
     is_deeply $result->not_passed, { step => 'complete', errors => ['The next step could not be carried out now. Your answers were saved.'] }, 'and a fixed sentence';
     is scalar @$log, 1, 'one line in the log';
-    like $log->[0], qr/step complete of run @{[ $run->id ]} died.*the kiln is cold\z/, 'has the error, the step and the run';
+    like $log->[0], qr/step complete of run @{[ $run->id ]} died.*: an error, whose words are not logged at \S+connector-stops-hold\.t line \d+\z/, 'has the step, the run, and the kind and place of the error';
+    unlike $log->[0], qr/Zoe/, 'and not its words, which can hold what somebody typed';
     is reload($run)->data->{created_type_slug}, 'camp-' . $made, 'the answers are stored';
     is_deeply last_of($run), [ complete => 'failed' ], 'and the record says that it failed';
 
+    $Test::PassedOver::DOES = sub { $db->query(q{SELECT 'Zoe Typed'::uuid}) };
+    ( undef, $log ) = logged( sub { submit( with_last('Test::PassedOver'), answers() ) } );
+    like $log->[0], qr/: an error of the database.*, whose words are not logged/, 'one of the database is named as that';
+    unlike $log->[0], qr/Zoe/, 'without its words';
+
+    $Test::PassedOver::DOES = sub { die "the kiln is cold\n" };
     $run = with_last('Test::PassedOver');
     ( $result, $log, $why ) = logged( sub { submit( $run, answers(), client_id => undef ) } );
     is_deeply [ $result, $why ], [ undef, "the kiln is cold\n" ], 'in a browser it dies of the same, as before';

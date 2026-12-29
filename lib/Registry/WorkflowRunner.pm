@@ -11,6 +11,7 @@ class Registry::WorkflowRunner :strict(params) {
     use Registry::FormNote;
     use Registry::Job::ContinueWorkflowRun;
     use Registry::MCP::Stops;
+    use Registry::Service::Stripe::Error;    # for the job's _kind
     use Registry::WorkflowRunner::Result;
 
     field $app            :param;                 # its log and its minion
@@ -182,7 +183,9 @@ class Registry::WorkflowRunner :strict(params) {
             $self->drive_later( $waiting, 'decision' ) if $waiting;
         }
 
-        my %after = ( grep { $given->{$_} } qw( _validation_errors errors redirect stay ) ) ? () : $self->_pass_over($run);
+        # An app that is refused goes no further, also when the step lets the run move on: a stop would hide the refusal.
+        my $is_held = ( defined $client_id && $outcome eq 'refused' ) || grep { $given->{$_} } qw( _validation_errors errors redirect stay );
+        my %after   = $is_held ? () : $self->_pass_over($run);
         return $self->_result( $run, $outcome, $given, %after );
     }
 
@@ -223,10 +226,11 @@ class Registry::WorkflowRunner :strict(params) {
             }
         }
         catch ($e) {
+            my $state = $db->dbh->state;
             die $e unless $is_app;
             my $slug = $next ? $next->slug : undef;
             $app->log->error( sprintf 'Workflow: step %s of run %s died after the answers before it were saved: %s',
-                $slug // '(unknown)', $run->id, "$e" =~ s/\s+\z//r );
+                $slug // '(unknown)', $run->id, Registry::Job::ContinueWorkflowRun::_kind( $e, $state ) );
             return ( not_passed => { step => $slug, errors => [$NOT_CARRIED_OUT] } );
         }
         return;

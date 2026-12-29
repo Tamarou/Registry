@@ -172,6 +172,15 @@ class Registry::Job::ContinueWorkflowRun {
         return _stopped( $db, $run, $run->latest_step($db)->slug, 'completed' );
     }
 
+    # What the log may say of $error: its kind and its place. Its words can hold what somebody typed; those of the
+    # step's error are on the run.
+    sub _kind ( $error, $state = '' ) {
+        return Registry::Service::Stripe::Error->for_log($error) if "$error" =~ /Stripe (?:\w+_error|API Error):/;
+        my $kind = "$error" =~ /\bDBD::Pg\b/ ? 'an error of the database' . ( $state ? " (SQLSTATE $state)" : '' ) : 'an error';
+        my ($where) = "$error" =~ /( at \S+\.(?:pm|pl|t) line [0-9]+)\b/;
+        return "$kind, whose words are not logged" . ( $where // '' );
+    }
+
     # A drive that ended without dying clears any failure an earlier one recorded. A halt is this drive's own: a step
     # that finds that only an admin can go on halts the run itself.
     sub _stopped ( $db, $run, $stopped_at, $reason ) {
