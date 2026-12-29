@@ -8,7 +8,19 @@
 % my $dollars = sub { sprintf q{$%.2f}, ( $_[0] // 0 ) / 100 };
 %= include 'entitlement-decision/_errors'
 
-% if (!$request) {
+% if (stash('change')) {
+%= include 'entitlement-decision/_change'
+% } elsif (!$request) {
+% if (my @stopped = @{ stash('stopped') // [] }) {
+<section class="card">
+  <h2>Changes Registry could not finish</h2>
+  <ul>
+    % for my $change (@stopped) {
+    <li><a href="<%= url_for('workflow_index', workflow => 'entitlement-decision')->query(change => $change->{id}) %>"><%= $change->{holder} %><%= defined $change->{offer_name} ? " in $change->{offer_name}" : '' %></a></li>
+    % }
+  </ul>
+</section>
+% }
 <section class="card">
   <h2>Requests waiting for you</h2>
   % if (my @queue = @{ stash('queue') // [] }) {

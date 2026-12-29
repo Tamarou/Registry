@@ -65,6 +65,7 @@ my ( %SCHEDULE, $INTENTS, @CANCELS, @REFUNDS, $CANCEL_REFUSED, $REFUND_FAILS );
         $now->{phases} = phases_of( { %$p, start_date => $p->{'phases[0][start_date]'} } ) if $p->{'phases[0][iterations]'};
         Mojo::Promise->resolve($now);
     };
+    *Registry::Service::Stripe::list_refunds_async = sub ( $s, $p ) { Mojo::Promise->resolve( { data => [] } ) };
     *Registry::Service::Stripe::retrieve_payment_intent_async = sub ( $s, $id, $p = {} ) {
         my ($amount) = $studio->query( 'SELECT amount_cents FROM payments WHERE stripe_payment_intent_id = ?', $id )->array->@*;
         Mojo::Promise->resolve( { id => $id, object => 'payment_intent', customer => 'cus_cap', payment_method => 'pm_cap', ( ( $CANCEL_REFUSED // '' ) eq '1' ? ( status => 'succeeded', amount => $amount ) : () ), latest_charge => {
@@ -428,7 +429,7 @@ subtest 'a late refund that keeps failing reaches the admins on the last attempt
     $REFUND_FAILS = 1;
     driven($run);
     $REFUND_FAILS = 0;
-    is $studio->query( q{SELECT count(*) FROM notifications WHERE subject LIKE 'A background task stopped%' AND metadata->>'workflow_run_id' = ?}, $run->id )->array->[0],
+    is $studio->query( q{SELECT count(*) FROM notifications WHERE subject LIKE 'A refund of % was not made%' AND metadata->>'workflow_run_id' = ?}, $run->id )->array->[0],
         1, 'a stopped-task alert names the run';
 };
 

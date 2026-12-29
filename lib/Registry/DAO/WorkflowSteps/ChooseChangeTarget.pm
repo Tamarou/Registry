@@ -30,6 +30,19 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
         };
     }
 
+    # A link that names a booking shows that booking's change: $run if it is about it, else the change of it
+    # that is not finished yet. Without one, and $run being about another booking, a run of its own is begun.
+    method run_to_resume ( $db, $run, $params ) {
+        require Registry::DAO::UnfinishedChange;
+        my $id = $params->{entitlement_id};
+        my $asked = defined $id && !ref $id && $id =~ /\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i
+            && Registry::DAO::Entitlement->find( $db, { id => $id } ) or return $run;
+        my $about = $run && $run->data->{change_entitlement_id};
+        return $run if $about && grep { $_->id eq $about } $asked->chain($db)->@*;
+        my $unfinished = Registry::DAO::UnfinishedChange->run_for( $db, $asked );
+        return $unfinished ? scalar Registry::DAO::WorkflowRun->find( $db, { id => $unfinished } ) : $about ? undef : $run;
+    }
+
     # The signed-in person's bookings that are in effect, to choose from.
     method prepare_template_data ( $db, $run, $params = {} ) {
         my $user_id = ( $run->data->{user} // {} )->{id} or return { bookings => [] };
@@ -68,12 +81,16 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
     # Why $entitlement may not change while its payments are not set up or one is outstanding, or nothing. A change moves
     # the booking onto an entitlement that no missed-payment rule or grace sweep looks at, so a debt
     # (past due, a failed instalment, an invoice Stripe has raised and not had paid) is paid first.
+    # Nor while the last change still has Stripe work to do, which this one would count as not done and do again.
     sub outstanding ( $class, $db, $entitlement ) {
         require Registry::DAO::Payment;
+        require Registry::DAO::UnfinishedChange;
         my $holder = $entitlement->holder_family_member_id;
         my ($child) = $holder ? $db->select( 'family_members', 'child_name', { id => $holder } )->array->@* : ();
         return ( $child ? "$child's payments are" : 'The payments for this booking are' ) . ' not set up yet; try again shortly'
             if Registry::DAO::Payment->schedule_not_made( $db, $entitlement->id );
+        return 'The last change to ' . ( $child ? "$child\'s" : 'this' ) . ' booking is still being finished; try again shortly'
+            if Registry::DAO::UnfinishedChange->run_for( $db, $entitlement );
         return undef unless $entitlement->is_past_due || Registry::DAO::Payment->payment_outstanding( $db, $entitlement->id );
         return ( $child ? "$child's booking" : 'This booking' ) . ' has a payment outstanding; pay it before changing';
     }

@@ -134,7 +134,7 @@ subtest 'a rejected refund still answers Stripe with 2xx, and the driver retries
     post_succeeded( $t, $cart->{payment}, $account )->status_is( 200, 'acknowledged before any refund' );
     drive_refunding( sub ($p) { $tries++; Mojo::Promise->reject("Stripe api_error: try later\n") } );
 
-    is $tries, 3, 'asked on each of the three attempts';
+    is $tries, 10, 'asked on each of the ten attempts';
     is_deeply booked($cart), [ $cart->{first}->id ], 'the first child stays booked';
     my $run = Registry::DAO::WorkflowRun->find( $tdb, { id => $cart->{run}->id } );
     is $run->data->{__driver}{state}, 'halted', 'the run is halted for an admin on the last attempt';

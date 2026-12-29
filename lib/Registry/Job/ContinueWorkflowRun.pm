@@ -17,6 +17,22 @@ class Registry::Job::ContinueWorkflowRun {
         } );
     }
 
+    # Queues the drive of run $run_id of tenant $slug. Ten attempts on Minion's backoff are about two and a half hours:
+    # past an outage of Stripe, and inside the day that it keeps a key. One job waits per run. When one does already, or is
+    # at work, nothing is added; with now => 1 something has changed that the run can go on with, so a job
+    # that waits for its next attempt is brought forward, and one is added to one at work, which may have read the run before.
+    sub enqueue ( $class, $minion, $slug, $run_id, %opt ) {
+        my $guard = $minion->guard( "continue_workflow_run:$run_id", 30 );
+        return if !$guard && !$opt{now};
+        my $jobs = $minion->jobs( { tasks => ['continue_workflow_run'], notes => [$run_id],
+            states => [ 'inactive', $opt{now} ? () : 'active' ] } );
+        if ( my $waiting = $jobs->next ) {
+            return $waiting->{id} if !$opt{now} || $minion->job( $waiting->{id} )->retry( { delay => 0, attempts => 10 } );
+        }
+        return $minion->enqueue( continue_workflow_run => [ { tenant => $slug, run_id => $run_id } ],
+            { attempts => 10, notes => { $run_id => 1 } } );
+    }
+
     # Drives the run and returns where it stopped; the caller finishes the job,
     # so a job that drives a run as part of its work can report its own result.
     # A caller that owns the run's retries passes alert_admins => 0: a halt is
@@ -49,6 +65,8 @@ class Registry::Job::ContinueWorkflowRun {
     method _drive ( $job, $db, $tenant, $run_id, $alert_admins ) {
         my $run = Registry::DAO::WorkflowRun->find( $db, { id => $run_id } )
             or die "continue_workflow_run: run not found: $run_id in tenant $tenant\n";
+        # It is being driven again, so it is not halted now. A step takes a halted run for one that waits for an admin.
+        $run->update_data( $db, { __driver => undef } ) if ref $run->data->{__driver} eq 'HASH' && $run->data->{__driver}{state};
 
         my $step;
         try {
@@ -78,7 +96,8 @@ class Registry::Job::ContinueWorkflowRun {
             # Written down on the run so a run nobody is waiting on is not
             # silently stuck; the last attempt marks it halted for an admin.
             my $attempt = $job->retries + 1;
-            my $halted  = $attempt >= $job->info->{attempts};
+            # Minion counts attempts down on each retry: one left is the last.
+            my $halted  = $job->info->{attempts} <= 1;
             $run->update_data( $db, { __driver => {
                 step    => $step->slug,
                 attempt => $attempt,
@@ -88,14 +107,21 @@ class Registry::Job::ContinueWorkflowRun {
             } } );
             my $why = sprintf( 'Workflow run %s stopped at step %s after %d attempts: %s',
                 $run->id, $step->slug, $attempt, "$e" =~ s/\s+\z//r );
+            # A step may say more than that, and what to do. When it cannot, the plain words are sent.
+            my $alert;
+            if ( $halted && $step->can('stopped_alert') ) {
+                try { $alert = $step->stopped_alert( $db, $run ) }
+                catch ($alert_error) { $job->app->log->error("could not word the alert of run $run_id: $alert_error") }
+            }
+            $alert //= { subject => 'A background task stopped: finish it by hand', message => $why };
             # Nobody is waiting on the run, so its halt is put in front of
             # the tenant's admins rather than left on the run alone.
             if ( $halted && $alert_admins ) {
                 # The step's error is what the job fails with: a failed alert is logged, never allowed to replace it.
                 my $told;
                 try {
-                    $told = Registry::DAO::Notification->alert_admins( $db, 'A background task stopped: finish it by hand',
-                        $why, { workflow_run_id => $run->id, step => $step->slug } );
+                    $told = Registry::DAO::Notification->alert_admins( $db, $alert->{subject},
+                        $alert->{message}, { workflow_run_id => $run->id, step => $step->slug } );
                 }
                 catch ($alert_error) {
                     $job->app->log->error("could not alert the admins of tenant $tenant ($alert_error): $why");
@@ -110,9 +136,10 @@ class Registry::Job::ContinueWorkflowRun {
         return _stopped( $db, $run, $run->latest_step($db)->slug, 'completed' );
     }
 
-    # A drive that ended without dying clears any failure an earlier one recorded.
+    # A drive that ended without dying clears any failure an earlier one recorded. A halt is this drive's own: a step
+    # that finds that only an admin can go on halts the run itself.
     sub _stopped ( $db, $run, $stopped_at, $reason ) {
-        $run->update_data( $db, { __driver => undef } ) if $run->data->{__driver};
+        $run->update_data( $db, { __driver => undef } ) if $run->data->{__driver} && !$run->data->{__driver}{state};
         return { run_id => $run->id, stopped_at => $stopped_at, reason => $reason };
     }
 

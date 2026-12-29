@@ -238,7 +238,7 @@ subtest 'a change and its targets cannot be planted by a client' => sub {
     # owed, and complete-change refunds what change_outcome and change_refund say, so a
     # planted one would set its own price or ask for its own refund.
     # change_needs_admin marks a paid change an admin must settle; a planted one hides it.
-    for my $key (qw( change_hold change_outcome change_refund change_entitlement_id change_destination_id change_targets change_needs_admin )) {
+    for my $key (qw( change_hold change_outcome change_refund change_resettle change_entitlement_id change_destination_id change_targets change_needs_admin )) {
         my $run = run_on_second_step();
         $t->post_ok("/run-data-test/${\ $run->id}/complete" => form => {
             "${key}[fee_cents]" => 0,
