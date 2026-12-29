@@ -7,7 +7,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use experimental 'keyword_any';
 use Test::Registry::DB;
-use Test::Registry::Helpers qw( own_run_right );
+use Test::Registry::Helpers qw( join_tenant own_run_right );
 use Test::Registry::Fixtures;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowStep;
@@ -187,6 +187,41 @@ subtest 'details step pre-populates form when editing' => sub {
     ok($data->{editing}, 'editing flag set');
     is($data->{time_zone}, 'America/New_York', 'time zone pre-filled');
     ok((grep { $_ eq 'America/New_York' } @{ $data->{time_zones} }), 'zone list offered');
+};
+
+# The role that somebody has in the tenant counts, as everywhere, and not the user_type of their account.
+subtest 'the contact step offers the staff and admins of the tenant, and takes those' => sub {
+    my $platform = $tdb->db;
+    my $step     = $workflow->get_step( $db, { slug => 'select-contact' } );
+    my $n        = 0;
+    my $person   = sub ( $type, $role, $is_here = 1 ) {
+        $n++;
+        my $user = Registry::DAO::User->create( $platform->db, { username => "contact_$n", name => "Contact $n", email => "contact_$n\@role.test", user_type => $type } );
+        join_tenant( $platform, $user, $role, 'loc_mgmt' ) if $role;
+        $platform->db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', 'loc_mgmt', $user->id ) if $is_here;
+        return $user;
+    };
+    my $nameless = $person->( parent => 'admin' );
+    $db->delete( 'user_profiles', { user_id => $nameless->id } );
+    my @cases = (
+        [ 'a parent elsewhere who is an admin here',           $person->( parent => 'admin' ), 1 ],
+        [ 'a parent elsewhere who is on the staff here',       $person->( parent => 'staff' ), 1 ],
+        [ 'an admin whose name is not known',                  $nameless,                      1 ],
+        [ 'an account of this tenant alone, on the staff',     $existing_user,                 1 ],
+        [ 'somebody of the staff elsewhere who is a parent here', $person->( staff => 'parent' ), 0 ],
+        [ 'somebody who is no longer on the staff',            $person->( staff => undef ),    0 ],
+        [ 'an operator, who acts for the tenant',              $person->( admin => undef, 0 ), 0 ],
+    );
+    for my $case (@cases) {
+        my ( $who, $user, $is_offered ) = @$case;
+        my $run = $workflow->new_run($db);
+        $run->update_data( $db, { location_pending => { name => 'Contact place ' . $user->username, address_info => {}, time_zone => 'America/New_York' } } );
+        my ($shown) = grep { $_->{id} eq $user->id } $step->prepare_template_data( $db, $run )->{candidates}->@*;
+        my $said = $step->process( $db, { contact_mode => 'existing', contact_id => $user->id }, $run );
+        is $shown ? 1 : 0, $is_offered, "$who: " . ( $is_offered ? 'offered' : 'not offered' );
+        is $said->{errors} ? 0 : 1, $is_offered, 'and the step takes whom the page offers';
+        ok length $shown->{name}, 'with something to call them' if $shown;
+    }
 };
 
 subtest 'contact step picks an existing user and creates the location' => sub {

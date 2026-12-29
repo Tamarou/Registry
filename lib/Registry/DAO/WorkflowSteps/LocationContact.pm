@@ -115,23 +115,41 @@ method process ($db, $form_data, $run = undef) {
     return { next_step => 'complete' };
 }
 
-# The staff and admins whom the form offers as contact person, and the only ones whom it takes.
+# The staff and admins whom the form offers as contact person, and the only ones whom it takes. Who is one is asked as
+# Registry::DAO::Tenant->role_in asks it: the role in this tenant counts, and user_type only for an account that is in
+# this schema alone. An operator who acts for the tenant is not among its people, and is not offered.
 method _candidates ($db) {
     my $raw = $db isa Registry::DAO ? $db->db : $db;
     return $raw->query(
-        q{SELECT u.id, up.name, up.email
+        q{SELECT u.id, coalesce(nullif(up.name, ''), u.username) AS name, up.email
           FROM users u
-          JOIN user_profiles up ON up.user_id = u.id
-          WHERE u.user_type IN ('admin', 'staff')
-          ORDER BY up.name}
+          LEFT JOIN user_profiles up ON up.user_id = u.id
+          LEFT JOIN registry.tenants t ON t.slug = current_schema()
+          LEFT JOIN registry.tenant_users tu ON tu.tenant_id = t.id AND tu.user_id = u.id
+          WHERE coalesce(tu.role, CASE WHEN NOT EXISTS (SELECT 1 FROM registry.users r WHERE r.id = u.id)
+                                       THEN u.user_type END) IN ('admin', 'staff')
+          ORDER BY 2, u.id}
     )->hashes->to_array;
 }
 
 method prepare_template_data ($db, $run, $params = {}) {
-    my $pending = $run->data->{location_pending} // {};
+    my $pending    = $run->data->{location_pending} // {};
+    my $candidates = $self->_candidates($db);
+
+    # Whom the location that is being edited has now, who may be nobody, or somebody whom the form does not offer.
+    my $editing_id = $run->data->{editing_location_id};
+    my $location   = $editing_id && Registry::DAO::Location->find($db, { id => $editing_id });
+    my $now_id     = $location && $location->contact_person_id;
+    my $now        = $now_id && Registry::DAO::User->find($db, { id => $now_id });
 
     return {
-        candidates    => $self->_candidates($db),
+        candidates    => $candidates,
+        is_editing    => $location ? 1 : 0,
+        contact_now   => $now && {
+            id         => $now->id,
+            name       => $now->name || $now->username,
+            is_offered => ( grep { $_->{id} eq $now->id } @$candidates ) ? 1 : 0,
+        },
         pending_name  => $pending->{name} // '',
     };
 }
