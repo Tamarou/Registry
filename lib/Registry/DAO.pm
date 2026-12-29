@@ -70,8 +70,14 @@ class Registry::DAO {
 
     method begin() { $db->begin }
 
-    # Every later transaction on this connection is read only.
-    method read_only() { $db->query('SET default_transaction_read_only = on') }
+    # From now on every transaction is read only on this handle, on each connection that its pool opens later, and on what
+    # connect_schema gives. No other handle is: docs/architecture/workflows.md says what that leaves open.
+    field $is_read_only = 0;
+    method read_only() {
+        my $sql = 'SET default_transaction_read_only = on';
+        $pg->on( connection => sub ( $, $dbh ) { $dbh->do($sql) } ) if !$is_read_only++;
+        return $db->query($sql);
+    }
 
     method query ( $sql, @params ) {
         my $res = $db->query( $sql, @params )->expand->hashes;
@@ -100,7 +106,9 @@ class Registry::DAO {
     }
 
     method connect_schema ($schema) {
-        return blessed($self)->new( url => $url, schema => $schema );
+        my $dao = blessed($self)->new( url => $url, schema => $schema );
+        $dao->read_only if $is_read_only;
+        return $dao;
     }
 
     method schema ($new_schema = undef) {

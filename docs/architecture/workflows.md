@@ -775,6 +775,17 @@ on it dies. While the page is written every handle from `$c->dao` only reads, so
 page finds the filters in the address, and nothing else of the request and nothing of a session. `written` does the same for
 any page.
 
+**The read-only handle is a safeguard, and no reason to open a step.** It covers `$c->dao`, further connections of its
+pool (`$db->pg->db`) and what `connect_schema` gives. It does not cover:
+
+- `$c->app->dao` and `Registry::DAO->new`, which give a handle that writes
+- `$c->minion->enqueue`, because the queue of jobs has a connection of its own
+- `pg_notify`, which PostgreSQL allows in a transaction that only reads
+- code that switches it off with `SET`
+- what is outside the database, such as mail, Stripe and files
+
+So read what a step does while it prepares its page, before you say `CONNECTOR => 'open'`.
+
 ## Development Guidelines
 
 When developing new workflows:

@@ -154,21 +154,23 @@ sub words ($html) { return trim( Mojo::DOM->new($html)->all_text =~ s/\s+/ /gr )
 
 my @PAGES = sort keys %Registry::MCP::Stops::PAGE;
 
-# How many rows each table of the platform and of the tenant has, and the queue of jobs.
-sub row_counts () {
-    my $db = $dao->db;
+# What each table of the platform and of the tenant holds, and the queue of jobs: how many rows, and a hash of them all. Two
+# are left out, because any call of a tool changes them: its use is metered, and its token notes when it was used.
+sub table_contents ( $db = $dao->db ) {
     my $tables = $db->query( q{SELECT format('%I.%I', schemaname, tablename) FROM pg_tables
-        WHERE schemaname IN ('registry', 'sacp', 'public') AND tablename <> 'metering_events'} )->arrays;
-    return { map { $_->[0] => $db->query("SELECT count(*) FROM $_->[0]")->array->[0] } @$tables };
+        WHERE schemaname IN ('registry', 'sacp', 'public') AND tablename NOT IN ('metering_events', 'oauth_tokens')} )->arrays;
+    return { map { $_->[0] => $db->query("SELECT count(*) || ' ' || coalesce(md5(string_agg(md5(t::text), '' ORDER BY md5(t::text))), '') FROM $_->[0] t")->array->[0] } @$tables };
 }
 
 # Every open page as each person, read once: its HTML, or undef, and what cookie its answer sets.
-my $rows_before = row_counts();
+# The server starts with the first call, and imports the outcome definitions then, so one that does nothing goes before.
+in_call( admin => sub ($c) { return } );
+my $before_reading = table_contents();
 my %read;
 for my $slug (@PAGES) {
     $read{$slug}{$_} = { html => read_page( $_, $slug ), cookie => $m->tx->res->headers->set_cookie } for sort keys %WHO;
 }
-my $rows_after = row_counts();
+my $after_reading = table_contents();
 
 subtest 'each open page is rendered' => sub {
     is scalar @PAGES, 12, 'there are twelve';
@@ -191,9 +193,15 @@ subtest 'each open page is rendered' => sub {
 
 
 subtest 'reading adds no row' => sub {
-    cmp_ok scalar( keys %$rows_before ), '>', 50, 'there are tables to look at';
-    ok $rows_before->{'sacp.workflow_runs'}, 'one of them has the runs';
-    is_deeply $rows_after, $rows_before, 'each has as many rows after the pages were read as before';
+    cmp_ok scalar( keys %$before_reading ), '>', 50, 'there are tables to look at';
+    ok $before_reading->{'sacp.workflow_runs'}, 'one of them has the runs';
+    is_deeply $after_reading, $before_reading, 'each holds after the pages were read what it held before';
+
+    my $db = $dao->connect_schema('sacp')->db;
+    my $tx = $db->begin;
+    $db->query(q{UPDATE locations SET name = name || ' changed'});
+    my $changed = table_contents($db);
+    is_deeply [ grep { $changed->{$_} ne $before_reading->{$_} } sort keys %$changed ], ['sacp.locations'], 'a row that is only changed would be seen';
 };
 
 subtest 'no answer sets a cookie' => sub {
@@ -238,11 +246,11 @@ sub read_step ( $who, $workflow_slug, $step_of, $params = {}, $data = {} ) {
 }
 
 subtest 'a step that writes while it reads is stopped' => sub {
-    my $before = row_counts();
+    my $before = table_contents();
     my $writes = sub ( $db, $workflow ) { step_as( $db, 'program-setup', 'overview', 'Test::Registry::WritingStep' ) };
     is eval { read_step( admin => 'program-setup', $writes ); 1 }, undef, 'it dies';
     like $@, qr/read-only transaction/, 'because nothing can be stored';
-    is_deeply row_counts(), $before, 'and nothing was';
+    is_deeply table_contents(), $before, 'and nothing was';
 
     my $db   = $dao->connect_schema('sacp')->db;
     my $made = $writes->( $db, undef );
@@ -259,21 +267,21 @@ subtest 'a step that writes while it reads is stopped' => sub {
         local $Registry::MCP::Stops::PAGE{'entitlement-decision'} = 1;
         is read_page( admin => 'entitlement-decision' ), undef, 'also when it is named a page: its step is closed';
     }
-    is_deeply row_counts(), $before, 'nothing was stored';
+    is_deeply table_contents(), $before, 'nothing was stored';
 };
 
 subtest 'a run that is not saved cannot be' => sub {
     my $db       = $dao->connect_schema('sacp')->db;
     my $workflow = Registry::DAO::Workflow->find( $db, { slug => 'program-setup' } );
     my $run      = Registry::DAO::WorkflowRun->unsaved( $workflow, { note => 'kept' } );
-    my $before   = row_counts();
+    my $before   = table_contents();
     is $run->id, '00000000-0000-0000-0000-000000000000', 'it has the id of no row';
     is $run->workflow($db)->slug, 'program-setup', 'it is of its workflow';
     is eval { $run->update_data( $db, { note => 'changed' } ); 1 }, undef, 'update_data dies';
     like $@, qr/not found during update_data/, 'as for any run that is not there';
     is_deeply $run->data, { note => 'kept' }, 'its data is as it was';
     is_deeply( Registry::DAO::WorkflowRun->unsaved($workflow)->data, {}, 'without data it has none' );
-    is_deeply row_counts(), $before, 'and nothing was stored';
+    is_deeply table_contents(), $before, 'and nothing was stored';
 };
 
 # The words of the first element of the page that $selector finds, without the dates and the numbers that change with each run.
@@ -458,6 +466,20 @@ subtest 'no request can ask for it or against it' => sub {
     my $here = read_page( platform => 'tenant-storefront', {}, \%as );
     unlike $here, qr/Connector sacp/, 'and never here';
     is $as_it_was->($here), $as_it_was->( $read{'tenant-storefront'}{platform}{html} ), 'where the page is the one of this address';
+
+    # Whatever was sent to the real address is not in the request that a page is written with, also when it was read before.
+    is_deeply in_call( admin => sub ($c) {
+        my $req = $c->req;
+        $req->body_params->append( sent => 'in the form' );
+        $req->params->append( sent => 'anywhere' );
+        my %seen;
+        $c->written( 'program-setup', { range => 'all' }, sub {
+            %seen = ( param => $c->param('sent'), map { $_ => $req->$_->to_hash } qw( params body_params query_params ) );
+            return undef;
+        } );
+        return { %seen, after => [ $req->body_params->param('sent'), $req->params->param('sent') ] };
+    } ), { param => undef, params => { range => 'all' }, body_params => {}, query_params => { range => 'all' }, after => [ 'in the form', 'anywhere' ] },
+        'a page has its filters, and nothing that was sent';
 
     # It is gone when the page is written, and when that died.
     my $left = sub ($c) { return [ grep {/for_connector|sessionless|\Alayout\z|\Atitle\z/} sort keys $c->stash->%* ] };
