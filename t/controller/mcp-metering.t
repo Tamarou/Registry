@@ -5,6 +5,8 @@ use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use Test::More;
+use Mojo::JSON qw( decode_json );
+use Mojo::Promise;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Connector qw( connector_tenant connected_client mcp );
@@ -27,6 +29,12 @@ my $server = Registry::MCP->server;
 Registry::MCP::Tools::tool( $server, name => 'revenue_summary', description => 'test stand-in', code => sub ( $args, $x ) { { money => 1 } } )
     unless grep { $_->name eq 'revenue_summary' } $server->tools->@*;
 Registry::MCP::Tools::tool( $server, name => 'boom', description => 'dies', code => sub ( $args, $x ) { die "no\n" } );
+
+# Tools that answer with a promise: later() says what it comes to.
+my $later;
+sub later () { return Mojo::Promise->timer( 0.05 => 1 )->then( sub ($one) { return $later->() } ) }
+Registry::MCP::Tools::tool( $server, name => 'later', description => 'answers later', code => sub ( $args, $x ) { return later() } );
+Registry::MCP::Tools::tool( $server, name => 'later_change', description => 'changes something later', changes => 1, code => sub ( $args, $x ) { return later() } );
 
 my $m = Test::Registry::Mojo->new('Registry');
 $m->ua->max_redirects(0);
@@ -86,6 +94,55 @@ subtest 'a ledger that cannot take the use fails the call like any tool failure,
     is $r->{error}{message}, 'Internal error', 'the SDK\'s fixed answer';
     unlike $m->tx->res->body, qr/ledger closed|metering/, 'with nothing of the cause';
     is scalar uses()->@*, $before, 'and no use';
+};
+
+subtest 'a promise is logged and metered when it settles' => sub {
+    my ( @logged, $before, $event );
+
+    # An answer that comes later is sent as an event.
+    my $listen = $m->ua->on( start => sub ( $ua, $tx ) { $tx->res->content->on( sse => sub ( $content, $sent = undef ) { $event = $sent->{text} if $sent } ) } );
+    my $cb = $m->app->log->on( message => sub ( $log, $level, @lines ) { push @logged, "$level: @lines" } );
+    my @was = ( $m->app->log->level, $m->app->log->handle );
+    open my $nowhere, '>', \my $kept or die $!;
+    $m->app->log->level('info')->handle($nowhere);
+    my $ask = sub ( $tool, $code ) {
+        ( $before, $event, @logged ) = ( scalar uses()->@*, undef );
+        $later = $code;
+        call( $h, $admin_at, 'tools/call', { name => $tool, arguments => {} } );
+        my $r = decode_json( $event // '{}' );
+        return ( $r, uses()->@* - $before, join "\n", @logged );
+    };
+
+    for my $tool (qw( later later_change )) {
+        my ( $r, $uses, $log ) = $ask->( $tool, sub () { is scalar uses()->@*, $before, 'nothing is recorded before it settles'; return { done => 1 } } );
+        is_deeply $r->{result}{structuredContent}, { done => 1 }, "$tool: what it comes to is the answer";
+        is $uses, 1, 'which is one use';
+        like $log, qr/mcp tool=$tool .* outcome=ok/, 'and logged';
+
+        ( $r, $uses, $log ) = $ask->( $tool, sub () { return { content => [ { type => 'text', text => 'Not now.' } ], isError => 1 } } );
+        is $r->{result}{content}[0]{text}, 'Not now.', 'a refusal is passed on';
+        is $uses, 0, 'and is no use';
+        like $log, qr/outcome=refused/, 'but logged';
+
+        ( $r, $uses, $log ) = $ask->( $tool, sub () { die "the kiln is cold\n" } );
+        is $r->{error}{message}, 'Internal error', 'a promise that is rejected is a failure';
+        is $uses, 0, 'and no use';
+        like $log, qr/outcome=error/, 'and logged as one';
+        unlike $log . $event, qr/kiln/, 'without its words';
+    }
+
+    $db->query( q{CREATE FUNCTION public.refuse_use() RETURNS trigger AS $t$ BEGIN RAISE EXCEPTION 'ledger closed'; END $t$ LANGUAGE plpgsql} );
+    $db->query( q{CREATE TRIGGER refuse_use BEFORE INSERT ON registry.metering_events FOR EACH ROW EXECUTE FUNCTION public.refuse_use()} );
+    my ( $read, undef, $read_log )       = $ask->( later        => sub () { return { done => 1 } } );
+    my ( $change, undef, $change_log ) = $ask->( later_change => sub () { return { done => 1 } } );
+    $db->query('DROP TRIGGER refuse_use ON registry.metering_events');
+    $db->query('DROP FUNCTION public.refuse_use()');
+    is $read->{error}{message}, 'Internal error', 'a use that cannot be metered fails a tool that reads';
+    is_deeply $change->{result}{structuredContent}, { done => 1 }, 'and not one that may have changed something';
+    like $change_log, qr/^error: mcp later_change: this use could not be metered: .*ledger closed/m, 'the log says so';
+    unlike $event, qr/ledger/, 'and the answer does not';
+    $m->ua->unsubscribe( start => $listen );
+    $m->app->log->unsubscribe( message => $cb )->level( $was[0] )->handle( $was[1] );
 };
 
 subtest 'tools/list records none' => sub {
