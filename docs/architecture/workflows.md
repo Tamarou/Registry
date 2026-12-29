@@ -448,7 +448,7 @@ and `PageEditor` do. No form can send that name, no run stores it, and a step th
 
 `WorkflowRun->process( $db, $step, $data, $by )` and `->revise( $db, $at, $slug, $data, $by )` write the row. `$by` is
 who does it: `{ person => $id, client => $id, job => $name }`, each optional. Pass ids and names there, never what
-somebody typed. `Registry::WorkflowRunner` passes the person who is signed in. `continue_workflow_run` passes itself, not the person
+somebody typed. `Registry::WorkflowRunner` passes the person who is signed in, and the app that acts for them. `continue_workflow_run` passes itself and the app that queued it, not the person
 whose run it is, because it does not act as them. `revise` writes the slug of the earlier step: `refused` when it returns
 `errors` or `_validation_errors`, and then its answer is not saved. Any other answer is saved and recorded as `stayed`, or
 as `refused` when the step says so by `step_outcome` or `template_data.errors` alone.
@@ -497,7 +497,7 @@ promise. Its `kind` follows the outcome above:
 | `refused` | Something is wrong. `errors` and `field_errors` say what, unless the step says it on its page only |
 | `redirected` | The person has to go to `given->{redirect}` first |
 | `finished` | The run is over. `parent` is the run that waited for it, with its workflow and step, or undef |
-| `stopped` | The step was not processed, and `stop` says why. Nothing stops a caller yet |
+| `stopped` | An app acts for the person, and `step` is closed to it. That step was not processed, and `stop` says why. The answers to an open step before it are taken |
 
 Look at `not_taken` first. When it is filled, no step got the answers and nothing has changed:
 
@@ -507,6 +507,16 @@ Look at `not_taken` first. When it is filled, no step got the answers and nothin
 | `another_choice` | It is a choice from the list that the run began with. Each choice begins a run of its own |
 | `saved_before` | It is a form of a record from such a list, and that record is saved |
 | `elsewhere` | The run waits at another step. `revise` may still take the answers |
+
+**When an app acts for the person**, the runner is made with its `client_id`. It then asks `Registry::MCP::Stops` before each
+step, also before one that is passed over, and so does the job that it queues. Three things differ from the browser:
+
+- It is stopped before a closed step.
+- What goes wrong after the answers were saved is told and is no error. `not_passed` is `{ step, errors }` when a step that
+  was passed over refused, or died, which the log explains. `kind` is then what came of the answers.
+- When only the last page is left, the runner submits it, and the run is `finished`. In the browser it stays on that page.
+
+`WorkflowRun->unfinished_for( $db, $person_id, $limit )` finds the runs that a person can go on with, wherever they were begun.
 
 ### Step Navigation
 
@@ -532,7 +542,10 @@ of a change, a move Stripe reports, an expiry. The Minion task
 `continue_workflow_run` (`lib/Registry/Job/ContinueWorkflowRun.pm`) drives those.
 It takes `{ tenant => <schema slug>, run_id => <uuid> }`, connects to that
 tenant's schema, and processes the run's next step, then the next, from
-`latest_step_id`, until the run completes or a step needs a person. A step's
+`latest_step_id`, until the run completes or a step needs a person. With
+`client_id` among the arguments an app queued it, and a step that is closed to
+apps needs a person too. Such a job never keeps one from being queued for
+anybody else, and gives way to it while it waits. A step's
 result and the advance of `latest_step_id` are written in one statement, so a
 step whose result was persisted is never run again.
 

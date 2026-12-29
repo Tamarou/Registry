@@ -9,6 +9,7 @@ class Registry::Job::ContinueWorkflowRun {
     use Registry::DAO::Notification;
     use Registry::DAO::Tenant;
     use Registry::DAO::WorkflowRun;
+
     use Registry::MCP::Stops;
 
     my $UUID = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;

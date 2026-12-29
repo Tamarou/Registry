@@ -148,8 +148,8 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
             $person_id )->hashes->map( sub { $class->new( $_->%* ) } )->each;
         my ( @workflows, @steps );
         for my $run (@places) {
-            next if $run->completed($db) || $run->rests($db);
-            my $next = $run->next_step($db) // next;
+            my $next = $run->next_step($db) // next;    # it is over
+            next if $run->rests($db);
             if ( my $at = $run->latest_step($db) ) { push @steps, $at->id }
             elsif ( $next->next_step($db) ) { push @workflows, $run->workflow_id }
         }
