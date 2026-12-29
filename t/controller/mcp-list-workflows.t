@@ -125,7 +125,7 @@ subtest 'an old connection keeps the ten tools and no more' => sub {
 
     my $writer = connected_client( fresh(), 'sacp.localhost', $members->{admin}, "$BOTH registry:write", 'write' )->{access_token};
     my $writes = [ sort map { $_->{name} } mcp( $m, 'sacp.localhost', $writer, 'tools/list' )->{result}{tools}->@* ];
-    is_deeply $writes, [ sort @ten, qw( list_workflows read_page run_status start_run ) ], 'and one that makes changes has four';
+    is_deeply $writes, [ sort @ten, qw( list_workflows read_page run_status start_run submit_step ) ], 'and one that makes changes has five';
 };
 
 # What list_workflows says to $who, by slug.
