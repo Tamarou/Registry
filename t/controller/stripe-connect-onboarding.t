@@ -171,6 +171,13 @@ subtest 'two presses at once make one connected account' => sub {
     is_deeply [ map { $_->{account} } grep { $_->{path} eq 'account_links' } @made ], [ ( $accounts[0]{id} ) x 2 ], 'and both links are for it';
     is Registry::DAO::Tenant->find( $dao->db, { slug => 'registry' } )->stripe_connect_account_id, $accounts[0]{id}, 'which the tenant names';
 
+    # A press after the tenant was renamed, before the first one's account was written down, gets the same account.
+    $dao->db->query( 'UPDATE registry.tenants SET stripe_connect_account_id = NULL, name = ? WHERE slug = ?', 'Renamed', 'registry' );
+    is $t->ua->post( '/admin/billing/connect' => form => { csrf_token => $token } )->res->headers->location,
+        'https://connect.stripe.com/setup/fake', 'a tenant that was renamed within the hour goes on to Stripe';
+    is scalar( grep { $_->{path} eq 'accounts' } $stripe->seen->{made}->@* ), 1, 'with no second account';
+    is Registry::DAO::Tenant->find( $dao->db, { slug => 'registry' } )->stripe_connect_account_id, $accounts[0]{id}, 'but the first one';
+
     # One that was named meanwhile stays: a late answer does not take its place.
     my $tenant = Registry::DAO::Tenant->find( $dao->db, { slug => 'registry' } );
     is $tenant->claim_connect_account( $dao->db, 'acct_late' )->stripe_connect_account_id, $accounts[0]{id}, 'the first account is kept';

@@ -64,12 +64,13 @@ class Registry::Controller::StripeConnect :isa(Registry::Controller) {
 
         $self->render_later;
         return $stripe->create_account_async({
-            type                     => ACCOUNT_TYPE,
-            'business_profile[name]' => $tenant->name,
-            'metadata[tenant_slug]'  => $tenant->slug,
+            # Only what never changes for a tenant: under one key Stripe refuses a request that is not the same as
+            # the first. So the tenant's name is not sent, and it gives that to Stripe itself.
+            type                  => ACCOUNT_TYPE,
+            'metadata[tenant_id]' => $tenant->id,
             # Two presses at once get one account. Of the hour, because Stripe answers a key as it
             # did first for a day, also with an error that has been put right since.
-            _idempotency_key         => 'connect-account:' . $tenant->id . ':' . int( time / 3600 ),
+            _idempotency_key      => 'connect-account:' . $tenant->id . ':' . int( time / 3600 ),
         })->then( sub ($account) {
             # Persisted before the redirect, deliberately. The account exists at
             # Stripe the moment that call returns; losing the id here would
