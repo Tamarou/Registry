@@ -99,33 +99,33 @@ method _payments_blocked ( $db, $tenant_slug ) {
 }
 
 # What $read gives, or $empty when it dies: one broken panel must not take the page with it.
-# The log gets the panel and the first line of the error. A value can be somebody's, and
-# PostgreSQL quotes the ones it refuses, so quoted words are left out, unless the error is
-# about the query itself (SQLSTATE class 42), where they name a table or a column.
-method _panel ( $db, $name, $empty, $read ) {
+# $failed->{$name} is then set, and the page says so. The log gets the panel, the SQLSTATE and
+# the place. The words of the error can hold what somebody typed, so they are logged only
+# when the query itself is wrong (class 42): then they name a table, a column or a type.
+method _panel ( $db, $failed, $name, $empty, $read ) {
     my $got = eval { $read->() };
     return $got // $empty unless $@;
-    my $state   = $db->dbh->state // '';
-    my ($why)   = "$@" =~ /\A([^\n]*)/;
+    my $state   = $db->dbh->state;
+    my ($why)   = $state =~ /\A42/ ? "$@" =~ /\A([^\n]*)/ : 'the reason is not logged, as it may hold what was typed';
     my ($where) = "$@" =~ /( at \S+ line [0-9]+)\.?\s*\z/;
-    $why =~ s/ at \S+ line [0-9]+\.?\z//;
-    $why =~ s/"[^"]*"?/"..."/g unless $state =~ /\A42/;
-    warn "admin dashboard: $name could not be read: $why" . ( $where // '' ) . "\n";
+    warn "admin dashboard: $name could not be read (" . ( $state ? "SQLSTATE $state" : 'no error of the database' ) . "): $why" . ( $where // '' ) . "\n";
+    $failed->{$name} = 1;
     return $empty;
 }
 
 method _load_full_dashboard ($db, $finances) {
     require Registry::DAO::AdminDashboard;
 
-    my $overview_stats = $self->_panel( $db, 'overview', {}, sub { Registry::DAO::AdminDashboard->get_overview_stats($db) } );
+    my $failed = {};
+    my $overview_stats = $self->_panel( $db, $failed, 'overview', {}, sub { Registry::DAO::AdminDashboard->get_overview_stats($db) } );
     delete $overview_stats->{monthly_revenue} unless $finances;
 
-    my $programs          = $self->_load_section($db, 'program_overview', {}, $finances)->{programs};
-    my $waitlist_data     = $self->_load_section($db, 'waitlist_management', {})->{waitlist_data};
-    my $pending_requests  = $self->_load_section($db, 'pending_requests', {})->{pending_requests};
-    my $notifications     = $self->_load_section($db, 'recent_notifications', {})->{notifications};
-    my $enrollment_alerts = $self->_panel( $db, 'enrollment alerts', [], sub { Registry::DAO::AdminDashboard->get_enrollment_alerts($db) } );
-    my $waitlist_summary  = $self->_panel( $db, 'waitlist summary', [], sub { Registry::DAO::AdminDashboard->get_waitlist_summary($db) } );
+    my $programs          = $self->_load_section($db, 'program_overview', {}, $finances, $failed)->{programs};
+    my $waitlist_data     = $self->_load_section($db, 'waitlist_management', {}, $finances, $failed)->{waitlist_data};
+    my $pending_requests  = $self->_load_section($db, 'pending_requests', {}, $finances, $failed)->{pending_requests};
+    my $notifications     = $self->_load_section($db, 'recent_notifications', {}, $finances, $failed)->{notifications};
+    my $enrollment_alerts = $self->_panel( $db, $failed, 'enrollment alerts', [], sub { Registry::DAO::AdminDashboard->get_enrollment_alerts($db) } );
+    my $waitlist_summary  = $self->_panel( $db, $failed, 'waitlist summary', [], sub { Registry::DAO::AdminDashboard->get_waitlist_summary($db) } );
 
     return {
         overview_stats    => $overview_stats,
@@ -139,27 +139,30 @@ method _load_full_dashboard ($db, $finances) {
         status_filter     => 'all',
         notifications     => $notifications,
         type_filter       => 'all',
+        not_loaded        => $failed,
     };
 }
 
-method _load_section ($db, $section, $params, $finances = 0) {
+method _load_section ($db, $section, $params, $finances = 0, $failed = {}) {
     if ($section eq 'program_overview') {
         require Registry::DAO::AdminDashboard;
         my $range = $params->{range} || 'current';
         return {
-            programs   => $self->_panel( $db, 'programs', [],
+            programs   => $self->_panel( $db, $failed, 'programs', [],
                 sub { Registry::DAO::AdminDashboard->program_overview($db, $range, finances => $finances) } ),
             time_range => $range,
             _section   => 'program_overview',
+            not_loaded => $failed,
         };
     }
     elsif ($section eq 'waitlist_management') {
         require Registry::DAO::AdminDashboard;
         my $status = $params->{status} || 'all';
         return {
-            waitlist_data => $self->_panel( $db, 'waitlist', [], sub { Registry::DAO::AdminDashboard->waitlist($db, $status) } ),
+            waitlist_data => $self->_panel( $db, $failed, 'waitlist', [], sub { Registry::DAO::AdminDashboard->waitlist($db, $status) } ),
             status_filter => $status,
             _section      => 'waitlist_management',
+            not_loaded => $failed,
         };
     }
     elsif ($section eq 'recent_notifications') {
@@ -167,17 +170,19 @@ method _load_section ($db, $section, $params, $finances = 0) {
         my $type   = $params->{type}  || 'all';
         my $limit  = $params->{limit} || 10;
         return {
-            notifications => $self->_panel( $db, 'recent notifications', [],
+            notifications => $self->_panel( $db, $failed, 'recent notifications', [],
                 sub { Registry::DAO::Notification->get_recent_for_admin($db, $limit, $type) } ),
             type_filter   => $type,
             _section      => 'recent_notifications',
+            not_loaded => $failed,
         };
     }
     elsif ($section eq 'pending_requests') {
         require Registry::DAO::AdminDashboard;
         return {
-            pending_requests => $self->_panel( $db, 'pending requests', [], sub { Registry::DAO::AdminDashboard->pending_requests($db) } ),
+            pending_requests => $self->_panel( $db, $failed, 'pending requests', [], sub { Registry::DAO::AdminDashboard->pending_requests($db) } ),
             _section         => 'pending_requests',
+            not_loaded => $failed,
         };
     }
 

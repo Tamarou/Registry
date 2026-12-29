@@ -238,18 +238,27 @@ subtest 'an error behind a panel reaches the log, without what was sent, and the
     my @warned;
     local $SIG{__WARN__} = sub { push @warned, @_ };
     $t->get_ok( "$url&limit=ada\@home.example" => { 'HX-Request' => 'true' } )->status_is(200)
-      ->content_like( qr/No recent notifications/, 'the panel opens, empty' );
+      ->content_unlike( qr/No recent notifications/, 'the panel opens, and does not say that there are none' );
     is scalar @warned, 1, 'the error is logged once';
     like $warned[0], qr/admin dashboard: recent notifications/, 'naming the panel';
-    like $warned[0], qr/invalid input syntax for type bigint/, 'and the error';
+    like $warned[0], qr/SQLSTATE 22P02/, 'and the error';
     unlike $warned[0], qr/home\.example/, 'but not the value';
+    $t->content_like( qr/This could not be loaded\. Load the page again in a moment\./, 'the panel says that it failed' );
+    @warned = ();
+    $t->get_ok( "$url&limit=ada%22home.example%22x" => { 'HX-Request' => 'true' } )->status_is(200);
+    unlike $warned[0], qr/ada|home\.example/, 'also when a quote is in it';
 
     @warned = ();
     my @broken = qw( projects waitlist_entries entitlement_requests notifications );
     $dao->db->query("ALTER TABLE registry.$_ RENAME TO ${_}_gone") for @broken;
     $t->get_ok('/admin-dashboard')->status_is(200)->content_like( qr/Admin Dashboard/, 'the page opens with every panel broken' );
     $t->text_is( '#monthly-revenue .stat-value' => 'Unknown', 'and claims no figure that it does not have' );
+    is $t->tx->res->dom->find("[data-home-panel=$_] [data-not-loaded]")->size, 1, "$_ says that it could not be loaded"
+        for qw( program_overview waitlist_management pending_requests recent_notifications );
+    is $t->tx->res->dom->find('[data-not-loaded]')->size, 5, 'and so do the alerts';
+    $t->content_unlike( qr/No Programs|No waitlist entries|Nothing is waiting|No recent notifications/, 'none reads as empty' );
     $dao->db->query("ALTER TABLE registry.${_}_gone RENAME TO $_") for @broken;
+    $t->get_ok('/admin-dashboard')->status_is(200)->element_exists_not( '[data-not-loaded]', 'mended, nothing says so' );
     for my $panel ( 'overview', 'programs', 'waitlist', 'pending requests', 'recent notifications', 'enrollment alerts', 'waitlist summary' ) {
         is scalar( grep { /admin dashboard: \Q$panel\E could not be read/ } @warned ), 1, "$panel: said once";
     }

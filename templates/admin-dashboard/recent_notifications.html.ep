@@ -1,4 +1,6 @@
-% if (@$notifications) {
+% if ( ( stash('not_loaded') // {} )->{'recent notifications'} ) {
+    %= include 'admin-dashboard/_not_loaded'
+% } elsif (@$notifications) {
     <div class="item-list">
         % for my $notification (@$notifications) {
             <div class="item-card">

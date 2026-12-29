@@ -381,7 +381,12 @@
         </div>
 
         <!-- Enrollment Alerts -->
-        % if (@$enrollment_alerts) {
+        % if ( ( stash('not_loaded') // {} )->{'enrollment alerts'} ) {
+            <div class="alert-grid">
+                <h3>High enrollment</h3>
+                %= include 'admin-dashboard/_not_loaded'
+            </div>
+        % } elsif (@$enrollment_alerts) {
             <div class="alert-grid">
                 <h3>⚠️ High Enrollment Alert</h3>
                 <div class="alert-items">

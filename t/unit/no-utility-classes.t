@@ -52,6 +52,7 @@ my @MOVED = (
     # admin-dashboard/*
     qw(
       templates/admin-dashboard/_bulk_allowance.html.ep
+      templates/admin-dashboard/_not_loaded.html.ep
       templates/admin-dashboard/dashboard-overview.html.ep
       templates/admin-dashboard/edit_session.html.ep
       templates/admin-dashboard/messages.html.ep

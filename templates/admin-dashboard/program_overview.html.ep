@@ -1,7 +1,9 @@
 %# ABOUTME: Programs and their sessions: seats held, children waiting and revenue per currency, with dates in each session's own zone.
 %# ABOUTME: Carries the publish and edit controls, which the dashboard script updates in place.
 % my $money = sub { join ', ', map { sprintf '%s %.2f', $_->{currency}, $_->{cents} / 100 } @{ $_[0] || [] } };
-% if (@$programs) {
+% if ( ( stash('not_loaded') // {} )->{'programs'} ) {
+    %= include 'admin-dashboard/_not_loaded'
+% } elsif (@$programs) {
     <div class="program-list">
         % for my $program (@$programs) {
             <div class="program-card" data-program-id="<%= $program->{program_id} %>">
