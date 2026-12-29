@@ -659,6 +659,8 @@ CREATE TABLE registry.tenant_agreements (
 
 ## Not in this plan
 
+**What comes after pull request E** has a design of its own, [Claude prepares, a person releases](../specs/2026-12-29-claude-prepares-a-person-releases-design.md): messages, people, requests, pages, brand, domains and settings. Its plan is written against the tools of E once they are there.
+
 Editing pages in conversation (slice 6), workflows that tenants build, `workflow-creation` for the connector, what is not a workflow today (roles, brand, domains, settings, attendance, messages, publishing from the dashboard), taking a tenant out of service, also one that never accepted (#608), new versions of offers over several sessions, Markdown output of the ten tools (#563), and changing stored rows from `TenantPayment` to `CreateTenant`.
 
 ## Self-review

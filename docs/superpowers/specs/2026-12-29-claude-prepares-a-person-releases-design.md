@@ -3,8 +3,8 @@
 Issue #576. It goes on from
 [the connector runs workflows](2026-12-23-connector-runs-workflows-design.md), and
 widens what that design left closed. perigrin decided the principle on 2026-12-29:
-"for right now let's go with Claude prepares, human's release". This text is not
-approved yet.
+"for right now let's go with Claude prepares, human's release", and approved this text
+on the same day.
 
 ## Intent
 
@@ -130,16 +130,16 @@ what is harmless and asks about the rest. This design prepares for it and does n
   what it says: nothing is released.
 - The number that the page gives for a message is the number of mails sent.
 
-## Questions for the owner
+## Decided by the owner (2026-12-29)
 
-1. **May Claude prepare an emergency message?** It goes also to those who opted out, and does
-   not count against the limit of mails. Recommended: no. A person writes it themselves.
-2. **May Claude prepare accounts of parents and students?** Then their names stand in the
-   conversation. Recommended: no, staff and admins only.
-3. **Is making a domain the main address a release of its own?** It sends every visitor there.
-   Recommended: yes. The design is written that way.
+1. **Claude prepares no emergency message.** It goes also to those who opted out, and does not
+   count against the limit of mails. A person writes it.
+2. **Claude prepares accounts of staff and admins only,** not of parents or students, whose
+   names would stand in the conversation.
+3. **Making a domain the main address is a release of its own,** because it sends every
+   visitor there.
 
-## Calls made here, to check while reading
+## Calls made here, approved with the text
 
 - Thirty days, then thrown away.
 - Only the person who prepared it can release it, not another admin.
