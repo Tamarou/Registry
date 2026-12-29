@@ -167,7 +167,7 @@ sub _wrong_filters ( $slug, $offered, $asked ) {
 
 # What a caller sent, as a sentence repeats it: in quotes, on one line, and not at length.
 sub _quoted ($text) {
-    my $line = substr( $text, 0, 101 ) =~ s/[\s\p{Cc}"]+/ /gr;
+    my $line = substr( $text, 0, 101 ) =~ s/[\s\p{Cc}\p{Cf}"]+/ /gr;
     $line = substr( $line, 0, 100 ) . '…' if length $line > 100;
     return "\"$line\"";
 }

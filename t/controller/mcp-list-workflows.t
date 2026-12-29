@@ -262,7 +262,7 @@ subtest 'a closed page gives its reason and a link and no text' => sub {
         is refusal( $who, 'read_page', { page => $slug } ), $none->($slug), "$slug, $who: there is none for them";
     }
     is refusal( admin => 'read_page', { page => $_->[0] } ), $none->( $_->[1] ), 'nor for a name that is none'
-        for [ '/admin-dashboard', '/admin-dashboard' ], [ "a\0b\n\"c", 'a b c' ], [ '', '' ], [ 'Ü' x 5_000, 'Ü' x 100 . '…' ];
+        for [ '/admin-dashboard', '/admin-dashboard' ], [ "a\0b\n\"c\x{202e}d", 'a b c d' ], [ '', '' ], [ 'Ü' x 5_000, 'Ü' x 100 . '…' ];
 
     # A tenant that takes a page away, or whose plan loses it, does so for the next call.
     my $reads = sub { return given( admin => 'read_page', { page => 'program-setup' } )->{text} };
