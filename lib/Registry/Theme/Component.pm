@@ -19,6 +19,11 @@ class Registry::Theme::Component {
     # @Registry::DAO::User::USER_TYPES. A component that does not say is refused.
     method roles { return undef }
 
+    # Whether all that it shows is a detail of a child, a family or a payer. The Claude connector is then given an empty
+    # element in its place, and data is not asked for. One that shows some of it holds that in the helper
+    # private_details, in its template.
+    method is_private { return 0 }
+
     # What its template gets in the stash, beside heading, heading_level, number
     # and options. That stash is its own: a title or layout it sets, or what it
     # gives content_for, does not reach the page. \%options is the text of each option

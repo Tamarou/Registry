@@ -12,6 +12,7 @@
     </p>
     <ul class="waitlist-entries">
         % for my $entry (@$waitlist_data) {
+            %= private_details begin
             <li data-waitlist-entry-id="<%= $entry->{id} %>">
                 <strong><%= $entry->{session_name} %></strong>
                 <div class="item-meta">
@@ -42,6 +43,7 @@
                 % }
                 <a href="mailto:<%= $entry->{parent_email} %>">Contact Parent</a>
             </li>
+            % end
         % }
     </ul>
 % } else {

@@ -38,11 +38,12 @@ our %BASE_STEP = (
 # asks gives the name and address themselves, the page shows nothing that is stored,
 # and the step that makes the account is closed.
 
-# The workflows whose first page can be read without starting a run. admin-dashboard
-# and platform-runbook show children, parents and payers: they join once those are marked.
+# The workflows whose first page can be read without starting a run. What they show
+# of children, families and payers stands in private_details in their templates.
 our %PAGE = map { $_ => 1 } qw(
-    program-setup offer-publishing user-creation tenant-storefront registry-storefront
-    platform-dashboard platform-tenants platform-revenue platform-usage platform-settings
+    admin-dashboard program-setup offer-publishing user-creation tenant-storefront registry-storefront
+    platform-dashboard platform-tenants platform-revenue platform-usage
+    platform-runbook platform-settings
 );
 
 # The reasons at which a run may stand, for the person to go on in the browser.

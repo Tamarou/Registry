@@ -1840,12 +1840,19 @@ with the code.
 | `options` | Its options, [as a contract holds them](#the-contract). Each needs `describe`, a sentence for an admin on what it does. One of type `record` also needs `of`, which is `location` or `program-type`. The default is none |
 | `data( $db, \%options, \%request )` | A hash of what its template reads |
 | `example( $db, \%options, \%request )` | The same, invented: it is asked in place of `data` when a page is shown as an example. A class whose `roles` are not `'everyone'` is refused without it, and one for everyone is refused with it, because its `data` is always shown |
+| `is_private` | True when all that it shows is a detail of a child, a family or a payer. The default is 0. The Claude connector then gets an empty element in its place, and `data` is not asked for |
 | `script` | The path of a script, such as `/js/components/staff-note.js`, or undef for none. The page loads it once. The file must be under `public/` |
 
 The handler asks for `roles` every time. Someone with none of them sees nothing in
 its place, and `data` is not called. So if a person without a role in the tenant must see
 the component, such as whoever pays for a child, use `'everyone'` and let the controller
 or the step decide who gets the page.
+
+**No detail of a child, a family or a payer may reach the Claude connector.** A component that shows nothing else says
+`method is_private { return 1 }`. One that shows such details among other things holds them in the helper
+`private_details` in its template, as [an .ep page does](workflows.md#what-the-claude-connector-may-not-read-on-a-page).
+A value or a list of a page's contract is never private: they reach the connector as they are. So show a detail of a
+person with a component, and never with a value.
 
 An example shows nothing of a real person, and its words say that it is a sample. A
 part that a script would load never arrives in an example, so the template shows

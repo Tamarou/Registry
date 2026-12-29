@@ -72,17 +72,24 @@ sub of_step ( $c, $runner, $run, $step, %opt ) {
 
 # The same for the page "<slug>/index" of $workflow, which is shown before there is a run, or a Registry::Refusal. A
 # first step that knows what the page says before any run exists (signup's waitlist and held place) says it, to the
-# requester it is told of; it answers a requester it refuses with a refusal alone.
-sub of_landing ( $c, $workflow, $first_step ) {
+# requester it is told of; it answers a requester it refuses with a refusal alone. %opt may have params, what the
+# address asks for besides, as of_step has it; without it that is what the request has.
+sub of_landing ( $c, $workflow, $first_step, %opt ) {
+    croak "of_landing has no option $_" for grep { $_ ne 'params' } sort keys %opt;
     my $slug    = $workflow->slug;
     my $landing = $first_step && $first_step->can('landing_data')
-        ? $first_step->landing_data( $c->dao->db, $c->req->params->to_hash, requester => $c->requester, log => $c->app->log ) : {};
+        ? $first_step->landing_data( $c->dao->db, $opt{params} // $c->req->params->to_hash, requester => $c->requester, log => $c->app->log ) : {};
     return $landing if $landing isa Registry::Refusal;
     return {
         template => "$slug/index",
         action   => $c->url_for( 'workflow_start', workflow => $slug ),
         %$landing,
     };
+}
+
+# Whether the workflow $slug has a page "<slug>/index". Without one, its first page is that of its first step.
+sub has_landing ( $c, $slug ) {
+    return !!$c->app->renderer->template_path( { template => "$slug/index", format => 'html', handler => 'ep' } );
 }
 
 # Where $step stands in the workflow of $run, as the layout shows it: the names, and the addresses of the steps before it.

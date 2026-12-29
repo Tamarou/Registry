@@ -75,6 +75,15 @@ sub platform_terms_for_tenants ( $db, @tenant_slugs ) {
     };
 }
 
+# error_in_words($error) -> text
+#
+# What a page may say of an $error that this module gave for a tenant: its own sentence, without the file and the line that
+# Perl adds. Any other error, such as the database's or a parser's, may hold a query, and none of it is said.
+sub error_in_words ($error) {
+    return 'Registry could not read them.' unless $error =~ /\A(?:Revenue-share percentage |No refund policy |Tenant ')/;
+    return $error =~ s/ at .+ line \d.*//sr =~ s/\s+/ /gr =~ s/ \z//r;
+}
+
 # platform_version_terms($db, $offer_version_id, $payment_plan_id)
 #   -> { id, plan_id, name, amount_cents, fraction, refund_policy }
 #
