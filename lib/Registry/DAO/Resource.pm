@@ -73,7 +73,8 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
     # $data->{start} (HH:MM) in the location's zone for $data->{minutes}.
     # $data->{start} may instead map weekdays (1 Monday to 7 Sunday) to their
     # own times; every day's weekday must then be in it. $data->{status}
-    # (default published) is the status of every day. A start that does not
+    # (default published) is the status of every day. $data->{title} is the name
+    # without the days, for a name that has them: title() gives it back. A start that does not
     # exist on a day (the spring DST gap) moves forward, by GenerateOccurrences'
     # rule. In list context also returns those days as [ { asked, local_start } ],
     # as that step reports them.
@@ -94,6 +95,7 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
                 project_id => $data->{project_id}, location_id => $data->{location_id},
                 teacher_id => $data->{teacher_id}, time => $slot->{instant}, duration => $data->{minutes},
                 capacity   => $data->{capacity}, status => $data->{status} // 'published', session_resource_id => $session->id,
+                ( length( $data->{title} // '' ) ? ( metadata => { -json => { session_title => $data->{title} } } ) : () ),
             } );
         }
         $tx->commit if $tx;
@@ -135,6 +137,30 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
             my $asked = "$day $start";
             +{ asked => $asked, Registry::DAO::WorkflowSteps::GenerateOccurrences->instant( $db, $asked, $zone->[0] )->%* };
         } $data->{days}->@* ];
+    }
+
+    # What a session is called where its days stand beside it. A session whose name has its days in it, as those of
+    # GenerateEvents have, keeps its title on each of its days (metadata->>'session_title'). Any other is called by its
+    # name. $resources is what the query calls the resources.
+    sub title_sql ( $class, $resources = 'r' ) {
+        return "coalesce((SELECT min(titled.metadata->>'session_title') FROM events titled "
+            . "WHERE titled.session_resource_id = $resources.id), $resources.name)";
+    }
+
+    # From when to when, in words: the first day and the last, or the one there is.
+    sub range_words ( $class, $first, $last ) { return $first eq $last ? $first : "$first to $last" }
+
+    # What a session is called where nothing else says when it is: its title with its days, whether its name has them
+    # or not. What has no days is called by its name.
+    method name_with_days ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $about = $db->query( 'SELECT ' . __PACKAGE__->title_sql . q{ AS title,
+                   min(to_char(e.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD')) AS first_day,
+                   max(to_char(e.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD')) AS last_day
+              FROM resources r JOIN events e ON e.session_resource_id = r.id JOIN locations l ON l.id = e.location_id
+             WHERE r.id = ? GROUP BY r.id
+        }, $id )->hash or return $name;
+        return "$about->{title}, " . __PACKAGE__->range_words( $about->@{qw( first_day last_day )} );
     }
 
     # Its days (events) as { id, time, duration }, in time order; none unless

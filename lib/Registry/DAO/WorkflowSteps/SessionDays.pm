@@ -126,12 +126,14 @@ class Registry::DAO::WorkflowSteps::SessionDays :isa(Registry::DAO::WorkflowStep
         my @sessions = map {
             my ($session) = Registry::DAO::Resource->find( $db, { id => $_ } );
             my $days = $db->query( q{
-                SELECT to_char(min(e.time AT TIME ZONE l.time_zone), 'YYYY-MM-DD') AS first_day,
+                SELECT } . Registry::DAO::Resource->title_sql . q{ AS title,
+                       to_char(min(e.time AT TIME ZONE l.time_zone), 'YYYY-MM-DD') AS first_day,
                        to_char(max(e.time AT TIME ZONE l.time_zone), 'YYYY-MM-DD') AS last_day, count(*) AS days
                   FROM events e JOIN locations l ON l.id = e.location_id
-                 WHERE e.session_resource_id = ?
-            }, $_ )->hash;
-            $session ? { name => $session->name, capacity => $session->capacity, waitlist => $session->waitlist, %$days } : ();
+                  JOIN resources r ON r.id = e.session_resource_id
+                 WHERE e.session_resource_id = ? GROUP BY r.id
+            }, $_ )->hash // {};
+            $session ? { name => $days->{title}, capacity => $session->capacity, waitlist => $session->waitlist, %$days } : ();
         } ( $run->data->{sessions} // [] )->@*;
         return {
             program_name => $project ? $project->name : '',

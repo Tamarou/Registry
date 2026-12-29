@@ -153,9 +153,11 @@ method create_session_for_location ($db, $project_data, $location, $params, $tea
     return { error => "None of $location->{name}'s weekdays falls in those weeks" } unless @days;
 
     # The name tells one season of a program at a place from the next: it has the first day and the last, and the week
-    # too when a session has that name already. With those, no two that differ in a day or a time have one name.
+    # too when a session has that name already. With those, no two that differ in a day or a time have one name. The
+    # title is the same without the days, for where they stand beside it.
     my ( $from, $to ) = map { $_->ymd } @days[ 0, -1 ];
-    my $name = "$project_data->{project_name} at $location->{name}, " . ( $from eq $to ? $from : "$from to $to" );
+    my $range = Registry::DAO::Resource->range_words( $from, $to );
+    my $title = "$project_data->{project_name} at $location->{name}";
     my %session = (
         capacity    => $location->{capacity},
         waitlist    => ref $location->{waitlist} eq 'HASH' ? $location->{waitlist} : { kind => 'none' },
@@ -172,9 +174,9 @@ method create_session_for_location ($db, $project_data, $location, $params, $tea
     my $same;
     my ( $session, $shifted ) = eval {
         $same = Registry::DAO::Resource->same_session( $db, \%session ) and return;
-        $name .= ' (' . join( ', ', map { sprintf '%s %02d:%02d', $SHORT_DAY[ $_ - 1 ], split /:/, $start_on{$_} } sort keys %start_on ) . ')'
-            if Registry::DAO::Resource->find( $db, { name => $name } );
-        Registry::DAO::Resource->create_session( $db, { %session, name => $name } );
+        $title .= ' (' . join( ', ', map { sprintf '%s %02d:%02d', $SHORT_DAY[ $_ - 1 ], split /:/, $start_on{$_} } sort keys %start_on ) . ')'
+            if Registry::DAO::Resource->find( $db, { name => "$title, $range" } );
+        Registry::DAO::Resource->create_session( $db, { %session, name => "$title, $range", title => $title } );
     };
     return { error => "$project_data->{project_name} already has a session at $location->{name} on the same days at the same times, "
             . ( $from eq $to ? "on $from" : "from $from to $to" ) . '. Choose other dates.' } if $same;
@@ -183,7 +185,7 @@ method create_session_for_location ($db, $project_data, $location, $params, $tea
 
     return {
         resource_id   => $session->id,
-        session_name  => $name,
+        session_name  => $session->name,
         location_id   => $location->{id},
         location_name => $location->{name},
         capacity      => $session->capacity,

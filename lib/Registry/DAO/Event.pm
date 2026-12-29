@@ -247,7 +247,7 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
                        to_char(ev.time AT TIME ZONE l.time_zone, 'HH12:MI AM') AS start,
                        to_char((ev.time + ev.duration * interval '1 minute') AT TIME ZONE l.time_zone, 'HH12:MI AM') AS finish,
                        (ev.time AT TIME ZONE l.time_zone)::date - (now() AT TIME ZONE l.time_zone)::date AS days_away,
-                       r.name AS session_name, l.name AS location_name,
+                       coalesce(ev.metadata->>'session_title', r.name) AS session_name, l.name AS location_name,
                        l.address_info AS location_address,
                        fm.child_name, x.mark AS attendance_status
                   FROM entitlements e
@@ -323,7 +323,7 @@ class Registry::DAO::Event :isa(Registry::DAO::Object) {
                 l.time_zone,
                 e.capacity,
                 e.metadata->>'title' AS event_name,
-                COALESCE(rs.name, ro.name) AS session_name,
+                COALESCE(e.metadata->>'session_title', rs.name, ro.name) AS session_name,
                 p.name AS program_name,
                 l.name AS location_name,
                 $ENROLLED_COUNT AS enrolled_count

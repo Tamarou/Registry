@@ -34,7 +34,7 @@
                             %                : $sess_status eq 'closed'    ? 'badge-gray'
                             %                                               : 'badge-yellow';
                             <li data-session-id="<%= $sess->{id} %>">
-                                <span><%= $sess->{name} %></span>
+                                <span><%= $sess->{title} %></span>
                                 <span class="badge <%= $sess_badge %>"><%= ucfirst $sess_status %></span>
                                 <form class="publish-toggle-session"
                                       hx-post="<%= url_for('admin_session_status', id => $sess->{id}) %>"
@@ -51,7 +51,7 @@
                                 <a class="btn btn-sm btn-outline"
                                    href="<%= url_for('admin_session_edit', id => $sess->{id}) %>">Edit</a>
                                 <div class="item-meta">
-                                    <%= $sess->{first_day} %><%= $sess->{last_day} ne $sess->{first_day} ? ' to ' . $sess->{last_day} : '' %>
+                                    <%= Registry::DAO::Resource->range_words( $sess->@{qw( first_day last_day )} ) %>
                                     (<%= $sess->{time_zone} %>)
                                     &bull; <%= $sess->{held} %>/<%= $sess->{capacity} // '∞' %> held
                                     &bull; <%= $sess->{waiting} %> waiting

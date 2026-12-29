@@ -77,7 +77,7 @@ for my $which ( sort keys %in ) {
         my %named = map { $_ => 1 } $names->($project)->@*;
         is scalar keys %named, scalar @seasons, 'each has another name' or diag explain [ sort keys %named ];
         ok $named{ "Kite Club at Kite Hall, " . $day->(0) . ' to ' . $day->(11) }, 'which says the first day and the last';
-        ok $named{ "Kite Club at Kite Hall, " . $day->(0) . ' to ' . $day->(11) . ' (Mon 10:00, Wed 10:00, Fri 10:00)' }, 'and the week too, where those are taken';
+        ok $named{ 'Kite Club at Kite Hall (Mon 10:00, Wed 10:00, Fri 10:00), ' . $day->(0) . ' to ' . $day->(11) }, 'and the week too, where those are taken';
 
         for my $season (@seasons) {
             my ( $what, $week, $start, $weeks ) = @$season;

@@ -225,12 +225,12 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
         my $child   = Registry::DAO::FamilyMember->find( $db, { id => $line->{family_member_id} } )->child_name;
         my $version = Registry::DAO::OfferVersion->find( $db, { id => $line->{offer_version_id} } );
         my $days    = $db->query( q{
-            SELECT r.name, l.name AS location, l.time_zone,
+            SELECT } . Registry::DAO::Resource->title_sql . q{ AS title, l.name AS location, l.time_zone,
                    to_char(min(e.time AT TIME ZONE l.time_zone), 'YYYY-MM-DD') AS first_day,
                    to_char(max(e.time AT TIME ZONE l.time_zone), 'YYYY-MM-DD') AS last_day,
                    to_char(min(e.time AT TIME ZONE l.time_zone), 'HH24:MI') AS start
               FROM resources r JOIN events e ON e.session_resource_id = r.id JOIN locations l ON l.id = e.location_id
-             WHERE r.id = ? GROUP BY r.name, l.name, l.time_zone
+             WHERE r.id = ? GROUP BY r.id, l.name, l.time_zone
         }, $line->{resource_id} )->hash;
         my $plan = $line->{kind} eq 'instalments'
             ? sprintf( '%s in %d payments: %s.', dollars( $version->price_cents ), scalar $line->{parts}->@*,
@@ -243,9 +243,9 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
             first_day => $days->{first_day},
             last_day  => $days->{last_day},
             price_cents => $version->price_cents,
-            session  => $days->{name},
+            session  => $days->{title},
             location => $days->{location},
-            dates    => "$days->{first_day} to $days->{last_day}, from $days->{start} ($days->{time_zone})",
+            dates    => Registry::DAO::Resource->range_words( $days->@{qw( first_day last_day )} ) . ", from $days->{start} ($days->{time_zone})",
             plan     => $plan,
             policy   => Registry::DAO::WorkflowSteps::SessionCart->policy_words($version),
         };
