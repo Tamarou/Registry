@@ -164,8 +164,9 @@ subtest 'a run is started and waits at its first step' => sub {
     my $before = counted();
     my $told   = given( admin => 'start_run', { workflow => 'session-setup' } );
     is_deeply counted(), [ map { $_ + 1 } @$before ], 'one run, metered once, and one use of the tool';
-    is_deeply [ sort keys %$told ], [qw( button fields label outcome position run state step text workflow )], 'it is told in these';
+    is_deeply [ sort keys %$told ], [qw( button fields label link outcome position run state step text workflow )], 'it is told in these';
     is $told->{button}, 'Continue', 'and what the person would press';
+    is $told->{link}, "$here/session-setup/$told->{run}/program", 'and where to go on in the browser';
     is_deeply [ @$told{qw( outcome state workflow step label position )} ], [ 'waiting', 1, 'session-setup', 'program', 'Program', '1 of 14' ], 'it waits at its first step';
     is $told->{text}, "# Program\nChoose the program these sessions belong to, or create it.", 'the text of the page';
 
@@ -318,7 +319,8 @@ subtest 'a lost answer to a start is found again' => sub {
     is_deeply [ map { $_->{run} } @$runs ], [ $place->{run}, $lost ], 'the one that was begun here and the one that was answered in the browser, newest first, and no other';
     is_deeply [ map { { $_->%{qw( workflow step position )} } } @$runs ],
         [ { workflow => 'location-management', step => 'location-details', position => '2 of 4' }, { workflow => 'session-setup', step => 'program', position => '1 of 14' } ], 'each with where it stands';
-    is_deeply [ sort keys $runs->[0]->%* ], [qw( position run started step workflow )], 'and nothing else but when it was started';
+    is_deeply [ sort keys $runs->[0]->%* ], [qw( link position run started step workflow )], 'and nothing else but when it was started,';
+    is $runs->[1]{link}, "$here/session-setup/$lost/program", 'and the link to go on in the browser';
     like $_->{started}, qr/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d\z/, 'as a time with its zone' for @$runs;
     is given( second => 'run_status', { run => $_ } )->{run}, $_, 'both can be asked for by id' for $place->{run}, $lost;
 
@@ -349,7 +351,7 @@ subtest 'a run that is not yours is not there' => sub {
 
 subtest 'a run that stands at a stop says why' => sub {
     my $stop = sub ( $told, $reason, $step, $label, $why ) {
-        is_deeply [ sort keys %$told ], [qw( label outcome position run state step stop workflow )], "$reason: neither text nor fields";
+        is_deeply [ sort keys %$told ], [qw( label link outcome position run state step stop workflow )], "$reason: neither text nor fields";
         is_deeply [ @$told{qw( outcome step )} ], [ 'stopped', $step ], 'it is stopped';
         is_deeply $told->{stop}, {
             reason   => $reason,
@@ -386,7 +388,7 @@ subtest 'a run that stands at a stop says why' => sub {
     is $done->{outcome}, 'finished', 'a run whose last step is closed is finished all the same';
     is_deeply $done->{stop}, { reason => 'access', sentence => 'This is finished, and there is nothing more to do in it. Its last page is not shown to connected apps, because it gives somebody access.' },
         'and there is no link to a form that would do it again';
-    ok !exists $done->{text}, 'nor its text';
+    ok !exists $done->{link} && !exists $done->{text}, 'anywhere, nor its text';
 };
 
 subtest 'a finished run shows its last page' => sub {
@@ -397,7 +399,7 @@ subtest 'a finished run shows its last page' => sub {
 
     my $setup = in_browser( admin => 'session-setup', all_of_session_setup() );
     my $told  = given( admin => 'run_status', { run => $setup->{run} } );
-    is_deeply [ sort keys %$told ], [qw( follow_ups label outcome position run state step text workflow )], 'it is told in these' or diag encode_json($told);
+    is_deeply [ sort keys %$told ], [qw( follow_ups label link outcome position run state step text workflow )], 'it is told in these' or diag encode_json($told);
     is_deeply [ @$told{qw( outcome step label position )} ], [ 'finished', 'complete', 'Done', '14 of 14' ], 'it rests on its last page';
     like $told->{text}, qr/Week \d+ offer is published/, 'which says what was done';
     is_deeply $told->{follow_ups}, [ { workflow => 'session-setup', label => 'Add another price to this program' } ], 'and what can be started next';
@@ -545,7 +547,7 @@ subtest 'a run that was started is never an error' => sub {
     # Not even when the step at which it now waits cannot be read.
     $db->query( q{UPDATE workflow_steps SET class = 'Registry::DAO::WorkflowSteps::Gone' WHERE slug = 'info' AND workflow_id = (SELECT id FROM workflows WHERE slug = 'user-creation')} );
     my $begun = given( admin => 'start_run', { workflow => 'user-creation' } );
-    is_deeply $begun, { outcome => 'waiting', run => $begun->{run}, workflow => 'user-creation', errors => [$DIED] }, 'the run is named, with the sentence';
+    is_deeply $begun, { outcome => 'waiting', run => $begun->{run}, workflow => 'user-creation', link => "$here/user-creation/$begun->{run}/landing", errors => [$DIED] }, 'the run is named, with the sentence and a link';
     ok run_of($begun), 'and is there';
     @logged = ();
     is refusal( admin => 'run_status', { run => $begun->{run} } ), 'Something went wrong in Registry, so this cannot be told now.', 'who asks for it is told in a sentence';
