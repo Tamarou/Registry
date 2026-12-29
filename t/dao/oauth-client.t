@@ -110,6 +110,13 @@ subtest 'an address that was registered before it was refused is not allowed' =>
     ok $c->allows_redirect($ok),   'the good one is';
 };
 
+subtest 'a port in other digits is refused without a warning' => sub {
+    my @warned;
+    local $SIG{__WARN__} = sub { push @warned, @_ };
+    refused_with( 'invalid_redirect_uri', redirect_uris => ["https://claude.ai:\x{0664}\x{0664}\x{0664}/cb"] );
+    is_deeply \@warned, [], 'and nothing is warned of';
+};
+
 subtest 'refuses names that look blank or hide something' => sub {
     refused_with( 'invalid_client_metadata', client_name => $_ ) for
         "\x{3164}", "\x{2800}", "\x{FFA0}", "\x{115F}\x{1160}", "\x{1D159}", "\x{34F}", "\x{FE0F}", "\x{E0100}", "\x{A0}\x{3000}", "\x{301}",

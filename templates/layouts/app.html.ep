@@ -117,6 +117,7 @@
     <script src="<%= static_url %>/js/csrf.js"></script>
     <script src="<%= static_url %>/js/confirm.js"></script>
     <script src="<%= static_url %>/js/components/nav-sheet.js"></script>
+    <script src="<%= static_url %>/js/refusal-place.js"></script>
     % if ( defined $menu ) {
     <script src="<%= static_url %>/js/sign-out.js"></script>
     % }

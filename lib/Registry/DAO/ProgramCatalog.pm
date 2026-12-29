@@ -37,13 +37,13 @@ class Registry::DAO::ProgramCatalog {
 
     # Every session of a published program that is still on sale and that some
     # current version buys, each { project, location_id, location, resource_id,
-    # name, first_day, last_day, weekdays, start, free, waitlist, from_cents,
+    # name (its title), first_day, last_day, weekdays, start, free, waitlist, from_cents,
     # from_price, conditions_words, checkout_url }, by first day then name. A
     # session is a resource with days (Resource->on_sale); the days are shown
     # in its first day's location's zone.
     sub _sessions_on_sale ($db) {
         my $days = $db->query(q{
-            SELECT r.id AS resource_id, r.name, r.waitlist,
+            SELECT r.id AS resource_id, } . Registry::DAO::Resource->title_sql . q{ AS name, r.waitlist,
                    p.id AS project_id, p.name AS project_name, p.slug AS project_slug, p.notes AS project_notes,
                    p.program_type_slug, p.metadata AS project_metadata,
                    p.created_at AS project_created_at, p.updated_at AS project_updated_at,

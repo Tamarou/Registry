@@ -116,7 +116,7 @@ subtest 'a failure inside the settlement rolls the completed-write back' => sub 
     undef $no_fee;
 
     like "@warned", qr/probe: failed after the completed-write/, 'the failed fee write was reported';
-    like $got->{errors}[0], qr/not completed/, 'the callback refuses rather than reporting a settled payment';
+    like $got->{errors}[0], qr/could not be checked just now/, 'the callback refuses rather than reporting a settled payment';
     is status_of($payment), 'pending', 'the completed-write is rolled back with it';
 };
 
@@ -154,11 +154,16 @@ subtest 'the settlement holds the payment row while it decides' => sub {
     close $child_out;
     is scalar <$from_child>, "locked\n", 'a second backend holds the payment row';
 
-    my $got = settle( $step->handle_payment_callback( $db, $run, { payment_intent_id => 'pi_cb_' . $payment->id } ) );
+    my @warned;
+    my $got = do {
+        local $SIG{__WARN__} = sub { push @warned, @_ };
+        settle( $step->handle_payment_callback( $db, $run, { payment_intent_id => 'pi_cb_' . $payment->id } ) );
+    };
+    like "@warned", qr/is not for what run/, 'the log says so';
     reap($pid);
 
     is status_of($payment), 'pending', 'the charge did not settle the repriced cart';
-    like $got->{errors}[0] // '', qr/does not match/, 'refused for the amount, not for something else' or diag explain $got;
+    like $got->{errors}[0] // '', qr/does not pay for what is owed now/, 'refused for the amount, not for something else' or diag explain $got;
 };
 
 done_testing;

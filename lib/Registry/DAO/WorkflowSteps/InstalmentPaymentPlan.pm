@@ -8,6 +8,7 @@ use Object::Pad;
 class Registry::DAO::WorkflowSteps::InstalmentPaymentPlan :isa(Registry::DAO::WorkflowStep) {
     use constant CONNECTOR => 'open';
     use Registry::PriceOps::Instalments qw( fits parts );
+    use Registry::DAO::Resource;
 
     my %CADENCE = map { $_ => 1 } qw( weekly monthly quarterly );
 
@@ -33,7 +34,7 @@ class Registry::DAO::WorkflowSteps::InstalmentPaymentPlan :isa(Registry::DAO::Wo
         # Today is the latest of its locations' local todays and the UTC
         # date, from which checkout dates the parts (HoldSessionSeats).
         my $sessions = $db->query( q{
-            SELECT r.name, max(to_char(e.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD')) AS last_day,
+            SELECT } . Registry::DAO::Resource->title_sql . q{ AS title, max(to_char(e.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD')) AS last_day,
                    greatest(max(to_char(coalesce(?::timestamptz, now()) AT TIME ZONE l.time_zone, 'YYYY-MM-DD')),
                             to_char(coalesce(?::timestamptz, now()) AT TIME ZONE 'UTC', 'YYYY-MM-DD')) AS today
               FROM resources r JOIN events e ON e.id = r.event_id OR e.session_resource_id = r.id
@@ -43,7 +44,7 @@ class Registry::DAO::WorkflowSteps::InstalmentPaymentPlan :isa(Registry::DAO::Wo
         # The earliest-ending session that the plan does not fit.
         my ($session) = grep { !fits( $plan, $_->{today}, $_->{last_day} ) } @$sessions or return;
         return sprintf 'A %s plan of %d payments bought today would end after %s, the last day of %s',
-            $plan->{cadence}, $plan->{count}, $session->@{qw( last_day name )};
+            $plan->{cadence}, $plan->{count}, $session->@{qw( last_day title )};
     }
 
     method process ( $db, $form_data, $run = undef ) {

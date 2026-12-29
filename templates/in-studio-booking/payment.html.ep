@@ -7,8 +7,8 @@
 % my $amount = sprintf '%.2f', ( $owed->{amount_cents} // 0 ) / 100;
 %= include 'in-studio-booking/_errors'
 
-% if (@{ stash('errors') // [] }) {
-%# Refused (a lapsed hold, nothing owed): a way out. A new run each time,
+% if (@{ stash('errors') // [] } && stash('may_start_anew')) {
+%# Refused, and no card form of this run can still be paid (a lapsed hold, nothing owed): a way out. A new run each time,
 %# so a POST: a GET of the workflow resumes this run, still at payment.
 <form method="POST" action="<%= url_for('workflow_start', workflow => 'in-studio-booking') %>">
   <div class="form-actions">
@@ -17,14 +17,25 @@
 </form>
 % }
 
+% unless (stash('payment_made')) {
 <section class="card">
   <p><%= $owed->{description} // '' %>: $<%= $amount %></p>
   % if (my $message = $step_data->{message}) {
   <p><%= $message %></p>
   % }
 </section>
+% }
 
-% if ($step_data->{show_stripe_form}) {
+% if (my $made = stash('payment_made')) {
+<section class="card">
+  <p><%= $made %></p>
+</section>
+<form method="POST" action="<%= $action %>">
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">Continue</button>
+  </div>
+</form>
+% } elsif ($step_data->{show_stripe_form}) {
 %# stripe-payment.js reads the payment from these attributes, and enables the button once Stripe's fields are mounted.
 <form id="payment-form"
       data-publishable-key="<%= $ENV{STRIPE_PUBLISHABLE_KEY} // '' %>"

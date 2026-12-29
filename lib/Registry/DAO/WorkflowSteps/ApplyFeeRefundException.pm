@@ -38,7 +38,7 @@ class Registry::DAO::WorkflowSteps::ApplyFeeRefundException :isa(Registry::DAO::
                     : { id => $fee_refund->{id}, amount_cents => $fee_refund->{amount} } };
             },
             sub ($error) {
-                my $message = "$error" =~ s/\s+\z//r;
+                my $message = "$error" =~ s/(?: at \S+ line [0-9]+\.?)?\s*\z//r;    # the admin needs the reason, not our file
                 # Stripe answers a reused key with other parameters before it does anything.
                 return { stay => 1, errors => [ "Nothing was sent to Stripe: it refused this request because the amount differs "
                     . 'from an earlier press under the same key. Stripe keeps a key for 24 hours; press again after that. '

@@ -10,7 +10,8 @@
                             <%= $event->{event_name} || $event->{session_name} %>
                         </h4>
                         <p class="item-meta">
-                            <%= $event->{program_name} %> • <%= $event->{location_name} || 'Location TBD' %>
+                            <%= $event->{program_name} %> • <%= $event->{location_name} || 'Location TBD' %>\
+<%= $event->{session_last_day} ? " • until $event->{session_last_day}" : '' %>
                         </p>
                         
                         <div class="item-meta item-meta-row">
@@ -91,7 +92,8 @@
                             <h4 class="item-title"><%= $event->{event_name} || $event->{session_name} %></h4>
                             <p class="item-meta">
                                 <%= $event->{local_date} %> &middot; <%= $event->{local_start} %> - <%= $event->{local_end} %>
-                                &middot; <%= $event->{location_name} || 'Location TBD' %>
+                                &middot; <%= $event->{location_name} || 'Location TBD' %>\
+<%= $event->{session_last_day} ? " \x{b7} until $event->{session_last_day}" : '' %>
                             </p>
                         </div>
                         <div class="item-side">

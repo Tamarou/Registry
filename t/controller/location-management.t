@@ -164,6 +164,56 @@ subtest 'a name taken before the contact is chosen' => sub {
     is $stored->('Pier'), undef, 'the edited location was renamed, not copied';
 };
 
+subtest 'the page says who the contact is, and saving does not replace them' => sub {
+    my $db     = $dao->db;
+    my $person = sub ( $name, $type ) {
+        my $user = Registry::DAO::User->create( $db, { username => lc $name, name => "$name Person", email => lc "$name\@contact.test", user_type => $type } );
+        join_tenant( $dao, $user, $type );
+        return $user;
+    };
+    # Aaron stands first in the list, whom a browser chooses when nobody is.
+    my ( $aaron, $zoe, $mother ) = ( $person->( Aaron => 'staff' ), $person->( Zoe => 'staff' ), $person->( Mother => 'parent' ) );
+    my $at_contact = sub ( $name, $contact ) {
+        my $place = Registry::DAO::Location->create( $db, { name => $name, time_zone => 'America/New_York', contact_person_id => $contact && $contact->id } );
+        open_details( action => 'edit', id => $place->id );
+        my ( $action, $fields ) = form_of('location-details');
+        $t->post_ok( $action => form => $fields )->status_is(200);
+        return $place->id;
+    };
+    my $says   = sub { my $now = $t->tx->res->dom->at('#contact-now'); $now ? $now->all_text =~ s/\s+/ /gr =~ s/\A | \z//gr : undef };
+    my $chosen = sub { [ $t->tx->res->dom->find('#contact-id option[selected]')->map( attr => 'value' )->each ] };
+    my $has    = sub ($id) { Registry::DAO::Location->find( $db, { id => $id } )->contact_person_id };
+
+    my $offered = $at_contact->( 'With Zoe', $zoe );
+    is $says->(), 'The contact person is Zoe Person.', 'one of the list is named';
+    is_deeply $chosen->(), [ $zoe->id ], 'and chosen';
+    my ( $action, $fields ) = form_of('select-contact');
+    $t->post_ok( $action => form => { %$fields, contact_mode => 'existing' } )->status_is(200)->content_like(qr/saved/i);
+    is $has->($offered), $zoe->id, 'so that saving keeps them';
+
+    my $parents = $at_contact->( 'With a mother', $mother );
+    is $says->(), 'The contact person is Mother Person, who is not among those you can choose here. '
+        . 'To save the location, choose somebody to take their place.', 'one who is not in the list is named, and why';
+    is_deeply $chosen->(), [''], 'and nobody is chosen';
+    ( $action, $fields ) = form_of('select-contact');
+    $t->post_ok( $action => form => { %$fields, contact_mode => 'existing' } )->status_is(200);
+    is $t->tx->res->dom->at('ul.errors li')->all_text, 'Choose the contact person from the list, or add a new one', 'so that saving as it is is refused';
+    is $has->($parents), $mother->id, 'and replaces nobody';
+    like $says->(), qr/Mother Person/, 'and the page still says it';
+    choose_contact();
+    is $has->($parents), $admin->id, 'one who is chosen is taken';
+
+    $at_contact->( 'With nobody', undef );
+    is $says->(), 'This location has no contact person yet.', 'a location without one says so';
+    is_deeply $chosen->(), [''], 'and nobody is chosen';
+
+    open_details( action => 'new' );
+    ($action) = form_of('location-details');
+    $t->post_ok( $action => form => { name => 'Quite new', time_zone => 'America/New_York' } )->status_is(200);
+    is $says->(), undef, 'a new location says nothing';
+    is_deeply $chosen->(), [''], 'and has nobody chosen';
+};
+
 subtest 'going back to change the city' => sub {
     open_details(action => 'new');
     my ($action) = form_of('location-details');
@@ -419,7 +469,7 @@ subtest 'who may open the location form' => sub {
                         $web->ua->max_redirects($follow);
                         $web->$method($path => $htmx => $form ? ( form => {%$form} ) : ());
                         $web->status_is($who eq 'visitor' ? 302 : 403) if !$follow && $where eq 'clayhouse';
-                        $web->content_unlike(qr/SECRET|TYPED|location-details|_page_note|CSRF/, "$who at $where: no location and no form");
+                        $web->content_unlike(qr/SECRET|TYPED|location-details|_page_note|data-refusal="session"/, "$who at $where: no location and no form");
                     }
                 }
             }

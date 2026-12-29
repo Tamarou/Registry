@@ -3,6 +3,7 @@ use Object::Pad;
 
 class Registry::DAO::Family {
     use Carp qw( croak );
+    use Registry::DAO::Resource;
     
     # Add a child to a family
     sub add_child ($class, $db, $family_id, $child_data) {
@@ -138,16 +139,17 @@ class Registry::DAO::Family {
         require Registry::DAO::Payment;
         my ( $where, @bind ) = _scope( $scope, $id );
 
+        my $TITLE    = Registry::DAO::Resource->title_sql;
         my $bookings = $db->query( qq{
             SELECT e.id AS entitlement_id, e.holder_family_member_id AS child_id, e.state, o.name AS offer,
-                   r.name AS session, d.first_day, d.last_day, $PAYS AS pays,
+                   r.title AS session, d.first_day, d.last_day, $PAYS AS pays,
                    CASE WHEN e.state = 'active' AND e.past_due_since IS NOT NULL
                         THEN to_char(e.past_due_since AT TIME ZONE d.time_zone, 'YYYY-MM-DD') END AS past_due_since,
                    (SELECT q.kind FROM entitlement_requests q WHERE q.entitlement_id = e.id AND q.state = 'pending') AS pending_request
               FROM entitlements e
               JOIN offers o ON o.id = e.offer_id
               JOIN LATERAL (
-                   SELECT r.id, r.name, r.event_id FROM entitlement_units u JOIN resources r ON r.id = u.resource_id
+                   SELECT r.id, r.name, $TITLE AS title, r.event_id FROM entitlement_units u JOIN resources r ON r.id = u.resource_id
                     WHERE u.entitlement_id = e.id ORDER BY r.name, r.id LIMIT 1 ) r ON true
               JOIN LATERAL (
                    SELECT to_char(min(ev.time AT TIME ZONE l.time_zone), 'YYYY-MM-DD') AS first_day,
@@ -258,7 +260,7 @@ class Registry::DAO::Family {
         $limit = 10 unless defined $limit && $limit =~ /\A\d{1,3}\z/;
 
         return $db->query(q{
-            SELECT x.mark AS status, fm.child_name, r.name AS session_name,
+            SELECT x.mark AS status, fm.child_name, coalesce(ev.metadata->>'session_title', r.name) AS session_name,
                    to_char(ev.time AT TIME ZONE l.time_zone, 'Mon DD, HH12:MI AM') AS event_time,
                    to_char(x.recorded_at AT TIME ZONE l.time_zone, 'Mon DD') AS marked_on
               FROM entitlement_uses x

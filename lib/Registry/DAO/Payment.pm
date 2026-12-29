@@ -6,6 +6,7 @@ use Object::Pad;
 class Registry::DAO::Payment :isa(Registry::DAO::Object) {
 
 use Registry::Service::Stripe;
+use Registry::Service::Stripe::Error;
 use Registry::PriceOps::RevenueShare;
 use Registry::PriceOps::PlatformTerms ();
 use Registry::PriceOps::Instalments ();
@@ -761,6 +762,32 @@ field $_stripe_client = undef;
                             WHERE entitlement_id = ANY(?::uuid[]) AND instalment_seq IS NOT NULL
                               AND (status = 'failed' OR (status = 'pending' AND metadata->>'stripe_invoice_id' IS NOT NULL)))
         }, $class->entitlement_family( $db, $eid ) )->array->[0];
+    }
+
+    # The instalments still to come on the places @eids: { rows => [ { amount_cents, due_date } ], the next one first,
+    # is_known => whether each will be taken as it says }. Before Stripe has a schedule they are what this payment's cart says.
+    method instalments_to_come ( $db, @eids ) {
+        require Registry::DAO::Entitlement;
+        my ( @rows, $is_doubtful );
+        for my $eid (@eids) {
+            if ( __PACKAGE__->schedule_not_made( $db, $eid ) ) {
+                my $entitlement = Registry::DAO::Entitlement->find( $db, { id => $eid } );
+                my $line = ( $entitlement->payment_id // '' ) eq $id ? $self->_line_for( $db, $entitlement ) : undef;
+                my @parts = ( ( $line // {} )->{parts} // [] )->@*;
+                $is_doubtful = 1 unless @parts;
+                push @rows, @parts[ 1 .. $#parts ];
+                next;
+            }
+            my $of = $db->query( q{
+                SELECT amount_cents, due_date::text AS due_date,
+                       status = 'failed' OR due_date < (now() AT TIME ZONE 'UTC')::date AS is_late
+                  FROM payments
+                 WHERE entitlement_id = ANY(?::uuid[]) AND instalment_seq IS NOT NULL AND status IN ('pending', 'failed') AND amount_cents > 0
+            }, __PACKAGE__->entitlement_family( $db, $eid ) )->hashes;
+            $is_doubtful = 1 if grep { $_->{is_late} } @$of;
+            push @rows, @$of;
+        }
+        return { rows => [ sort { $a->{due_date} cmp $b->{due_date} } @rows ], is_known => $is_doubtful ? 0 : 1 };
     }
 
     # Is $eid awaiting its schedule (instalment_awaiting_schedule) with no instalment rows at all, in
@@ -1930,14 +1957,16 @@ field $_stripe_client = undef;
         # retry until the key expires (24 hours), so staff are told rather than
         # left to a row that quietly cannot be paid.
         if ( !$unsent && ( $error // '' ) =~ /\AStripe idempotency_error:/ ) {
-            warn "payment $id: Stripe refused the retried create as a changed request under the same key: $error\n";
+            warn "payment $id: Stripe refused the retried create as a changed request under the same key: "
+              . Registry::Service::Stripe::Error->for_log($error) . "\n";
             require Registry::DAO::Notification;
             Registry::DAO::Notification->alert_admins( $db, 'A payment could not be started',
                 "Stripe will not accept payment $id again for 24 hours: its request changed after "
               . 'it was first sent. The family can pay again from a new checkout.',
                 { payment_id => $id } );
         }
-        die "Failed to create payment intent: $error";
+        my $before = 'Failed to create payment intent: ';
+        die ref $error && $error isa Registry::Service::Stripe::Error ? $error->after($before) : $before . $error;
     }
 
     method create_payment_intent ($db, $args = {}) {
@@ -1996,12 +2025,13 @@ field $_stripe_client = undef;
             return {
                 success           => 0,
                 already_completed => 1,
+                is_unreachable    => 1,
                 error             => $error,
             };
         }
 
         $self->_record_intent_failure_write( $db, $error );
-        return { success => 0, error => $error };
+        return { success => 0, is_unreachable => 1, error => $error };
     }
 
     method process_payment ($db, $payment_intent_id) {
@@ -2427,7 +2457,7 @@ SQL
         $db = $db->db if $db isa Registry::DAO;
 
         my $from  = __CLASS__->_legal_predecessors('failed');
-        my $moved = $db->query( <<'SQL', $error, $id, $from )->rows;
+        my $moved = $db->query( <<'SQL', "$error", $id, $from )->rows;
             UPDATE payments
                SET status = 'failed', error_message = ?
              WHERE id = ? AND status = ANY(?)
@@ -2435,7 +2465,7 @@ SQL
         return 0 unless $moved;
 
         $status        = 'failed';
-        $error_message = $error;
+        $error_message = "$error";
         return 1;
     }
 
@@ -2870,6 +2900,62 @@ SQL
             );
     }
     
+    # Asks Stripe what became of this payment's intent: a promise of the intent. One that is paid, settling or
+    # cancelled is written on the row. An answer that did not come is a rejection, and changes nothing.
+    method ask_stripe_async ($db) {
+        my $intent_id = $stripe_payment_intent_id;
+        return Mojo::Promise->resolve->then( sub { $self->stripe_client->retrieve_payment_intent_async($intent_id) } )->then( sub ($intent) {
+            my $is = $intent->{status} // '';
+            if ( $is eq 'succeeded' || $is eq 'processing' ) {
+                my $tx = $db->begin;
+                $self->_apply_intent( $db, $intent, $intent_id );
+                $tx->commit;
+            }
+            $self->record_cancelled($db) if $is eq 'canceled';
+            return $intent;
+        } );
+    }
+
+    # Stripe says that this payment's intent is cancelled: nobody can pay it any more. The row fails, unless its money has moved.
+    method record_cancelled ($db) {
+        $self->_record_intent_failure_write( $db, 'Cancelled before it was paid.' ) unless $status eq 'failed';
+        $db->query( q{UPDATE payments SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('cancelled_intent_id', ?::text)
+                       WHERE id = ?}, $stripe_payment_intent_id, $id );
+        $metadata->{cancelled_intent_id} = $stripe_payment_intent_id;
+        return;
+    }
+
+    # The person came back from Stripe, which says that their card was declined for $why.
+    method record_decline ( $db, $why ) { $self->_record_intent_failure_write( $db, $why ) }
+
+    # Notes that Stripe is now asked to make this payment's intent, unless another press is asking already. The mark, for
+    # unmark_starting. It is a hash in the metadata, since every plain value there is sent to Stripe.
+    method mark_starting ($db) {
+        my $mark = $db->query( q{UPDATE payments SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('starting',
+                jsonb_build_object('mark', gen_random_uuid(), 'at', extract(epoch FROM clock_timestamp())))
+             WHERE id = ? RETURNING metadata->'starting'->>'mark'}, $id )->array unless $self->is_starting($db);
+        return $mark && $mark->[0];
+    }
+
+    # The ask that made $mark has ended without an intent.
+    method unmark_starting ( $db, $mark ) {
+        $db->query( q{UPDATE payments SET metadata = metadata - 'starting' WHERE id = ? AND metadata->'starting'->>'mark' = ?}, $id, $mark ) if defined $mark;
+        return;
+    }
+
+    # Whether Stripe is being asked for this payment's intent at this moment. A mark of over two minutes is of a request that died:
+    # none takes so long.
+    method is_starting ($db) {
+        return $db->query( q{SELECT 1 FROM payments WHERE id = ? AND stripe_payment_intent_id IS NULL
+            AND (metadata->'starting'->>'at')::float8 > extract(epoch FROM clock_timestamp()) - 120}, $id )->rows ? 1 : 0;
+    }
+
+    # Whether this payment has an intent that is not known to be cancelled: it may be paid, now or later.
+    method has_open_intent {
+        return 0 unless defined $stripe_payment_intent_id;
+        return ( ( $metadata // {} )->{cancelled_intent_id} // '' ) eq $stripe_payment_intent_id ? 0 : 1;
+    }
+
     # Every failure before the request is dispatched carries this. Nothing
     # downstream of create_refund_async may use it.
     use constant REFUND_NOT_SENT => 'REFUND_NOT_SENT';

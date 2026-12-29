@@ -169,7 +169,7 @@ subtest 'non-admins cannot start offer publishing' => sub {
         $t->get_ok( '/offer-publishing' => $acme->{host} )->status_is( 403, "$role is refused the page" )
           ->content_unlike( qr/Acme wheel night/, 'and sees no offer' );
         $t->post_ok( '/offer-publishing' => $acme->{host} => form => {} )->status_is( 403, "$role is refused the start" )
-          ->content_unlike( qr/CSRF token validation failed/, 'by role, not for a missing token' );
+          ->element_exists_not( '[data-refusal="session"]', 'by role, not for a missing token' );
     }
     my $t = app_as();
     $t->get_ok( '/offer-publishing' => $acme->{host} )->status_is( 302, 'anonymous is sent to sign in' )

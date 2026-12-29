@@ -5,7 +5,9 @@
 % my $can_decide = ( ( stash('current_user') || {} )->{role} // '' ) eq 'admin';
 
 <div class="dashboard-section" id="pending-requests">
-    % if (!@queue) {
+    % if ( ( stash('not_loaded') // {} )->{'pending requests'} ) {
+        %= include 'admin-dashboard/_not_loaded'
+    % } elsif (!@queue) {
         <p class="form-help">Nothing is waiting for a decision.</p>
     % } else {
         <table class="admin-table">

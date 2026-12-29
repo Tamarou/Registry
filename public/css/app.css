@@ -1860,6 +1860,15 @@ footer {
   padding: var(--space-8) var(--space-6);
 }
 
+/* The ways on from a refusal, side by side where there is room */
+.error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-3);
+  margin-top: var(--space-6);
+}
+
 .error-reference {
   font-size: var(--font-size-sm);
   color: var(--color-text-muted);

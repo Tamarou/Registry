@@ -2,9 +2,14 @@
 %# ABOUTME: Payment still settling, or a paid booking refunded; a paid booking it makes goes straight on to done.
 % extends 'layouts/workflow';
 % title 'Your booking';
+% my $not_booked = stash('not_booked');
 %= include 'in-studio-booking/_errors'
 
-% unless (@{ stash('errors') // [] }) {
+% if ($not_booked && !@{ stash('errors') // [] }) {
+<section class="card">
+  <p><%= $not_booked %></p>
+</section>
+% } elsif (!$not_booked) {
 <section class="card">
   <p>We are confirming your payment. This page will show your booking once it is made.</p>
 </section>
@@ -16,8 +21,10 @@
 </form>
 % }
 
+% if ($not_booked) {
 <form method="POST" action="<%= url_for('workflow_start', workflow => 'in-studio-booking') %>">
   <div class="form-actions">
     <button type="submit" class="btn btn-secondary">Start a new booking</button>
   </div>
 </form>
+% }

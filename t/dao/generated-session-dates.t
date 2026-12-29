@@ -11,7 +11,7 @@ defer { done_testing };
 use DateTime;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
-use Test::Registry::Helpers qw( days_from_now own_run_right );
+use Test::Registry::Helpers qw( days_from_now join_tenant own_run_right );
 use Registry::DAO;
 use Registry::DAO::Location;
 use Registry::DAO::Project;
@@ -34,10 +34,13 @@ my $admin = Registry::DAO::User->create( $db, {
     username => 'clay_admin', name => 'Clay Admin',
     email => 'admin@clay.test', user_type => 'admin',
 } );
-my $teacher = Registry::DAO::User->create( $db, {
+# A member of the tenant, as an invited one is: an account, a membership and a copy here.
+my $teacher = Registry::DAO::User->create( $dao->db, {
     username => 'clay_teacher', name => 'Clay Teacher',
     email => 'clay@test.local', user_type => 'staff',
 } );
+join_tenant( $dao, $teacher, 'staff', 'date_range' );
+$dao->db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', 'date_range', $teacher->id );
 
 my $n = 0;
 sub location ($name) {
@@ -248,7 +251,7 @@ subtest 'a teacher who is not a user here is refused with the form shown again' 
         confirm_generation  => 1, generation_params => { start_date => $monday->ymd, duration_weeks => 1 },
         teacher_assignments => { $location->id => '00000000-0000-0000-0000-000000000000' },
     }, $run );
-    is_deeply $result->{errors}, ['Could not add the session for The Kiln'], 'the step stays and says which location';
+    is_deeply $result->{errors}, ['Choose a teacher from your staff and administrators'], 'the step stays and says whom to choose';
     ok $result->{data}{configured_locations}, 'with the form\'s data';
     is scalar Registry::DAO::Resource->sessions_of( $db, $project->id )->@*, 0, 'and nothing is made';
 };

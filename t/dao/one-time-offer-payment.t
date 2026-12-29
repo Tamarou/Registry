@@ -329,8 +329,12 @@ subtest 'a create that fails ambiguously is retried on the same payment and key,
     my $pay = sub ($r) { settle( pay_step($studio)->process( $studio->{db}, {}, $r ) ) };
 
     $answer = 'Premature connection close';    # the response is lost; Stripe may have made the intent
+    my @warned;
+    local $SIG{__WARN__} = sub { push @warned, @_ };
     my $first = $pay->($run);
-    like "@{ $first->{errors} // [] }", qr/Premature connection close/, 'the parent is told';
+    is_deeply $first->{errors}, ['Your payment could not be started just now. Nothing has been charged. Wait a moment, then press Pay again.'],
+        'the parent is told, in plain words';
+    like "@warned", qr/could not be started.*Premature connection close/, 'and the log why';
     is_deeply [ map { $_->{status} } @{ payments_of( $studio, $run ) } ], ['pending'], 'the payment is still pending';
 
     $answer = { id => "pi_otp_amb_$$", client_secret => 'secret', status => 'requires_payment_method' };
@@ -343,7 +347,21 @@ subtest 'a create that fails ambiguously is retried on the same payment and key,
 
     my $refused = owed_run($studio);
     $answer = 'Stripe invalid_request_error: Invalid currency: xyz. (parameter_invalid_string)';
-    $pay->($refused);
+    @warned = ();
+    unlike "@{ $pay->($refused)->{errors} }", qr/Stripe|currency|\.pm| line \d/, "Stripe's words are not shown";
+    like "@warned", qr/invalid_request_error/, 'but logged';
+
+    my $changed = owed_run($studio);
+    $answer = 'Stripe idempotency_error: Keys for idempotent requests can only be used with the same parameters.';
+    is_deeply $pay->($changed)->{errors}, ['Your payment could not be started, and pressing Pay again here will not help today. Nothing has been charged. Please start again from the beginning.'],
+        'a payment that Stripe will not take again for a day says so';
+    $answer = { id => "pi_otp_ret_$$", client_secret => 'secret', status => 'requires_payment_method' };
+    my $back = owed_run($studio);
+    $pay->($back);
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = sub (@) { Mojo::Promise->reject('Stripe api_error: Oops at /srv/lib/Stripe.pm line 9.') };
+    is_deeply settle( pay_step($studio)->process( $studio->{db}, { payment_intent_id => "pi_otp_ret_$$" }, $back ) )->{errors},
+        ['Your payment could not be checked just now. Wait a moment, then press Pay again: a payment that went through is not taken twice.'],
+        'nor is an answer that did not come, on the way back from Stripe';
     is_deeply [ map { $_->{status} } @{ payments_of( $studio, $refused ) } ], ['failed'],
         'a refusal Stripe states fails its payment';
 };

@@ -7,7 +7,7 @@ use lib qw(lib t/lib);
 use Test::More;
 use experimental 'keyword_any';
 use Test::Registry::DB;
-use Test::Registry::Helpers qw( own_run_right );
+use Test::Registry::Helpers qw( join_tenant own_run_right );
 use Test::Registry::Fixtures;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowStep;
@@ -189,6 +189,78 @@ subtest 'details step pre-populates form when editing' => sub {
     ok((grep { $_ eq 'America/New_York' } @{ $data->{time_zones} }), 'zone list offered');
 };
 
+# The role that somebody has in the tenant counts, as everywhere, and not the user_type of their account.
+subtest 'the contact step offers the staff and admins of the tenant, and takes those' => sub {
+    my $platform = $tdb->db;
+    my $step     = $workflow->get_step( $db, { slug => 'select-contact' } );
+    my $n        = 0;
+    my $person   = sub ( $type, $role, $is_here = 1 ) {
+        $n++;
+        my $user = Registry::DAO::User->create( $platform->db, { username => "contact_$n", name => "Contact $n", email => "contact_$n\@role.test", user_type => $type } );
+        join_tenant( $platform, $user, $role, 'loc_mgmt' ) if $role;
+        $platform->db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', 'loc_mgmt', $user->id ) if $is_here;
+        return $user;
+    };
+    my $nameless = $person->( parent => 'admin' );
+    $db->delete( 'user_profiles', { user_id => $nameless->id } );
+    my @cases = (
+        [ 'a parent elsewhere who is an admin here',           $person->( parent => 'admin' ), 1 ],
+        [ 'a parent elsewhere who is on the staff here',       $person->( parent => 'staff' ), 1 ],
+        [ 'an admin whose name is not known',                  $nameless,                      1 ],
+        [ 'an account of this tenant alone, on the staff',     $existing_user,                 1 ],
+        [ 'somebody of the staff elsewhere who is a parent here', $person->( staff => 'parent' ), 0 ],
+        [ 'somebody who is no longer on the staff',            $person->( staff => undef ),    0 ],
+        [ 'an operator, who acts for the tenant',              $person->( admin => undef, 0 ), 0 ],
+    );
+    for my $case (@cases) {
+        my ( $who, $user, $is_offered ) = @$case;
+        my $run = $workflow->new_run($db);
+        $run->update_data( $db, { location_pending => { name => 'Contact place ' . $user->username, address_info => {}, time_zone => 'America/New_York' } } );
+        my ($shown) = grep { $_->{id} eq $user->id } $step->prepare_template_data( $db, $run )->{candidates}->@*;
+        my $said = $step->process( $db, { contact_mode => 'existing', contact_id => $user->id }, $run );
+        is $shown ? 1 : 0, $is_offered, "$who: " . ( $is_offered ? 'offered' : 'not offered' );
+        is $said->{errors} ? 0 : 1, $is_offered, 'and the step takes whom the page offers';
+        ok length $shown->{name}, 'with something to call them' if $shown;
+    }
+};
+
+subtest 'a new contact whose address is known here is told what is true' => sub {
+    my $platform = $tdb->db;
+    my $step     = $workflow->get_step( $db, { slug => 'select-contact' } );
+    my $boss     = Registry::DAO::User->create( $platform->db, { username => 'told_boss', name => 'Told Boss', email => 'told_boss@role.test', user_type => 'admin' } );
+    my $member   = sub ( $name, $type, $role ) {
+        my $user = Registry::DAO::User->create( $platform->db, { username => "told_$name", name => "Told $name", email => "told_$name\@role.test", user_type => $type } );
+        join_tenant( $platform, $user, $role, 'loc_mgmt' ) if $role;
+        $platform->db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', 'loc_mgmt', $user->id );
+        return Registry::DAO::User->find( $db, { id => $user->id } );
+    };
+    my $told = sub ($user) {
+        my $run = $workflow->new_run($db);
+        $run->update_data( $db, { location_pending => { name => 'Told place', address_info => {}, time_zone => 'America/New_York' } } );
+        return $step->process( $db, { contact_mode => 'new', contact_name => 'Again', contact_email => uc $user->email }, $run )->{errors}[0];
+    };
+    my $on_people = sub ($user) { scalar grep { $_->id eq $user->id } Registry::DAO::User->people($db) };
+    my $cannot    = sub ($user) { uc( $user->email ) . ' belongs to an account here that is not on the staff, so it cannot be a new contact. ' };
+
+    my $works = $member->( works => 'staff', 'staff' );
+    like $told->($works), qr/already exists\. Pick them from the existing-contact list instead\./, 'one who is in the list';
+
+    # The role select of the People page is what takes somebody off the staff, and the page lists them no more.
+    my $left = $member->( left => 'staff', 'staff' );
+    $left->change_role( $db, 'parent', $boss->id );
+    ok !$on_people->($left), 'who left the staff is not on the People page';
+    is $told->($left), $cannot->($left) . 'Choose somebody from the list, or give another email address.', 'so they are not sent there';
+
+    my $odd = $member->( odd => 'staff', 'parent' );
+    ok $on_people->($odd), 'who began on a staff elsewhere is on it';
+    is $told->($odd), $cannot->($odd) . 'On the People page you can change their role to Staff. Then choose them from the list.', 'so they are';
+    $odd->change_role( $db, 'staff', $boss->id );
+    like $told->($odd), qr/Pick them from the existing-contact list/, 'and that is all it takes';
+
+    my $gone = $member->( gone => 'staff', undef );
+    is $told->($gone), $cannot->($gone) . 'Choose somebody from the list, or give another email address.', 'whom the page lists and cannot change is not sent there';
+};
+
 subtest 'contact step picks an existing user and creates the location' => sub {
     require_ok 'Registry::DAO::WorkflowSteps::LocationContact';
 
@@ -205,6 +277,15 @@ subtest 'contact step picks an existing user and creates the location' => sub {
             time_zone    => 'America/New_York',
         },
     });
+
+    # Only those whom the page offers are taken.
+    my $parent = Registry::DAO::User->create($db, { username => 'contact_parent', name => 'A Parent', email => 'contact_parent@test.local', user_type => 'parent' });
+    ok !( grep { $_->{id} eq $parent->id } $step->prepare_template_data($db, $run)->{candidates}->@* ), 'the page does not offer a parent';
+    for my $other ( $parent->id, '00000000-0000-0000-0000-000000000000', 'junk', '', [ ( $existing_user->id ) x 2 ] ) {
+        my $refused = $step->process($db, { contact_mode => 'existing', contact_id => $other }, $run);
+        is_deeply $refused->{errors}, ['Choose the contact person from the list, or add a new one'], 'anybody else is refused in words';
+        is( Registry::DAO::Location->find($db, { name => 'Studio A' }), undef, 'and no location is saved' );
+    }
 
     my $result = $step->process($db, {
         contact_mode => 'existing',

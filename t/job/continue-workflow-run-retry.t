@@ -177,7 +177,10 @@ subtest 'a failing alert keeps the step error, and a halt nobody can be told of 
     like $result, qr/Missing required field: name/, "the job fails with the step's own error";
     unlike $result, qr/cwrr_refuses_alerts/, 'not the alert\'s';
     is reload($run)->data->{__driver}{state}, 'halted', 'and the run is halted';
-    ok scalar( grep {/cwrr_refuses_alerts/} @logged ), 'the alert that failed is logged';
+    my $id_of_run = $run->id;
+    ok scalar( grep {/could not alert.*an error of the database/} @logged ), 'the alert that failed is logged, as what kind of error' or diag explain \@logged;
+    ok scalar( grep {/run $id_of_run stopped at step payment after 3 attempts: an error, .*at \S+\.pm line \d+/} @logged ), 'and the halt, with its step, run and place';
+    ok !grep( {/cwrr_refuses_alerts|Failing row|Missing required field/} @logged ), 'without the words of either, which could quote a person';
 
     # No active admin: nobody is told, so the halt is logged.
     @logged = ();

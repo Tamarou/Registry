@@ -111,7 +111,7 @@ subtest 'staff posting to an admin\'s run are refused and create nothing' => sub
         weekdays => 'saturday', start_time => '10:00', duration => 60,
         first_date => '2027-05-01', last_date => '2027-05-29',
     } )->status_is( 403, 'the POST is refused' );
-    $staff->content_unlike( qr/CSRF token validation failed/, 'for the role, not for a missing token' );
+    $staff->element_exists_not( '[data-refusal="session"]', 'for the role, not for a missing token' );
     is $events->(), $before, 'and no occurrence is created';
 };
 

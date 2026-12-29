@@ -71,7 +71,7 @@ class Registry::DAO::WorkflowSteps::CreateResource :isa(Registry::DAO::WorkflowS
             unless $finite || $f{resource_kind} eq 'unbounded';
         # Nine digits at most, so every accepted capacity fits the integer column.
         push @errors, 'Capacity must be a whole number of at least one'
-            if $finite && $f{capacity} !~ /\A[1-9][0-9]{0,8}\z/;
+            if $finite && !Registry::DAO::Resource->is_capacity( $f{capacity} );
 
         # Only a finite resource is an occurrence, and a session's day is
         # none. Unqualified, so another tenant's occurrence names nothing here.

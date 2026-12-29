@@ -46,7 +46,7 @@ class Registry::DAO::OAuthClient :isa(Registry::DAO::Object) {
         my $url = Mojo::URL->new($uri);
         return 0 if defined $url->userinfo || defined $url->fragment;
         my $port = $url->port;
-        return 0 if defined $port && ( $port < 1 || $port > 65535 );
+        return 0 if defined $port && ( $port !~ /\A[0-9]{1,5}\z/ || $port < 1 || $port > 65535 );
         my $host = _host_of($url) // return 0;
         return 1 if $url->protocol eq 'https';
         return $url->protocol eq 'http' && ( $host eq 'localhost' || $host eq '127.0.0.1' ) ? 1 : 0;

@@ -56,7 +56,7 @@
             <li>
               <strong><%= $session->{name} %></strong>
               <br><%= $session->{location} %>
-              <br><%= $session->{first_day} %> &ndash; <%= $session->{last_day} %>,
+              <br><%= $session->{first_day} %><% if ($session->{last_day} ne $session->{first_day}) { %> &ndash; <%= $session->{last_day} %><% } %>,
               <%= join ', ', @{ $session->{weekdays} } %> from <%= $session->{start} %>
 
               %# What a parent decides on. The price is the one anyone can get;

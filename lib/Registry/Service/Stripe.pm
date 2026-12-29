@@ -5,10 +5,12 @@ use 5.42.0;
 use Object::Pad;
 
 class Registry::Service::Stripe {
+    use Mojo::Promise;
     use Mojo::UserAgent;
     use Mojo::JSON qw(encode_json decode_json);
     use Digest::SHA qw(hmac_sha256_hex);
-    use Carp qw(croak);
+    use Carp qw(croak shortmess);
+    use Registry::Service::Stripe::Error;
 
     field $ua :reader = Mojo::UserAgent->new;
     field $api_key :param;
@@ -60,9 +62,30 @@ class Registry::Service::Stripe {
         );
     }
 
+    # The seconds between the tries of a request whose idempotency key is in use.
+    my @IN_USE_WAITS = ( 0.25, 0.5, 1, 2, 4 );
+
+    # Stripe refuses a request while another with the same idempotency key still
+    # runs, as when a button is pressed twice at once. It did nothing for the
+    # refused one, and soon answers it as it answered the first, so it is sent
+    # again, on a timer that keeps nobody else waiting.
+    method _request_async($method, $endpoint, $data = {}, $idempotency_key = undef, $on_platform = 0) {
+        my @waits = @IN_USE_WAITS;
+        my $send = sub { $self->_send_async( $method, $endpoint, $data, $idempotency_key, $on_platform ) };
+        return $send->() unless defined $idempotency_key;
+        my $try = sub {
+            my $again = __SUB__;
+            return $send->()->catch( sub ($error) {
+                die $error unless @waits && $error =~ /\(idempotency_key_in_use\)/;
+                return Mojo::Promise->timer( shift @waits )->then($again);
+            } );
+        };
+        return $try->();
+    }
+
     # $on_platform drops Stripe-Account, for objects only the platform's own
     # account holds.
-    method _request_async($method, $endpoint, $data = {}, $idempotency_key = undef, $on_platform = 0) {
+    method _send_async($method, $endpoint, $data, $idempotency_key, $on_platform) {
         my $url = "https://api.stripe.com/v1/$endpoint";
         my $headers = {
             'Authorization' => "Bearer $api_key",
@@ -95,20 +118,19 @@ class Registry::Service::Stripe {
             my $res = $tx->result;
             
             unless ($res->is_success) {
-                my $error_body = $res->body;
-                my $error_data;
-                
-                try {
-                    $error_data = decode_json($error_body);
-                } catch ($e) {
-                    croak "Stripe API Error: HTTP " . $res->code . " - " . ($error_body // 'Unknown error');
+                my $error_body = $res->body // '';
+                my %is = ( status => $res->code, request_id => $res->headers->header('Request-Id') );
+                my $said;
+                try { $said = decode_json($error_body)->{error} }
+                catch ($e) {
+                    die Registry::Service::Stripe::Error->new( %is, type => 'API Error',
+                        text => shortmess("Stripe API Error: HTTP $is{status} - $error_body") );
                 }
-                
-                my $error_msg = $error_data->{error}{message} // 'Unknown Stripe error';
-                my $error_type = $error_data->{error}{type} // 'api_error';
-                my $error_code = $error_data->{error}{code} // '';
-                
-                croak "Stripe $error_type: $error_msg" . ($error_code ? " ($error_code)" : '');
+
+                my $type = $said->{type} // 'api_error';
+                my $code = $said->{code} // '';
+                die Registry::Service::Stripe::Error->new( %is, type => $type, code => $code, param => $said->{param},
+                    text => shortmess( "Stripe $type: " . ( $said->{message} // 'Unknown Stripe error' ) . ( $code ? " ($code)" : '' ) ) );
             }
             
             return decode_json($res->body);
@@ -123,7 +145,9 @@ class Registry::Service::Stripe {
     # was only ever written by test fixtures (#439) -- and why the readiness
     # gate on publishing a priced session could never pass for anybody.
     method create_account_async($params) {
-        return $self->_request_async('POST', 'accounts', $params);
+        my %p  = %$params;
+        my $ik = delete $p{_idempotency_key};
+        return $self->_request_async('POST', 'accounts', \%p, $ik);
     }
 
     method retrieve_account_async($account_id) {

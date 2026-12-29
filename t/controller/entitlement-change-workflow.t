@@ -7,14 +7,7 @@ use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
 use Test::More;
-use Test::Registry::Mojo;
-use Test::Registry::DB;
-use Test::Registry::Change qw( paid_for );
-use Test::Registry::Fixtures;
-use Test::Registry::Helpers qw( authenticate_as import_all_workflows join_tenant );
-use Test::Registry::PricingProbe qw( give_tenant_terms );
-use Test::Registry::Offers qw( offer_terms );
-use Registry::DAO;
+use Test::Registry::ChangePages;
 use Registry::DAO::Entitlement;
 use Registry::DAO::FamilyMember;
 use Registry::DAO::Offer;
@@ -24,125 +17,8 @@ use Registry::DAO::Tenant;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowRun;
 use Registry::PriceOps::Hold;
-
-my $test_db = Test::Registry::DB->new;
-my $dao     = $test_db->db;
-my $db      = $dao->db;
-$ENV{DB_URL} = $test_db->uri;
-import_all_workflows($dao);
-
-# The platform tenant sells the class, so a change fee has an account and terms to be charged under.
-Test::Registry::Fixtures::platform_seller($db);
-$db->query( q{UPDATE registry.tenants SET stripe_charges_enabled = true, stripe_details_submitted = true
-               WHERE slug = 'registry'} );
-give_tenant_terms( $db, 'registry', { rate => '0.025' } );
-
-my $made = 0;
-
-sub member ( $role, $type = $role ) {
-    my $n    = ++$made;
-    my $user = Test::Registry::Fixtures::create_user( $dao, {
-        username => "ec_${role}_$n", name => "EC $role $n", email => "ec_${role}_$n\@change.test",
-        user_type => $type } );
-    join_tenant( $dao, $user, $role );
-    return $user;
-}
-
-my $teacher = member('staff');
-
-# A class whose occurrences start $hours from now, each with $capacity seats,
-# and a published offer version covering them with a 48-hour change window
-# costing $fee cents. Returns the version and the occurrences' resources.
-sub occurrences ( $fee, $capacity, @hours ) {
-    my $class = $db->insert( 'projects', { name => 'Class ' . ++$made, slug => "ec-class-$made" },
-        { returning => 'id' } )->hash->{id};
-    my @resources = map {
-        my $room = $db->insert( 'locations', { time_zone => 'America/New_York', name => 'Room ' . ++$made, slug => "ec-room-$made" },
-            { returning => 'id' } )->hash->{id};
-        my $event = $db->insert( 'events', {
-            project_id => $class, location_id => $room, teacher_id => $teacher->id,
-            time       => \"now() + interval '$_ hours'", duration => 90, status => 'published', capacity => $capacity,
-        }, { returning => 'id' } )->hash->{id};
-        Registry::DAO::Resource->for_occurrence( $db, $event );
-    } @hours;
-    my $version = Registry::DAO::Offer->create( $db, { name => 'Wheel class ' . $made } )
-        ->draft( $db, offer_terms( undef, class_project_id => $class, policies => {
-            refund => { kind => 'none' },
-            change => { kind => 'window', window_hours => 48, fee_cents => $fee, targets => 'same_offer' },
-            expiry => { kind => 'end_of_occurrence' } } ) )
-        ->publish($db);
-    return ( $version, @resources );
-}
-
-# $holder's entitlement under $version to $units seats of $resource.
-sub booking ( $version, $resource, $holder, $units = 1 ) {
-    my ( undef, $ends ) = $resource->occurrence_window($db);
-    return Registry::DAO::Entitlement->grant( $db, {
-        holder_user_id   => $holder->id,
-        paid_for( $db, 'registry', $holder->id, $units * $version->price_cents ),
-        offer_version_id => $version->id,
-        payment_plan_id  => 'pay',
-        starts_at        => '2020-01-01T00:00:00Z',
-        ends_at          => $ends,
-        resource_id      => $resource->id,
-        units            => $units,
-    } );
-}
-
-# A client with its own session, signed in as $user (none for anonymous).
-sub client ( $user = undef ) {
-    my $t = Test::Registry::Mojo->new('Registry');
-    authenticate_as( $t, $user ) if $user;
-    return $t;
-}
-
-# The run a step URL names.
-sub run_of ($url) {
-    my ($id) = ( $url // '' ) =~ m{/entitlement-change/([0-9a-f-]{36})/};
-    return $id && Registry::DAO::WorkflowRun->find( $db, { id => $id } );
-}
-
-sub form_of ($t) { $t->tx->res->dom->at('#workflow-content form') }
-
-# Submits the page's form with %fields and follows the redirect. Returns the next URL.
-sub submit ( $t, %fields ) {
-    my $form = form_of($t) or return fail 'the page has a form';
-    $t->post_ok( $form->attr('action') => form => \%fields )->status_is(302);
-    my $next = $t->tx->res->headers->location;
-    $t->get_ok($next)->status_is(200);
-    return $next;
-}
-
-# Chooses $to as the destination on the page's form, accepts what it costs on the next, then holds it
-# on the one after; returns the URL after.
-sub hold_at ( $t, $to ) {
-    submit( $t, target_occurrence_id => $to->id );
-    submit($t);
-    return submit($t);
-}
-
-sub holds_on ($resource) {
-    my $live = Registry::PriceOps::Hold->live_sql('holds');
-    $db->query( "SELECT count(*) FROM holds WHERE resource_id = ? AND $live", $resource->id )->array->[0];
-}
-
-sub runs () {
-    $db->query( q{SELECT count(*) FROM workflow_runs r JOIN workflows w ON w.id = r.workflow_id
-                   WHERE w.slug = 'entitlement-change'} )->array->[0];
-}
-
-sub payments_of ($run) {
-    $db->query( q{SELECT count(*) FROM payments WHERE metadata->>'workflow_run_id' = ?}, $run->id )->array->[0];
-}
-
-# $holder walks a change of $e to $to as far as the payment page. Returns the client and the run.
-sub to_payment ( $holder, $e, $to ) {
-    my $t = client($holder);
-    $t->get_ok( '/entitlement-change?entitlement_id=' . $e->id )->status_is(200);
-    my $url = hold_at( $t, $to );
-    like $url, qr{/pay\z}, 'the walk stops at the payment page';
-    return ( $t, run_of($url) );
-}
+use Test::Registry::Change qw( paid_for );
+use Test::Registry::Offers qw( offer_terms );
 
 subtest 'customer changes entitlement through workflow' => sub {
     my ( $version, $from, $to ) = occurrences( 0, 4, 72, 96 );

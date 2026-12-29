@@ -8,7 +8,9 @@ class Registry::Job::ContinueWorkflowRun {
     use Mojo::Promise;
     use Registry::DAO::Notification;
     use Registry::DAO::Tenant;
+    use Registry::DAO::UnfinishedChange;
     use Registry::DAO::WorkflowRun;
+    use Registry::Service::Stripe::Error;
 
     use Registry::MCP::Stops;
 
@@ -128,6 +130,7 @@ class Registry::Job::ContinueWorkflowRun {
             }
         }
         catch ($e) {
+            my $state = $db->dbh->state;
             die $e unless $step;
             # Written down on the run so a run nobody is waiting on is not
             # silently stuck; the last attempt marks it halted for an admin.
@@ -142,14 +145,17 @@ class Registry::Job::ContinueWorkflowRun {
                 ( $halted ? ( state => 'halted' ) : () ),
             } } );
             my $why = sprintf( 'Workflow run %s stopped at step %s after %d attempts: %s',
-                $run->id, $step->slug, $attempt, "$e" =~ s/\s+\z//r );
+                $run->id, $step->slug, $attempt, _kind( $e, $state ) );
             # A step may say more than that, and what to do. When it cannot, the plain words are sent.
             my $alert;
             if ( $halted && $step->can('stopped_alert') ) {
                 try { $alert = $step->stopped_alert( $db, $run ) }
-                catch ($alert_error) { $job->app->log->error("could not word the alert of run $run_id: $alert_error") }
+                catch ($alert_error) { $job->app->log->error( "could not word the alert of run $run_id: " . _kind($alert_error) ) }
             }
-            $alert //= { subject => 'A background task stopped: finish it by hand', message => $why };
+            $alert //= { subject => 'A background task stopped: finish it by hand', message => sprintf(
+                'Registry tried %d times to carry on with something a person began, at its step "%s", and gave up. %s%s Look at it and finish it by hand. '
+                . 'If you need help, give Registry support this number: %s.', $attempt, $step->slug, Registry::DAO::UnfinishedChange->why("$e"),
+                length( $run->data->{owed_payment_id} // '' ) ? ' It is about payment ' . $run->data->{owed_payment_id} . '.' : '', $run->id ) };
             # Nobody is waiting on the run, so its halt is put in front of
             # the tenant's admins rather than left on the run alone.
             if ( $halted && $alert_admins ) {
@@ -160,12 +166,12 @@ class Registry::Job::ContinueWorkflowRun {
                         $alert->{message}, { workflow_run_id => $run->id, step => $step->slug } );
                 }
                 catch ($alert_error) {
-                    $job->app->log->error("could not alert the admins of tenant $tenant ($alert_error): $why");
+                    $job->app->log->error( "could not alert the admins of tenant $tenant (" . _kind($alert_error) . "): $why" );
                     $told = -1;
                 }
                 $job->app->log->error("tenant $tenant has no active admin to tell: $why") unless $told;
             }
-            elsif ($halted) { $job->app->log->error($why) }
+            $job->app->log->error($why) if $halted;
             die $e;
         }
 
