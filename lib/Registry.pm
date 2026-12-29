@@ -507,6 +507,17 @@ class Registry :isa(Mojolicious) {
             }
         );
 
+        # Where a location is, for a page that shows it as text: <%= location_address $line, $place %>. $line is the whole
+        # address, which a screen shows. A page for the Claude connector gets the city and state of the hash $place alone,
+        # because a location may be somebody's home. Without them the answer is empty, and the location's name has to do.
+        # This is the one place that decides it. It leaves no mark, so a form around it can still be answered there.
+        $self->helper(
+            location_address => sub ( $c, $line, $place ) {
+                return $line // '' unless $c->stash('registry.for_connector');
+                return join ', ', grep { length } $place->@{qw( city state )};
+            }
+        );
+
         # The request tenant's brand (Registry::DAO::TenantBrand->brand), read once per request.
         # A host with no tenant row is the platform's, named as the sign-in mail names it.
         # A failed read is logged and falls back to the tenant's name (or the platform's),

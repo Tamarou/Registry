@@ -44,7 +44,8 @@ class Registry::Controller::Connector :isa(Registry::Controller) {
     #
     # $code and the templates find a request for that page and nothing else: with a stash and an empty session of its own,
     # and of the address, the form and the filters of the real request nothing. registry.for_connector in that stash
-    # makes every handle read only (the helper dao) and leaves out what is private (private_details). Nothing else sets it.
+    # makes every handle read only (the helper dao) and leaves out what is private (private_details, location_address).
+    # Nothing else sets it.
     method written ( $slug, $filters, $code ) {
         for my $name ( sort keys %$filters ) {
             croak "the filter $name is no text" if ref $filters->{$name} || !defined $filters->{$name};

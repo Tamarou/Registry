@@ -23,8 +23,8 @@
         <% for my $location (@$selected_locations) { %>
             <fieldset>
                 <legend><%= $location->{name} %></legend>
-                <% if ($location->{address}) { %>
-                    <p class="item-meta"><%= $location->{address} %></p>
+                <% if ( length( my $address = location_address( $location->{address}, $location ) ) ) { %>
+                    <p class="item-meta"><%= $address %></p>
                 <% } %>
 
                 <!-- Capacity Configuration -->

@@ -32,6 +32,9 @@ method process ($db, $form_data, $run) {
                 id => $location->id,
                 name => $location->name,
                 address => Registry::DAO::Location->address_line( $location->address_info ),
+                # What the page of a next step may show where the whole address may not be.
+                city => $location->address_city,
+                state => $location->address_state,
                 capacity => $location->capacity
             };
         }
