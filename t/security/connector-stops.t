@@ -231,7 +231,7 @@ my %ALLOWED = (
         'entitlement' => [ 2, "It reads the tenant's own allowance of bulk mail, and a comment names the workflow of decisions." ],
         'parent' => [ 1, 'A comment says who would find out that payments are blocked.' ],
         'Notification' => [ 2, 'Its rows are shown by recent_notifications.html.ep alone, which holds all of them in private_details.' ],
-        'AdminDashboard' => [ 11, 'It reads counts, programs, the waitlist and the requests: waitlist_management.html.ep and pending_requests.html.ep hold each entry in private_details.' ],
+        'AdminDashboard' => [ 10, 'It reads counts, programs, the waitlist and the requests: waitlist_management.html.ep and pending_requests.html.ep hold each entry in private_details.' ],
     },
     'Registry::DAO::WorkflowSteps::ClassBasics' => {
         'workflow_runs' => [ 1, 'It reads one id from its own run, so that a class is made once.' ],

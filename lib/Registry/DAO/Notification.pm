@@ -604,6 +604,15 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
     }
 
     # Get recent notifications for admin dashboard
+    # The types each filter of the dashboard shows, as LIKE patterns. Signup's are the
+    # platform's own waitlist, of people who want to become tenants.
+    my %TYPES_LIKE = (
+        attendance => ['attendance\_%'],
+        waitlist   => [ 'waitlist\_%', 'signup\_waitlist\_%', 'signup\_place\_%' ],
+        message    => ['message\_%'],
+    );
+
+    # The newest $limit notifications, of every type unless $type_filter is one of the above.
     sub get_recent_for_admin($class, $db, $limit, $type_filter) {
         my $sql = q{
             SELECT
@@ -620,19 +629,10 @@ class Registry::DAO::Notification :isa(Registry::DAO::Object) {
             LEFT JOIN user_profiles up ON n.user_id = up.user_id
         };
 
-        my @where_conditions;
         my @params;
-
-        if ($type_filter eq 'attendance') {
-            push @where_conditions, "n.type LIKE 'attendance%'";
-        } elsif ($type_filter eq 'waitlist') {
-            push @where_conditions, "n.type LIKE 'waitlist%'";
-        } elsif ($type_filter eq 'message') {
-            push @where_conditions, "n.type LIKE 'message%'";
-        }
-
-        if (@where_conditions) {
-            $sql .= ' WHERE ' . join(' AND ', @where_conditions);
+        if ( my $like = $TYPES_LIKE{$type_filter} ) {
+            $sql .= ' WHERE n.type::text LIKE ANY(?)';    # an enum has no LIKE of its own
+            push @params, $like;
         }
 
         $sql .= ' ORDER BY n.created_at DESC LIMIT ?';

@@ -84,9 +84,13 @@ class Registry::PriceOps::Hold :isa(Registry::DAO::Hold) {
         return $entitlement;
     }
 
-    # Gives the units back before the hold lapses; only a held hold can be.
+    # Gives the units back. One that is released already, or whose row is gone, has none to give; a converted one is refused.
     method release ($db) {
-        return $self->update( $db, { state => 'released' }, { id => $self->id, state => 'held' } );
+        $db = $db->db if $db isa Registry::DAO;
+        ( ref $self )->let_go( $db, $self->id );
+        my $now = ( ref $self )->find( $db, { id => $self->id }, 'id' ) // return $self;
+        croak sprintf 'hold %s is converted: its units are an entitlement\'s', $self->id if $now->state eq 'converted';
+        return $now;
     }
 }
 

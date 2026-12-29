@@ -33,7 +33,7 @@
     % }
   </ul>
 </section>
-% } elsif (!@{ stash('errors') // [] }) {
+% } else {
 <section class="card">
   <p>We are confirming your payment. This page will show your booking once it is made.</p>
 </section>
@@ -45,8 +45,10 @@
 </form>
 % }
 
+% if (@$booked || @$refunded) {
 <form method="POST" action="<%= url_for('workflow_start', workflow => 'session-checkout') %>">
   <div class="form-actions">
     <button type="submit" class="btn btn-secondary">Start a new checkout</button>
   </div>
 </form>
+% }

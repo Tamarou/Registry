@@ -70,7 +70,8 @@ my %SAYS = (
     no_admin   => 'You are not signed in as an admin of this site, so nothing was saved. Copy your text.',
     other      => 'Somebody else is signed in now, so nothing was saved. Copy your text.',
 );
-my $REFUSED = 'CSRF token validation failed';
+# The page that every other form gets (t/controller/session-ended-page.t), which shows nothing of what was sent.
+my $REFUSED = '[data-refusal="session"]';
 
 # The buttons of the editor that send no text, and what the page says to them.
 my @WORDS     = qw( put-back start-again use-shipped use-own );
@@ -191,11 +192,11 @@ subtest 'a button that sends no text says that nothing was changed' => sub {
     $t->reset_session;
     for my $do (@WORDS) {
         for my $headers ( {}, { Origin => 'null' }, { Origin => 'http://elsewhere.test' } ) {
-            send_form( $t, $form, do => $do, headers => $headers )->status_is( 403, "$do from elsewhere" )->content_is($REFUSED);
+            send_form( $t, $form, do => $do, headers => $headers )->status_is( 403, "$do from elsewhere" )->element_exists($REFUSED)->content_unlike(qr/$MARK/);
         }
-        send_form( $t, { %$form, action => $_ }, do => $do )->status_is( 403, "$do at $_" )->content_is($REFUSED) for qw( /page-editor /location-management );
+        send_form( $t, { %$form, action => $_ }, do => $do )->status_is( 403, "$do at $_" )->element_exists($REFUSED)->content_unlike(qr/$MARK/) for qw( /page-editor /location-management );
     }
-    send_form( $t, $form, do => $_ )->status_is( 403, 'no word of the editor' )->content_is($REFUSED) for undef, '', 'no-such', 'Put-back', "put-back\n";
+    send_form( $t, $form, do => $_ )->status_is( 403, 'no word of the editor' )->element_exists($REFUSED)->content_unlike(qr/$MARK/) for undef, '', 'no-such', 'Put-back', "put-back\n";
 };
 
 subtest 'an admin who is no admin any more' => sub {
@@ -279,7 +280,7 @@ subtest 'another site gets the plain refusal' => sub {
         'theirs, with a Referer of ours' => { Origin  => 'http://elsewhere.test', Referer => "$OWN/page-editor" },
     );
     for my $what ( sort keys %other ) {
-        send_form( $t, $form, headers => $other{$what} )->status_is( 403, $what )->content_is($REFUSED);
+        send_form( $t, $form, headers => $other{$what} )->status_is( 403, $what )->element_exists($REFUSED)->content_unlike(qr/$MARK/);
         is_deeply $t->tx->res->cookies, [], 'and no session begins';
     }
     shown_ok( send_form( $t, $form, headers => { Referer => "$OWN/page-editor?page=$FRONT" } ), 'signed_out' );
@@ -297,7 +298,7 @@ subtest 'the text comes back behind the proxy' => sub {
     $t->reset_session;
     my %proxied = ( 'X-Forwarded-Proto' => 'https' );
     shown_ok( send_form( $t, $form, headers => { %proxied, Origin => 'https://' . $audiences->tenant_host } ), 'signed_out' );
-    send_form( $t, $form, headers => { %proxied, Origin => $OWN } )->status_is( 403, 'http is another address' )->content_is($REFUSED);
+    send_form( $t, $form, headers => { %proxied, Origin => $OWN } )->status_is( 403, 'http is another address' )->element_exists($REFUSED)->content_unlike(qr/$MARK/);
 };
 
 subtest 'every other address refuses as before' => sub {
@@ -307,7 +308,7 @@ subtest 'every other address refuses as before' => sub {
         my $is = $who // 'signed out';
         for my $path (qw( /location-management /page-editor /page-editor/00000000-0000-4000-8000-000000000000/pages )) {
             my $form = { action => $path, fields => { do => 'no-such', source => $TEXT } };
-            send_form( $t, $form )->status_is( 403, "$path, $is, without a token" )->content_is($REFUSED);
+            send_form( $t, $form )->status_is( 403, "$path, $is, without a token" )->element_exists($REFUSED)->content_unlike(qr/$MARK/);
         }
         my $token = token($t);
         for my $path (qw( /page-editor /page-editor/00000000-0000-4000-8000-000000000000/pages )) {
@@ -321,11 +322,11 @@ subtest 'every other address refuses as before' => sub {
     # A save anywhere else, and one that sent no text.
     my $t = browser();
     for my $path (qw( /location-management /page-editor /page-editors/a/pages )) {
-        send_form( $t, { action => $path, fields => { do => 'save', source => $TEXT } } )->status_is( 403, "a save at $path" )->content_is($REFUSED);
+        send_form( $t, { action => $path, fields => { do => 'save', source => $TEXT } } )->status_is( 403, "a save at $path" )->element_exists($REFUSED)->content_unlike(qr/$MARK/);
     }
     my $save = { action => '/page-editor/a/pages', fields => { do => 'save' } };
-    send_form( $t, $save )->status_is( 403, 'a save without a text' )->content_is($REFUSED);
-    $t->put_ok( $save->{action} => { %HOST, Origin => $OWN } => form => { do => 'save', source => $TEXT } )->status_is( 403, 'a PUT' )->content_is($REFUSED);
+    send_form( $t, $save )->status_is( 403, 'a save without a text' )->element_exists($REFUSED)->content_unlike(qr/$MARK/);
+    $t->put_ok( $save->{action} => { %HOST, Origin => $OWN } => form => { do => 'save', source => $TEXT } )->status_is( 403, 'a PUT' )->element_exists($REFUSED)->content_unlike(qr/$MARK/);
 };
 
 # Sends these fields in this order, as a browser does, and returns the answer.
@@ -354,7 +355,7 @@ subtest 'a request that is cut says so' => sub {
         }
     }
     $form->{action} = '/location-management';
-    is send_encoded( browser(), $form, qw( source do ) )->body, $REFUSED, 'nowhere else';
+    ok +( grep { $_->dom->at($REFUSED) && $_->body !~ /$MARK/ } send_encoded( browser(), $form, qw( source do ) ) ), 'nowhere else';
     nothing_stored_ok();
 };
 

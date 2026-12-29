@@ -542,11 +542,11 @@ class Registry::DAO::WaitlistEntry :isa(Registry::DAO::Object) {
     # finish. Of nothing if the payment is gone.
     sub retire_stale_payment_p ( $class, $db, $run_id, $payment_id ) {
         my $payment = Registry::DAO::Payment->find( $db, { id => $payment_id } ) or return Mojo::Promise->resolve;
-        my $cancel = sub { $db->query( q{UPDATE payments SET status = 'cancelled' WHERE id = ? AND status = 'pending'}, $payment->id ); 0 };
+        my $cancel = sub { $db->query( q{UPDATE payments SET status = 'cancelled' WHERE id = ? AND status IN ('pending', 'failed')}, $payment->id ); 0 };
         return Mojo::Promise->resolve( $cancel->() ) unless defined $payment->stripe_payment_intent_id;
         my $run  = Registry::DAO::WorkflowRun->find( $db, { id => $run_id } );
         my $step = $run->workflow($db)->get_step( $db, { slug => 'payment' } );
-        return $step->_retire_intent( $db, $run, $payment, 1 )->then(
+        return $step->_retire_intent( $db, $run, $payment )->then(
             sub ($paid) { $paid ? ( 1, $paid, $run ) : $cancel->() },
             sub ($why)  { ( 1, 0, $run ) },
         );

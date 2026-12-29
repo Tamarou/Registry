@@ -163,7 +163,7 @@ sub refused_both_ways ( $t, $status, $who ) {
     # the guard's, not the CSRF check's.
     $t->post_ok( '/platform/settings/inert_tenant_days', form => { value => '7' } )
       ->status_is( $status, "$who is refused the change" )
-      ->content_unlike( qr/CSRF token validation failed/, 'by the guard rather than the CSRF check' );
+      ->element_exists_not( '[data-refusal="session"]', 'by the guard rather than the CSRF check' );
 
     is Registry::DAO::PlatformSetting->get( $db, 'inert_tenant_days' ), '60',
         'the stored value is unchanged';
@@ -240,7 +240,7 @@ subtest 'a settings change without the csrf token is refused' => sub {
     # one.
     $t->post_ok( '/platform/settings/inert_tenant_days',
         form => { value => '7', csrf_token => '' } )
-      ->status_is(403)->content_like( qr/CSRF/, 'by the CSRF check' );
+      ->status_is(403)->element_exists( '[data-refusal="session"]', 'by the CSRF check' );
 
     is Registry::DAO::PlatformSetting->get( $db, 'inert_tenant_days' ), '60',
         'the stored value is unchanged';

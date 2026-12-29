@@ -60,14 +60,14 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
             my $session = Registry::DAO::Resource->locked( $db, $line->{resource_id} );
             # A session that started while the parent paid is not booked (ruling 7a).
             unless ( $session->on_sale($db) ) {
-                $db->query( q{UPDATE holds SET state = 'released' WHERE id = ? AND state = 'held'}, $line->{hold_id} );
+                Registry::PriceOps::Hold->let_go( $db, $line->{hold_id} );
                 $lost{$key} = 'started';
                 next;
             }
             my $held = $db->query( "SELECT $live FROM holds WHERE id = ? AND workflow_run_id = ? AND resource_id = ?",
                 $line->{hold_id}, $run->id, $line->{resource_id} )->array;
             if ( $held && $held->[0] ) { $hold{$key} = $line->{hold_id}; next }
-            $db->query( q{UPDATE holds SET state = 'released' WHERE id = ? AND state = 'held'}, $line->{hold_id} );
+            Registry::PriceOps::Hold->let_go( $db, $line->{hold_id} );
             # Room as the cart reads it: the seat a queue is owed is not taken for a lapsed hold.
             my ( $again, $err );
             if ( Registry::DAO::WorkflowSteps::SessionCart->room( $db, $session, $run->data, $run->id ) >= 1 ) {
@@ -128,7 +128,7 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
         for my $line (@lines) {
             my $key = _key($line);
             if ( $lost{$key} ) {
-                $db->query( q{UPDATE holds SET state = 'released' WHERE id = ? AND state = 'held'}, $hold{$key} )
+                Registry::PriceOps::Hold->let_go( $db, $hold{$key} )
                     if $hold{$key};
                 push @refunds, {
                     $line->%{qw( family_member_id resource_id )},

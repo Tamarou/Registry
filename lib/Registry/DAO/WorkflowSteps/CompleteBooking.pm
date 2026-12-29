@@ -31,9 +31,9 @@ class Registry::DAO::WorkflowSteps::CompleteBooking :isa(Registry::DAO::Workflow
             ->expand->hash->{data} // {};
         my $booking = $data->{booking_hold};
         my $hold_id = ref $booking eq 'HASH' ? $booking->{hold_id} : undef;
-        my $hold    = defined $hold_id && !ref $hold_id && $hold_id =~ $UUID
-            && Registry::PriceOps::Hold->find( $db, { id => $hold_id, workflow_run_id => $run->id }, 'id' );
-        return _stay('Choose the seats to book') unless $hold;
+        return _stay('Choose the seats to book') unless defined $hold_id && !ref $hold_id && $hold_id =~ $UUID;
+        my $hold = Registry::PriceOps::Hold->of_run( $db, $hold_id, $run->id,
+            { resource_id => $booking->{occurrence_id}, units => $booking->{seats} } );
         return {} if $hold->state eq 'converted';
         # Decided once: the booking was not made and its payment is refunded.
         if ( ref $data->{booking_refund} eq 'HASH' ) {
@@ -43,6 +43,7 @@ class Registry::DAO::WorkflowSteps::CompleteBooking :isa(Registry::DAO::Workflow
 
         my $payment = $self->_paid( $db, $run, $data );
         return _stay('This booking has not been paid for yet') unless $payment;
+        return {} if Registry::DAO::Entitlement->created_by_payment( $db, $payment->id );
         # Stamped on the booking at insert (ADR 005, ruling 12); HoldSeats holds nothing without it.
         my $terms = $data->{agreed_terms_version};
         return _stay('Agree to the terms of service to book.') unless defined $terms && !ref $terms && length $terms;
@@ -102,8 +103,7 @@ class Registry::DAO::WorkflowSteps::CompleteBooking :isa(Registry::DAO::Workflow
     # which governs the booker's cancellations, not this race (ruling 7a).
     # Decided once, under the run's lock; the booker and staff are told then.
     method _refuse ( $db, $tx, $run, $payment, $hold, $reason ) {
-        # Already released when its seats were found not to fit.
-        $db->query( q{UPDATE holds SET state = 'released' WHERE id = ? AND state = 'held'}, $hold->id );
+        $hold->release($db);
         my $refund = {
             payment_id      => $payment->id,
             amount_cents    => $payment->amount_cents,
@@ -136,6 +136,14 @@ class Registry::DAO::WorkflowSteps::CompleteBooking :isa(Registry::DAO::Workflow
             $meta );
     }
 
+    # Why the paid booking was not made, and that its payment comes back, in the booker's words.
+    sub _told ($refund) {
+        my $why = $WHY{ $refund->{reason} // 'full' } // $WHY{full};
+        return sprintf 'Your payment went through after %s, so you are not booked. '
+            . 'Your payment of $%.2f is being refunded in full.',
+            $why->[0] =~ s/\Athe class has/the class had/r, $refund->{amount_cents} / 100;
+    }
+
     # Refunds a paid booking that was not made, in full, under a key for the
     # run, so the driver's retries and the person's return ask Stripe once.
     # The platform's fee is kept, as on every refund (ADR 003). A failure is
@@ -143,10 +151,7 @@ class Registry::DAO::WorkflowSteps::CompleteBooking :isa(Registry::DAO::Workflow
     # attempt puts the run before the admins.
     method _refund ( $db, $run, $refund ) {
         my $payment = Registry::DAO::Payment->find( $db, { id => $refund->{payment_id} } );
-        my $why  = $WHY{ $refund->{reason} // 'full' } // $WHY{full};
-        my $told = sprintf 'Your payment went through after %s, so you are not booked. '
-            . 'Your payment of $%.2f is being refunded in full.',
-            $why->[0] =~ s/\Athe class has/the class had/r, $refund->{amount_cents} / 100;
+        my $told = _told($refund);
         # From a resolved promise, so a guard's die is a rejection handled below.
         return Mojo::Promise->resolve->then( sub {
             $payment->refund_async( $db, { $refund->%{qw( amount_cents idempotency_key )} } );
@@ -171,9 +176,11 @@ class Registry::DAO::WorkflowSteps::CompleteBooking :isa(Registry::DAO::Workflow
     }
 
     # The booking this run made, as its pages show it: the offer, how many,
-    # the seats, the class's local start and the policies it was sold under.
+    # the seats, the class's local start and the policies it was sold under. For one that could not be made, why.
     method prepare_template_data ( $db, $run, $params = {} ) {
         $db = $db->db if $db isa Registry::DAO;
+        my $refund = $run->data->{booking_refund};
+        return { not_booked => _told($refund) } if ref $refund eq 'HASH';
         my $id = $run->data->{owed_payment_id};
         my ($e) = defined $id && !ref $id && $id =~ $UUID
             ? Registry::DAO::Entitlement->created_by_payment( $db, $id ) : ();

@@ -240,7 +240,7 @@ sub b3_rows ($run) {
 {
     local $ENV{STRIPE_SECRET_KEY} = 'sk_test_b3fake';
 
-    subtest 'B3-AC1: double submit yields one payment row, identical idempotency key' => sub {
+    subtest 'B3-AC1: double submit yields one payment row and one intent' => sub {
         my ( $run, $step ) = make_b3_cart();
 
         my @captured_keys;
@@ -251,22 +251,23 @@ sub b3_rows ($run) {
                 return Mojo::Promise->resolve(
                     { id => 'pi_b3_ac1', client_secret => 'cs_b3_ac1' });
             };
+            local *Registry::Service::Stripe::retrieve_payment_intent_async = sub ($s, $id) {
+                return Mojo::Promise->resolve({ id => $id, status => 'requires_payment_method', client_secret => 'cs_b3_ac1' });
+            };
 
             settle($run->process($db, $step, {}));
             my $first_payment_id = b3_payment_id($run);
             ok $first_payment_id, 'owed_payment_id set after first submit';
 
-            settle($run->process($db, $step, {}));
+            is settle($run->process($db, $step, {}))->{template_data}{step_data}{client_secret}, 'cs_b3_ac1',
+                'the second submit gets the same card form';
             is b3_payment_id($run), $first_payment_id,
                 'owed_payment_id unchanged after second submit (same row reused)';
         }
 
         is b3_rows($run), 1,
             'AC1: exactly one payment row for this workflow run after double submit';
-        is scalar @captured_keys, 2,
-            'create_payment_intent called once per submit';
-        is $captured_keys[0], $captured_keys[1],
-            'AC1: both calls sent identical idempotency key';
+        is scalar @captured_keys, 1, 'AC1: and one intent';
     };
 
     subtest 'B3-AC2: a declined card is retried as a new charge under a new key' => sub {
@@ -296,6 +297,9 @@ sub b3_rows ($run) {
         is Registry::DAO::Payment->find( $db, { id => $declined } )->status, 'failed',
             'the declined charge is recorded as failed';
 
+        local *Registry::Service::Stripe::retrieve_payment_intent_async = sub ($s, $id) {
+            return Mojo::Promise->resolve({ id => $id, status => 'requires_payment_method', client_secret => 'cs_b3_ac2' });
+        };
         my @cancelled;
         local *Registry::Service::Stripe::cancel_payment_intent_async = sub ($s, $id, $p = {}) {
             push @cancelled, $id;
@@ -350,7 +354,16 @@ sub b3_rows ($run) {
         $owed->{lines}[0]{family_member_id} = '00000000-0000-4000-8000-000000000001';
         $run->update_data($db, { owed_payment => $owed });
 
+        local *Registry::Service::Stripe::retrieve_payment_intent_async = sub ($s, $id) {
+            return Mojo::Promise->resolve({ id => $id, status => 'requires_payment_method', client_secret => 'cs_m4' });
+        };
+        my @cancelled;
+        local *Registry::Service::Stripe::cancel_payment_intent_async = sub ($s, $id, $p = {}) {
+            push @cancelled, $id;
+            return Mojo::Promise->resolve({ id => $id, status => 'canceled' });
+        };
         my $out = settle($run->process($db, $step, {}));
+        is_deeply \@cancelled, ['pi_m4_1'], 'the started charge is cancelled';
         is_deeply $out->{errors}, ['What is owed changed after this payment was started.'], 'refused';
         is scalar @keys, 1, 'no intent is made for the changed cart';
         is b3_rows($run), 1, 'and no second row';
@@ -400,6 +413,7 @@ sub b3_rows ($run) {
 
         # Attacker replays a succeeded intent that belongs to a DIFFERENT payment.
         local *Registry::Service::Stripe::retrieve_payment_intent_async = sub ($s, $intent_id) {
+            return Mojo::Promise->resolve({ id => $intent_id, status => 'requires_payment_method' }) if $intent_id eq 'pi_own_mine';
             return Mojo::Promise->resolve({
                 id       => 'pi_foreign',
                 status   => 'succeeded',
