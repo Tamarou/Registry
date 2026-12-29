@@ -14,6 +14,7 @@ use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Fork qw( forget_inherited_handles reap );
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows join_tenant own_run_right );
+use Test::Registry::LateOpenStep;
 use Test::Registry::Metering qw( events_for );
 use Test::Registry::Mojo;
 use Test::Registry::SoloVersion qw( accept_solo );
@@ -563,6 +564,21 @@ subtest 'a step that dies is told in a fixed sentence' => sub {
     unlike $m->tx->res->body, $secret, 'and nothing of the error';
     $db->query('ALTER TABLE sacp.out_of_reach RENAME TO locations');
     ok !given( admin => 'run_status', { run => $run } )->{errors}, 'afterwards it is told as ever';
+};
+
+subtest 'a first step that settles later is waited for' => sub {
+    my $start = sub ($does) {
+        return Test::Registry::LateOpenStep::with_late_step( $db, 'location-management', 'list-or-create', $does,
+            sub { return given( admin => 'start_run', { workflow => 'location-management' } ) } );
+    };
+    my ($told) = $start->( sub (@) { return { next_step => 'location-details' } } );
+    is_deeply [ @$told{qw( outcome step state )} ], [ 'waiting', 'location-details', 1 ], 'the answer is of where the run stands afterwards';
+
+    @logged = ();
+    ($told) = $start->( sub (@) { die "the kiln of Zoe is cold\n" } );
+    is_deeply $told->{errors}, [$DIED], 'one that dies later is told in the same sentence';
+    unlike encode_json($told), qr/kiln|Zoe/, 'and nothing of the error';
+    like join( "\n", @logged ), qr/^error: mcp start_run: the first step of run $told->{run} of location-management: the kiln of Zoe is cold/m, 'which the log has';
 };
 
 subtest 'a run that was started is never an error' => sub {
