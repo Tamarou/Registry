@@ -76,7 +76,7 @@ my sub safe_ok ( $t, $what ) {
 my sub page_ok ( $t, $what, $why ) {
     $t->content_type_like(qr{\Atext/html})->text_is( 'main h1' => 'Nothing was saved' )->element_exists('[data-brand]');
     like words($t), $why, "$what: it says why";
-    like words($t), qr/If you typed something, press Back to see it, and copy what you want to keep\./, "$what: and how to get the text back";
+    like words($t), qr/If you typed something, your browser may still have it: press Back to look, and copy what you want to keep\./, "$what: and how to get the text back";
     safe_ok( $t, $what );
     return;
 }
