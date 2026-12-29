@@ -51,6 +51,14 @@ method process ($db, $form_data, $run) {
                 data => $self->prepare_data($db, $run)
             };
         }
+        my %is_here = map { $_->{id} => 1 } @{ $data->{configured_locations} // [] };
+        if ( grep { length $teacher_assignments->{$_} && !$is_here{$_} } keys %$teacher_assignments ) {
+            return {
+                next_step => $self->id,
+                errors => ['A teacher is chosen for a location that is not in this assignment. Choose the teachers again.'],
+                data => $self->prepare_data($db, $run)
+            };
+        }
 
         # A tenant of one need not pick: the teacher select may be left at "Me",
         # or not render with no staff or admin among the tenant's users.
