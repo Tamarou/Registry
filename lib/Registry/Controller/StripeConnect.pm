@@ -67,14 +67,16 @@ class Registry::Controller::StripeConnect :isa(Registry::Controller) {
             type                     => ACCOUNT_TYPE,
             'business_profile[name]' => $tenant->name,
             'metadata[tenant_slug]'  => $tenant->slug,
+            # Two presses at once get one account. Of the hour, because Stripe answers a key as it
+            # did first for a day, also with an error that has been put right since.
+            _idempotency_key         => 'connect-account:' . $tenant->id . ':' . int( time / 3600 ),
         })->then( sub ($account) {
             # Persisted before the redirect, deliberately. The account exists at
             # Stripe the moment that call returns; losing the id here would
             # orphan it and mint a second one on the next attempt, and the
             # webhook that mirrors capabilities matches tenants by this column.
-            my $updated = $tenant->update( $db,
-                { stripe_connect_account_id => $account->{id} } );
-            return $self->_redirect_to_onboarding( $updated, $account->{id} );
+            my $updated = $tenant->claim_connect_account( $db, $account->{id} );
+            return $self->_redirect_to_onboarding( $updated, $updated->stripe_connect_account_id );
         })->catch( sub ($error) {
             $self->log->error("Stripe Connect account creation failed for "
                 . $tenant->slug . ": $error");

@@ -69,6 +69,8 @@ sub _answer ( $daemon, $seconds ) {
             my $body = $path eq 'payment_intents' ? { id => "pi_fake_$n", client_secret => "pi_fake_${n}_secret", status => 'requires_payment_method' }
                 : $path eq 'customers'                           ? { id => "cus_fake_$n" }
                 : $path =~ m{\Apayment_intents/(\w+)/cancel\z} ? { id => $1, status => 'canceled' }
+                : $path eq 'accounts'                            ? { id => "acct_fake_$n" }
+                : $path eq 'account_links'                       ? { id => "link_$n", url => 'https://connect.stripe.com/setup/fake' }
                 :                                                  { id => "obj_fake_$n" };
             push @made, { path => $path, id => $body->{id}, %{ $tx->req->body_params->to_hash } };
             $slot->{body} = $body;

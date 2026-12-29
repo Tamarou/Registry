@@ -145,7 +145,9 @@ class Registry::Service::Stripe {
     # was only ever written by test fixtures (#439) -- and why the readiness
     # gate on publishing a priced session could never pass for anybody.
     method create_account_async($params) {
-        return $self->_request_async('POST', 'accounts', $params);
+        my %p  = %$params;
+        my $ik = delete $p{_idempotency_key};
+        return $self->_request_async('POST', 'accounts', \%p, $ik);
     }
 
     method retrieve_account_async($account_id) {
