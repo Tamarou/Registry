@@ -33,8 +33,7 @@
         </section>
     % }
 
-    %# Workflows#index, #get_workflow_run_step and #_render_step_result all
-    %# stash this. A single-step workflow is left alone: there is no progress
+    %# Registry::WorkflowScreen gives this to the page of every step. A single-step workflow is left alone: there is no progress
     %# to show through one step, and its first step is a landing page.
     % my $progress_steps = stash('workflow_progress');
     % if ($progress_steps && ($progress_steps->{total_steps} // 0) > 1) {

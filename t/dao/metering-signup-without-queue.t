@@ -38,7 +38,7 @@ sub signup ($slug) {
         admin_email => "${slug}_admin\@test.example", admin_username => "${slug}_admin", admin_user_type => 'admin',
         profile => { name => "Studio $slug", slug => $slug },
     } } );
-    return $run->process( $db, $step, { offer_version => solo_current_id($db) } );
+    return $run->process( $db, $step, { terms_accepted => 1, offer_version => solo_current_id($db) } );
 }
 sub committed ($slug) { $db->query( q{SELECT 1 FROM registry.tenants WHERE slug = ?}, $slug )->rows }
 

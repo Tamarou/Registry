@@ -38,7 +38,7 @@ $db->query( q{UPDATE resources SET limits = jsonb_set(limits, '{0,units}', '1000
 my sub sign_up ( $slug, %data ) {
     my $run = Registry::DAO::WorkflowRun->create( $db, { workflow_id => $signup->id, data => {
         name => $slug, subdomain => $slug, selected_offer_version => $offer->{id}, %data } } );
-    return $review->process( $db, {}, $run );
+    return $review->process( $db, { terms_accepted => 1 }, $run );
 }
 
 # Who belongs to the tenant: [ username, email, role ], the primary admin first.
@@ -125,7 +125,7 @@ subtest 'nobody is looked for before what was typed is found right' => sub {
     my $before = count_users();
     for my $email ( '', '  ' ) {
         my $result = sign_up( 'emptyhouse', admin_name => 'Ada', admin_email => $email, admin_username => 'ada' );
-        is_deeply $result->{errors}, ['Give an email address for the administrator.'], "'$email' is no address";
+        is_deeply $result->{errors}, ['Missing required information: Contact email, Admin email'], "'$email' is no address";
         $result = sign_up( 'emptyhouse', admin_name => 'Ada', admin_email => 'ada@one.example', team_members => [ { name => 'Tim', email => $email } ] );
         is_deeply $result->{errors}, ['Give an email address for Tim.'], 'nor for a member';
     }
@@ -167,7 +167,7 @@ subtest 'the role is the one chosen at signup, not that of the account elsewhere
 };
 
 subtest 'every new tenant has an admin' => sub {
-    is sign_up( 'listhouse', users => [ { name => 'Lee', email => 'lee@one.example', username => 'lee', user_type => 'staff' } ] )->{next_step}, 'complete';
+    is sign_up( 'listhouse', admin_name => 'Lee', admin_email => 'lee@one.example', admin_username => 'lee', admin_user_type => 'staff' )->{next_step}, 'complete';
     my $parent = make( 'solo_parent', 'solo@one.example', user_type => 'parent' );
     Registry::DAO::Tenant->provision( $db, { name => 'Direct', slug => 'directhouse', users => [$parent] } );
     is members($_)->[0][2], 'admin', $_ for qw( listhouse directhouse );

@@ -1351,23 +1351,23 @@ typed, and every value, is escaped.
 | `run` | The workflow run. The forms then carry [the note](#the-note) |
 | `refused` | Only for [a refused form](#a-refused-form) |
 
-`Registry::Controller::Workflows` gives all of these. Any other controller must
+`Registry::WorkflowScreen` gives all of these for the page of a step. Any other caller must
 pass `action` itself, and `step_data` if the contract's `data` reads it.
 
 **What a step's data can do to a page.** The step's `prepare_template_data`
-returns a hash. The controller gives it to a page in one of two ways:
+returns a hash. `Registry::WorkflowScreen` gives it to a page in one of two ways:
 
 - **A page of the theme** gets all of it under one key, `step_data`. Only the
   contract's `data` and the platform web components read it. Nothing in it becomes
   a variable or a setting of the page.
 - **An `.ep` page** gets each entry as a variable of its own, and nothing more.
-  `_as_variables` leaves out an entry whose name is no name for a variable, one
-  whose name the renderer or the controller keeps for itself, such as `layout`,
+  `Registry::WorkflowScreen` leaves out an entry whose name is no name for a variable, one
+  whose name the renderer or the screen keeps for itself, such as `layout`,
   `action` or `current_user`, and one whose name is in the stash already.
 
-For both, `_page_data` first takes out `_not_found`, `_section`, `resume_run_ids`
-and `status` if the run's own data has an entry of that name. Those names direct
-the controller, so only the step may give them.
+For both, `Registry::WorkflowRunner->page_data` first takes out `_not_found`,
+`_section`, `resume_run_ids` and `status` if the run's own data has an entry of
+that name. Those names direct the controller, so only the step may give them.
 
 **The heading is shown once.** The first `#` heading that is not inside a list or
 a quotation is the page's title.
@@ -1686,8 +1686,8 @@ it needs no run and stores nothing. The frame is hidden until the button is pres
   frame says to wait. `Registry::Middleware::RateLimit` counts them, and the controller
   asks it before it reads or writes anything. The text itself is read elsewhere, one of
   each tenant at a time. Saves and pages put back have a limit of 20 in a minute,
-  whatever comes of them. A step says so with `most_in_a_minute`, and `Registry::Controller::Workflows`
-  asks the limiter.
+  whatever comes of them. A step says so with `most_in_a_minute`, and `Registry::WorkflowRunner`
+  asks the limiter, whoever submits the form.
 
 **Two answers have headers of their own.** `registry.frame` in the stash says which:
 
@@ -1756,8 +1756,9 @@ field called `_page_note`.
 The note is signed with the application's secret. A person can read it, but a
 changed note counts as none.
 
-Before the step runs, `_note_sent` opens the note. It must be for this run and for
-a form of this page. Then `_add_unshown` looks at each field of the contract:
+Before the step runs, `note_sent` of `Registry::WorkflowRunner` opens the note.
+It must be for this run and for a form of this page. Then `add_unshown` looks at
+each field of the contract:
 
 | The field | What the step gets |
 |---|---|
@@ -1770,12 +1771,12 @@ so for a form that was loaded before its page was converted.
 
 ### Names that a field cannot have
 
-`_apply_server_owned_data` in `lib/Registry/Controller/Workflows.pm` drops some
-names from what a form sent and from what the note filled in. They belong to the
-server. Some say who is asking or what is owed, such as `user`, `tenant` and
-`subscription`. Others are what a step returns to say what happens next, such as
-`redirect`, `stay`, `next_step`, `errors`, `field_errors` and `template_data`. The
-whole list is in that method.
+`server_owned` in `lib/Registry/WorkflowRunner.pm` drops some names from what a
+form sent and from what the note filled in. They belong to the server. Some say
+who is asking or what is owed, such as `user`, `tenant` and `subscription`.
+Others are what a step returns to say what happens next, such as `redirect`,
+`stay`, `next_step`, `errors`, `field_errors` and `template_data`. The whole list
+is in that method.
 
 **A field in a contract may not have one of those names.** Nothing warns you: the
 field is shown, and its answer never reaches the step.
@@ -1958,10 +1959,6 @@ To convert an old one:
    - Back or a reload can send [a refused form](#a-refused-form) again. A step
      that charges or books needs its own decision first.
    - A page called `index` cannot be converted yet.
-   - For any step called `review`, the workflow controller refuses the form itself,
-     before the step runs, when the terms are not accepted or an answer about the
-     organization is missing. It redirects, so what was typed is lost. Change that
-     before you convert such a page.
    - `t/security/page-authority-declared.t` wants an `.ep` file for each name in
      `%Registry::Guard::PAGE_AUTHORITY`. Change that test's rule first for such a
      page.
@@ -1985,10 +1982,11 @@ To convert an old one:
    - Compare the names of its fields with [those a field cannot
      have](#names-that-a-field-cannot-have). A name with brackets needs a platform
      web component or a new name.
-5. **Prepare the controller,** if it is not `Registry::Controller::Workflows`. It
-   passes `action`, and `step_data` if the contract needs it. Only the workflow
-   controller answers a refused form with what was typed, so another one needs
-   that written.
+5. **Prepare the controller,** if it is not `Registry::Controller::Workflows`, whose
+   pages get what `Registry::WorkflowScreen` gives and whose forms go through
+   `Registry::WorkflowRunner`. Another one passes `action`, and `step_data` if the
+   contract needs it. Only the runner keeps what was typed in a refused form, so
+   another controller needs that written.
 6. **Write the page** in `themes/1/pages/<workflow>/<step>.md`, and
    [the platform web components](#writing-a-platform-web-component) that it needs.
    Add each to the table under [The ones there are](#the-ones-there-are). In their HTML:

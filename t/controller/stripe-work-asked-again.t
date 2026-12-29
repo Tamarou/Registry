@@ -709,11 +709,12 @@ subtest 'the page says what is left of two refunds' => sub {
 my $HAND = qr/a refund of \$30\.00 \(\d{4}-\d\d-\d\d, re_hand_\d+\)/;
 
 subtest 'Try again does not pay a refund that an admin made already' => sub {
-    for my $case ( 'Stripe shows it', 'Stripe reported it, and cannot be asked' ) {
+    for my $case ( 'Stripe shows it', 'Stripe shows it, and waits for the customer', 'Stripe reported it, and cannot be asked' ) {
         my $c = paid_booking();
         my ( undef, $run ) = halted_change($c);
         my $refund = refunded_in_stripe($run);
         my $asked  = @refunds;
+        $refund->{status} = 'requires_action' if $case =~ /waits/;
         if ( $case =~ /reported/ ) { reported($refund); $STRIPE = 'down' }
         my $t = opened($run);
         press( $t, 'again' )->status_is(200)->content_like( $HAND, "$case: the page names it" )

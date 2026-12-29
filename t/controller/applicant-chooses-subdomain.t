@@ -9,7 +9,7 @@ use warnings;
 use utf8;
 use lib qw(lib t/lib);
 use experimental qw(defer signatures);
-use Test::More import => [qw( done_testing is isnt ok like unlike subtest diag )];
+use Test::More import => [qw( done_testing is isnt is_deeply ok like unlike subtest diag )];
 defer { done_testing };
 
 use Test::Registry::Mojo;
@@ -47,6 +47,45 @@ subtest 'a reserved address is refused by name' => sub {
       ->status_is(200)
       ->content_like( qr/Reserved/i, 'said to be reserved' )
       ->content_unlike( qr/Available/, 'and not offered' );
+};
+
+my $DIGIT = "A web address must begin with a letter, and '3d_clay' does not. You can type another one below.";
+
+subtest 'an address that begins with a digit is refused while it is typed' => sub {
+    for my $form ( { name => 'Clay', subdomain => '3D-clay' }, { name => '3D Clay' }, { name => '3D Clay', subdomain => ' ' } ) {
+        my $dom = $t->post_ok( '/tenant-signup/validate-subdomain' => form => $form )->status_is(200)->tx->res->dom;
+        is $dom->at('.subdomain-slug.unavailable')->text, '3d_clay', 'the address is shown';
+        like $dom->at('.subdomain-status.unavailable')->all_text, qr/\Q$DIGIT\E/, 'and why it will not do';
+        $t->content_unlike(qr/Available/);
+    }
+};
+
+subtest 'and by the profile page, which keeps what was typed' => sub {
+    my %typed = ( name => '3D Clay', subdomain => '', description => 'Mugs & "bowls"', billing_email => 'three@choose.example' );
+    my sub refused_ok (%form) {
+        $t->status_is(200)->text_is( '[role=alert] p', $DIGIT );
+        my $dom = $t->tx->res->dom;
+        is_deeply { ( map { $_ => $dom->at("input[name=$_]")->attr('value') } qw( name subdomain billing_email ) ), description => $dom->at('textarea[name=description]')->text },
+            \%form, 'what was typed is in the page';
+    }
+    $t->post_ok('/tenant-signup')->status_is(302);
+    my $url = $t->tx->res->headers->location;
+    for my $change ( {}, { name => 'Clay', subdomain => '3d clay' } ) {
+        $t->post_ok( $url => form => { %typed, %$change, status => 500, _section => 'x' } );
+        refused_ok( %typed, %$change );
+    }
+    $t->get_ok($url)->status_is(200)->element_exists_not('[role=alert]')->element_exists( 'input[name=name][value=""]', 'nothing of it is stored' );
+
+    # The other one that can be typed. Then the page is answered again from the review.
+    my %good = ( %typed, subdomain => 'three-clay' );
+    $t->post_ok( $url => form => {%good} )->status_is(302);
+    my $users = $t->tx->res->headers->location;
+    like $users, qr{/users\z}, 'with another address it goes on';
+    $t->post_ok( $users => form => { admin_name => 'Tess', admin_email => 'tess@choose.example', admin_username => 'tess' } )->status_is(302);
+    my $review = $t->tx->res->headers->location;
+    $t->post_ok( $url => form => {%typed} );
+    refused_ok(%typed);
+    like $t->get_ok($review)->status_is(200)->tx->res->dom->at('.preview-url, .info-row strong')->all_text, qr/three_clay/, 'and the review has the address it had';
 };
 
 # Walks the funnel with a chosen address, then again with the same one.

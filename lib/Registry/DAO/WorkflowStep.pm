@@ -54,7 +54,7 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
     # time each keep the record they were opened for.
     method is_list () { 0 }
 
-    # What is wrong with the answers $data to the step $slug just before this one, where that is a plain
+    # What is wrong with the answers $data to the step $slug, which comes before this one and is a plain
     # step, which knows nothing of what it asks. Said there, where they were typed.
     method refuse_answers ( $slug, $data ) { return }
 
@@ -272,9 +272,12 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
             return { _validation_errors => $validation->{errors} };
         }
 
-        # What the step after this one, which uses the answers, has against them.
-        my $next = $self->next_step($db);
-        if ( my @wrong = $next ? $next->refuse_answers( $slug, $data ) : () ) { return { errors => \@wrong } }
+        # What the steps after this one, which use the answers, have against them. The page shows what was typed again.
+        my %seen = ( $id => 1 );
+        for ( my $later = $self->next_step($db); $later && !$seen{ $later->id }++; $later = $later->next_step($db) ) {
+            my @wrong = $later->refuse_answers( $slug, $data ) or next;
+            return { errors => \@wrong, typed => $data };
+        }
 
         # Default implementation - simple passthrough
         return $data;

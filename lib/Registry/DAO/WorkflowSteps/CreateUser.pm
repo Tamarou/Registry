@@ -72,13 +72,6 @@ class Registry::DAO::WorkflowSteps::CreateUser :isa(Registry::DAO::WorkflowStep)
         Registry::DAO::Tenant->admit_new_account( $db, $user, $data->{__tenant_slug} );
         $run->update_data( $db, { id => $user->id } );
 
-        if ( $run->has_continuation ) {
-            my ($continuation) = $run->continuation($db);
-            my $users = $continuation->data->{users} // [];
-            push $users->@*, { id => $user->id };
-            $continuation->update_data( $db, { users => $users } );
-        }
-
         # Asked for on the review page. A send that fails leaves the account marked
         # as not invited, and the people page offers to send it again.
         if ( $form_data->{send_invitation} ) {

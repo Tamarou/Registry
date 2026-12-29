@@ -76,7 +76,7 @@ sub sign_up ( $slug, $name ) {
     } );
     $processor->process_workflow_run_step( $run, $signup->get_step( $db, { slug => $_ } ), {} ) for qw( profile users );
     $processor->process_workflow_run_step( $run, $signup->get_step( $db, { slug => 'review' } ),
-        { offer_version => offers_to_tenants()->[0]{id} } );
+        { terms_accepted => 1, offer_version => offers_to_tenants()->[0]{id} } );
     $processor->process_workflow_run_step( $run, $signup->get_step( $db, { slug => 'complete' } ), {} );
     $db->query('SET search_path = registry, public');
     return Registry::DAO::Tenant->find( $db, { slug => $slug } );

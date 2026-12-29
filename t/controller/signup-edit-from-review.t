@@ -82,8 +82,8 @@ subtest 'what is wrong with the people is said where they are typed' => sub {
     );
     my $before = run_data( $to->('review') );
     for my $said ( sort keys %wrong ) {
-        $t->post_ok( $to->('users') => form => $wrong{$said} )->status_is(302)->header_is( Location => $to->('users') );
-        $t->get_ok( $to->('users') )->status_is(200)->text_is( '[role=alert] p', $said );
+        $t->post_ok( $to->('users') => form => $wrong{$said} )->status_is(200)->text_is( '[role=alert] p', $said );
+        $t->element_exists( '[name="team_members[0][name]"][value="Tim"]', 'and what was typed is still there' ) if $said =~ /Tim/;
     }
     is_deeply run_data( $to->('review') ), $before, 'and nothing of it is kept';
 
@@ -91,8 +91,9 @@ subtest 'what is wrong with the people is said where they are typed' => sub {
     answer( $t, '/tenant-signup' );
     answer( $t, $t->tx->res->headers->location, \%PROFILE );
     my $users = $t->tx->res->headers->location;
-    answer( $t, $users, { %ADMIN, admin_email => ' ' } );
-    is $t->tx->res->headers->location, $users, 'the first time too';
+    $t->post_ok( $users => form => { %ADMIN, admin_email => ' ' } )->status_is(200)
+      ->text_is( '[role=alert] p', 'Give an email address for the administrator.', 'the first time too' )
+      ->element_exists( '[name=admin_name][value="Ada Admin"]' );
 };
 
 subtest 'team members can be changed and removed' => sub {

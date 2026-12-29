@@ -81,7 +81,11 @@ class Registry::Job::ContinueWorkflowRun {
             }
             while ( !$run->completed($db) ) {
                 $step = $run->next_step($db) or last;
-                my $result = _settled( $run->process( $db, $step, $run->data, { job => 'continue_workflow_run' } ) );
+
+                # Nobody is there to agree to terms. An earlier release kept the word in the run.
+                my %answers = $run->data->%*;
+                delete $answers{terms_accepted};
+                my $result = _settled( $run->process( $db, $step, \%answers, { job => 'continue_workflow_run' } ) );
 
                 # A step that cannot go on yet but may later, with nobody present, is retried.
                 die $result->{retry} if $result->{retry};
