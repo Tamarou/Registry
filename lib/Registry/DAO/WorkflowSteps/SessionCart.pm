@@ -215,11 +215,11 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
             my $is_twice = $seen{"$child $resource_id"}++;
             my $session = $class->session_on_sale( $db, $resource_id )
                 or return $NO_SALE;
-            return 'A child can be in a session only once' if $is_twice;
             return sprintf '%s already has a place in %s', $mine{$child}, $session->name
                 if $class->has_place( $db, $child, $resource_id );
             return sprintf '%s is full: it no longer has room for %s', $session->name, $mine{$child}
                 if ( $taking{$resource_id} // 0 ) >= $class->room( $db, $session, $data, $run_id ) + ( $own{$resource_id} // 0 );
+            return 'A child can be in a session only once' if $is_twice;
             # The line a waitlist offer made for this run is paid at the version
             # then in effect, though a newer one has been published since.
             my ($version) = $class->is_offered_line( $db, $data, $run_id, $line )
