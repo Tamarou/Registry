@@ -27,6 +27,11 @@ my @CHANGES = ( @SCOPES, 'registry:write' );
 # Pages that stay where they are whatever is sent to them, though their first step does not say page_only.
 my %IS_PAGE_ALONE = map { $_ => 1 } qw( admin-dashboard registry-storefront tenant-storefront );
 
+# What a run does, for a task whose stored description is that of its page in the menu, which also shows other things.
+my %RUN_DOES = (
+    'offer-publishing' => 'Publish an offer, with what it sells, its price and its terms; its page shows your Stripe account and the offers there are.',
+);
+
 # Why a page is closed, for each reason of Registry::MCP::Stops.
 my %WHY = (
     money     => 'it charges money or pays it back',
@@ -39,7 +44,7 @@ my %WHY = (
 # Of the reasons of may_start_workflow, those that a browser too tells the person, on a page about their plan.
 my %IS_NOT_INCLUDED = map { $_ => 1 } qw( disabled holding no_right allowance_spent );
 
-# How many pages a person may read in a minute, where a part of one counts, and the list of them. Everybody waits meanwhile.
+# How many pages, parts of one, lists, starts and answers a person may ask for in a minute. Everybody waits meanwhile.
 my $MOST_IN_A_MINUTE = 30;
 
 # A list of choices up to this long is given with each field that has it, a longer one once in a form.
@@ -131,6 +136,7 @@ sub register ( $class, $server ) {
             . 'Each call starts another run, which counts as a use of it in the tenant\'s plan. If you got no answer, ask run_status first: the run may have started. '
             . 'submit_step answers it, and its answer is like this one, with these outcomes besides: next (the answers were taken, and this is the next step), '
             . 'stayed (they were taken, and the same step asks again, as for one more session) and refused (errors says why, and the values are those that are stored). '
+            . 'notice is what came out otherwise than it was answered, such as a time that the clocks skip: tell the person. '
             . 'goes_on is the task to go on with that a finished one was started from. '
             . $OF_A_RUN,
         input_schema => {
@@ -201,7 +207,7 @@ sub _told ( $x, $answer, $sentence = undef ) { return $answer // $x->{tool}->tex
 sub _must_wait ($c) {
     my $who     = join ':', 'read_page', $c->tenant, $c->stash('current_user')->{id};
     my $seconds = $c->rate_limiter->seconds_to_wait( $who, $MOST_IN_A_MINUTE ) || return undef;
-    return "You can read $MOST_IN_A_MINUTE pages a minute. Please try again in $seconds seconds.";
+    return "That is more than $MOST_IN_A_MINUTE calls a minute for pages and tasks. Please try again in $seconds seconds.";
 }
 
 # The workflows for the person of $c, in the order of their names. The steps of all are read at once, and the gate is asked
@@ -231,7 +237,7 @@ sub _workflows ($c) {
             my $is_page = Registry::MCP::Stops->is_page($slug);
             my $is_task = _is_task( $slug, $first );
             push @workflows, {
-                slug => $slug, name => $workflow->name, description => ( $workflow->description // '' ) =~ s/\s+/ /gr =~ s/\A | \z//gr,
+                slug => $slug, name => $workflow->name, description => ( $RUN_DOES{$slug} // $workflow->description // '' ) =~ s/\s+/ /gr =~ s/\A | \z//gr,
                 is_page  => $is_page, is_task => $is_task,
                 stops_at => Registry::MCP::Stops->first_stop( $db, $workflow, $walk ),
             } if $is_page || $is_task;
@@ -497,6 +503,8 @@ sub _came_of ($result) {
         my @why = map {"$_"} $next->{errors}->@*;
         $told{errors} = [ ( grep {/Your answers were saved/} @why ) ? () : 'The answers were saved. The next step says:', @why ];
     }
+    my @says = $result->says;
+    $told{notice} = \@says if @says;
     $told{errors} = ['The person has to go on with this step in Registry: open the link.'] if $kind eq 'redirected';
     return %told;
 }
@@ -567,6 +575,7 @@ sub _place ( $c, $run, $step ) {
 #   errors        what is wrong, a list of texts
 #   refusal       what the step says is wrong, a list of texts, which its page shows too
 #   field_errors  the same for the fields that it is known of, a text by the name of each
+#   notice        what Registry says about answers that were taken, a list of texts
 #   died          what to say when the page cannot be written. Without it the sentence has the link
 #   is_waited_on  that this is the run which waited for another, whose answer has it as goes_on
 sub _stands ( $c, $run, %opt ) {
@@ -617,6 +626,7 @@ sub _stands ( $c, $run, %opt ) {
             push @errors, $died unless grep { $_ eq $died } @errors;
         }
     }
+    $answer{notice}       = $opt{notice}       if $opt{notice};
     $answer{errors}       = \@errors             if @errors;
     $answer{field_errors} = $opt{field_errors} if keys( ( $opt{field_errors} // {} )->%* );
     if ( $is_finished && !$opt{is_waited_on} && ( my $goes_on = _goes_on( $c, $run ) ) ) { $answer{goes_on} = $goes_on }

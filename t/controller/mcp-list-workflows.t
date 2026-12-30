@@ -164,6 +164,11 @@ subtest 'each person is told of what they may use' => sub {
         like $says, qr/\A[A-Z][^.]*\.\z/, "$slug is described in one sentence";
         unlike $says, qr/workflow|callcc|semantics|occurrence|record\b|step\b|--/i, 'in plain words';
     }
+    # The menu calls this one Payments, for its page. What is started there is an offer.
+    is $of{admin}{'offer-publishing'}{description}, 'Publish an offer, with what it sells, its price and its terms; its page shows your Stripe account and the offers there are.', 'one whose page is about something else says what a run of it does';
+    is $of{admin}{'offer-publishing'}{name}, 'Payments', 'under the name of the menu';
+    is $db->query(q{SELECT description FROM workflows WHERE slug = 'offer-publishing'})->array->[0], 'Connect your Stripe account, and publish the prices and terms that families buy.', 'and the stored words are as they were';
+
     call( admin => 'list_workflows' );
     like $m->tx->res->body, qr/"is_page":true,"is_task":false/, 'is_page and is_task are true or false';
     is_deeply [ map { $_->{name} } given( admin => 'list_workflows' )->{workflows}->@* ],
@@ -402,7 +407,7 @@ subtest 'over the limit the answer is a sentence' => sub {
     my $many   = $read->('admin');
     is $t->tx->res->code, 200, 'one more is answered';
     ok $many->{result}{isError}, 'and refused';
-    like $many->{result}{content}[0]{text}, qr/\AYou can read 30 pages a minute\. Please try again in [1-9]\d* seconds\.\z/, 'in a sentence that says when';
+    like $many->{result}{content}[0]{text}, qr/\AThat is more than 30 calls a minute for pages and tasks\. Please try again in [1-9]\d* seconds\.\z/, 'in a sentence that says when';
     ok !$many->{result}{structuredContent}, 'with nothing of the page';
     is_deeply $rows->(), $before, 'no run is begun, and it is not metered';
     my $overview = mcp( $t, $WHO{admin}->@{qw( host token )}, 'tools/call', { name => 'tenant_overview', arguments => {} } );
@@ -412,7 +417,7 @@ subtest 'over the limit the answer is a sentence' => sub {
     my $list = sub ($who) { return mcp( $t, $WHO{$who}->@{qw( host token )}, 'tools/call', { name => 'list_workflows', arguments => {} } )->{result} };
     my $told = $list->('admin');
     ok $told->{isError}, 'the list is refused too';
-    like $told->{content}[0]{text}, qr/\AYou can read 30 pages a minute\. /, 'with the same sentence';
+    like $told->{content}[0]{text}, qr/\AThat is more than 30 calls a minute for pages and tasks\. /, 'with the same sentence';
     is_deeply $rows->(), [ $before->[0], $before->[1] + 1 ], 'and only the other tool was metered';
     ok !$list->('staff')->{isError}, 'another person has theirs' for 1 .. 29;
     ok !$read->('staff')->{result}{isError}, 'and reads as the thirtieth';

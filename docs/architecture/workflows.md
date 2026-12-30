@@ -444,7 +444,9 @@ returned all the same. The step is processed again from the start, so whatever i
 `revise` has no retry: a step that needs one must not be named by `revises`.
 
 A step whose page shows a refusal in any other way than `errors` returns `step_outcome => 'refused'`, as `SignupPlace`
-and `PageEditor` do. No form can send that name, no run stores it, and a step that returns another word dies.
+and `PageEditor` do. A step that takes answers but makes something else of a part, and says so only through
+`template_data`, returns `registry_says` with its `stay` too: a list of sentences in Registry's own words, which hold no
+typed text but dates and times. An app gets these as `notice`, and never `template_data`. No form can send either name, no run stores it, and a step that returns another word dies.
 
 `WorkflowRun->process( $db, $step, $data, $by )` and `->revise( $db, $at, $slug, $data, $by )` write the row. `$by` is
 who does it: `{ person => $id, client => $id, job => $name }`, each optional. Pass ids and names there, never what

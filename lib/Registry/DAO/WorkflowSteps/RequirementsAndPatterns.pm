@@ -29,15 +29,15 @@ method process ($db, $form_data, $run = undef) {
         my $sent = $form_data->{$field} // '';
         next unless length $sent;
         if ( !ref $sent && $sent =~ /\A[0-9]{1,4}\z/ && $sent >= $least && $sent <= $most ) { $number{$field} = $sent + 0 }
-        else { push @errors, "$called must be a whole number from $least to $most" }
+        else { push @errors, { field => $field, message => "$called must be a whole number from $least to $most" } }
     }
     my $start = $form_data->{default_start_time} // '';
-    push @errors, 'Default start time must be a time like 15:30'
+    push @errors, { field => 'default_start_time', message => 'Default start time must be a time like 15:30' }
         if length $start && $start !~ /\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\z/;
 
     my ( $min_age, $max_age ) = @number{qw( min_age max_age )};
     if (defined $min_age && defined $max_age && $min_age > $max_age) {
-        push @errors, 'Minimum age cannot be greater than maximum age';
+        push @errors, { field => 'min_age', message => 'Minimum age cannot be greater than maximum age' };
     }
 
     return { errors => \@errors } if @errors;

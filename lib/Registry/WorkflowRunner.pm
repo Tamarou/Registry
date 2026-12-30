@@ -238,7 +238,7 @@ class Registry::WorkflowRunner :strict(params) {
 
     # What a step returns for its caller. A step that moved the run on gives all the run's data besides, which is not
     # for whoever only wants to know what came of it.
-    my @FOR_CALLER = qw( _validation_errors errors field_errors typed redirect stay template_data );
+    my @FOR_CALLER = qw( _validation_errors errors field_errors typed redirect stay template_data registry_says );
 
     # The Result for $run, whose step ended with $outcome, as the record has it, and gave $given. %more adds to it or takes
     # the place of what it says.
@@ -358,12 +358,13 @@ class Registry::WorkflowRunner :strict(params) {
         # payment_attempts counts a signup's presses of the commit button; only TenantPayment writes it.
         # payment_user_id is who a payment is made for when that is not the one acting (a change staff run); only PayChangeDifference writes it.
         # redirect, stay, next_step, errors, field_errors, _validation_errors and template_data are what a step
-        # returns to say where the run goes and what is shown, and step_outcome how it ended (WorkflowRun->process).
+        # returns to say where the run goes and what is shown, step_outcome how it ended (WorkflowRun->process), and
+        # registry_says what an app is told in Registry's own words.
         # The base step returns what it was sent, so a posted one would speak for it. _page_note is the signed note in the form of a page (see note_sent).
         # _must_wait says that a form was sent too often; only what counts the sending sets it.
         for my $key ( keys %$data ) {
             delete $data->{$key}
-                if $key =~ /\A(?:user|user_id|payment_user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_resettle|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|change_approved|change_declined|change_refused|decision_state|decision_run_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome|waitlist_entry_id|offered_line|checkout_requeued|subscription|setup_intent_id|payment_method_id|payment_attempts|redirect|stay|next_step|errors|field_errors|_validation_errors|template_data|step_outcome|_page_note|_must_wait)(?:\[|\z)/;
+                if $key =~ /\A(?:user|user_id|payment_user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_resettle|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|change_approved|change_declined|change_refused|decision_state|decision_run_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome|waitlist_entry_id|offered_line|checkout_requeued|subscription|setup_intent_id|payment_method_id|payment_attempts|redirect|stay|next_step|errors|field_errors|_validation_errors|template_data|step_outcome|registry_says|_page_note|_must_wait)(?:\[|\z)/;
         }
 
         # Mojolicious fills remote_address from X-Forwarded-For only in

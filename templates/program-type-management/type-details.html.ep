@@ -6,7 +6,7 @@
 % if (my @errors = @{ stash('errors') // [] }) {
     <ul class="errors">
         % for my $e (@errors) {
-            <li><%= $e %></li>
+            <li><%= ref $e ? $e->{message} : $e %></li>
         % }
     </ul>
 % }

@@ -18,7 +18,7 @@
     % if (@$errors || $unavailable) {
         <div class="alert alert-error" role="alert">
             % for my $error ($unavailable ? $unavailable : (), grep { !$unavailable || $_ ne $unavailable } @$errors) {
-                <p><%= $error %></p>
+                <p><%= ref $error ? $error->{message} : $error %></p>
             % }
         </div>
     % }

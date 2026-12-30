@@ -523,7 +523,7 @@ subtest 'starting and asking count in the thirty a minute' => sub {
     is refusal( admin => 'run_status', { run => 'x' }, $t ), $NONE, 'what is not there does not count';
     given( admin => 'start_run', { workflow => 'location-management' }, $t );
     my $before = counted();
-    my $says   = qr/\AYou can read 30 pages a minute\. Please try again in [1-9]\d* seconds\.\z/;
+    my $says   = qr/\AThat is more than 30 calls a minute for pages and tasks\. Please try again in [1-9]\d* seconds\.\z/;
     like refusal( admin => 'start_run', { workflow => 'session-setup' }, $t ), $says, 'one more is refused in a sentence that says when';
     like refusal( admin => 'run_status', $_, $t ), $says, 'so is asking' for { run => $run }, {};
     like refusal( admin => 'read_page', { page => 'program-setup' }, $t ), $says, 'and reading a page';

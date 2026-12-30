@@ -1,6 +1,8 @@
 % layout 'workflow';
 % title 'Requirements and Schedule';
 
+%= include 'errors/_of_step'
+
 <h2>Requirements and Schedule Pattern</h2>
 <p>Program: <strong><%= stash('curriculum_name') || 'Untitled' %></strong>
    (<%= stash('program_type_name') || 'Unknown' %>)</p>
@@ -11,11 +13,13 @@
         <div>
             <label for="min_age">Minimum Age</label>
             <input type="number" id="min_age" name="min_age" min="0" max="99"
-                   value="<%= stash('min_age') // '' %>">
+                   value="<%= stash('min_age') // '' %>"<%= error_marks 'min_age' %>>
+            <%= error_of 'min_age' %>
 
             <label for="max_age">Maximum Age</label>
             <input type="number" id="max_age" name="max_age" min="0" max="99"
-                   value="<%= stash('max_age') // '' %>">
+                   value="<%= stash('max_age') // '' %>"<%= error_marks 'max_age' %>>
+            <%= error_of 'max_age' %>
         </div>
         <div>
             <label for="min_grade">Minimum Grade</label>
@@ -49,21 +53,25 @@
         <div>
             <label for="duration_weeks">Duration (weeks)</label>
             <input type="number" id="duration_weeks" name="duration_weeks" min="1"
-                   value="<%= stash('duration_weeks') || 1 %>">
+                   value="<%= stash('duration_weeks') || 1 %>"<%= error_marks 'duration_weeks' %>>
+            <%= error_of 'duration_weeks' %>
 
             <label for="sessions_per_week">Sessions per Week</label>
             <input type="number" id="sessions_per_week" name="sessions_per_week" min="1" max="7"
-                   value="<%= stash('sessions_per_week') || 1 %>">
+                   value="<%= stash('sessions_per_week') || 1 %>"<%= error_marks 'sessions_per_week' %>>
+            <%= error_of 'sessions_per_week' %>
         </div>
         <div>
             <label for="session_duration_minutes">Session Duration (minutes)</label>
             <input type="number" id="session_duration_minutes" name="session_duration_minutes"
                    min="15" step="15"
-                   value="<%= stash('session_duration_minutes') || 60 %>">
+                   value="<%= stash('session_duration_minutes') || 60 %>"<%= error_marks 'session_duration_minutes' %>>
+            <%= error_of 'session_duration_minutes' %>
 
             <label for="default_start_time">Default Start Time</label>
             <input type="time" id="default_start_time" name="default_start_time"
-                   value="<%= stash('default_start_time') || '15:00' %>">
+                   value="<%= stash('default_start_time') || '15:00' %>"<%= error_marks 'default_start_time' %>>
+            <%= error_of 'default_start_time' %>
         </div>
     </fieldset>
 

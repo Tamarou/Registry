@@ -89,7 +89,9 @@ class Registry::DAO::WorkflowSteps::OfferConditions :isa(Registry::DAO::Workflow
         if ( $slot && $slot->{shifted} ) {
             # Recorded, and shown once before the run goes on.
             $run->update_data( $db, { conditions => \@conditions } );
-            return { stay => 1, template_data => { shifted => { asked => $asked, local_start => $slot->{local_start} } } };
+            return { stay => 1, template_data => { shifted => { asked => $asked, local_start => $slot->{local_start} } },
+                registry_says => ["$asked does not exist at the location, because the clocks go forward then, so the early-bird price ends at $slot->{local_start}. "
+                    . 'That is saved. To keep it, submit this step again without answers. To change it, answer with another time.'] };
         }
         return { conditions => \@conditions };
     }
