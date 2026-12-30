@@ -1254,8 +1254,10 @@ their failures. It keeps its units and stays in effect while past due.
     # its holder may choose now (choosable_for) that offers its payment plan;
     # a resource no version qualifies is no target. Where that takes in its own
     # offer, a place its stamped version covers is at that version, on sale or
-    # not: whoever holds an offer keeps the right to move. Never one its holder
-    # already has a place in, which includes the one it holds.
+    # not: whoever holds an offer keeps the right to move. Only where the policy
+    # refunds a difference does another offer win, and then one that costs less
+    # than was paid for this booking. Never one its holder already has a place
+    # in, which includes the one it holds.
     method change_targets ($db) {
         $db = $db->db if $db isa Registry::DAO;
         require Registry::DAO::Offer;
@@ -1278,11 +1280,19 @@ their failures. It keeps its units and stays in effect while past due.
         my $ctx  = { holder_family_member_id => $holder_family_member_id, cart_lines => [],
             at => $db->query( q{SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')} )->array->[0] };
         push @resources, @mine if %listed;
+
+        require Registry::DAO::WorkflowSteps::DecideChange;
+        my $refunds    = Registry::DAO::OfferVersion->price_difference_for( $own->policies->{change} // {} ) eq 'charge_and_refund';
+        my $costs_less = sub ( $version, $resource_id ) {
+            my $outcome = Registry::DAO::WorkflowSteps::DecideChange->outcome( $db, $self, $version, $resource_id );
+            return !$outcome->{errors} && $outcome->{difference_cents} < 0;
+        };
         my ( %seen, @out );
         for my $r ( grep { !$seen{ $_->id }++ && $free->($_) && $_->on_sale($db) } @resources ) {
-            my ($pick) = $mine{ $r->id } ? $own : grep { ( !%listed || $listed{ $_->offer_id } ) && $_->plan_like( $db, $plan ) && $self->seats_fit( $db, $own, $_ ) }
+            my ($pick) = grep { ( !%listed || $listed{ $_->offer_id } ) && !( $mine{ $r->id } && $_->offer_id eq $own->offer_id ) && $_->plan_like( $db, $plan ) && $self->seats_fit( $db, $own, $_ ) }
                 map { $_->{version} } grep { !$_->{unmet}->@* }
                 Registry::DAO::OfferVersion->choosable_for( $db, $r->id, $ctx )->@*;
+            $pick = $own if $mine{ $r->id } && !( $refunds && $pick && $costs_less->( $pick, $r->id ) );
             push @out, { resource => $r, version => $pick } if $pick;
         }
         return \@out;

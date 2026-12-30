@@ -34,6 +34,7 @@ use Registry::DAO::User;
 use Registry::DAO::WaitlistEntry;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowRun;
+use Registry::DAO::WorkflowSteps::DecideChange;
 use Registry::PriceOps::Hold;
 use Registry::PriceOps::PlatformTerms qw( platform_offers_to_tenants $SOLO_OFFER_ID );
 use Registry::Service::Stripe;
@@ -442,6 +443,62 @@ subtest 'a booking of an offer off sale still moves among the places of its vers
 
     my ( $held, $to, $offer ) = booked( sub ($own) { { offer_ids => [ ( sold() )[1]->offer_id ] } } );
     ok !exists targets_of($held)->{ $to->id }, 'a list without its own offer does not get it';
+};
+
+# A place that the held version covers and another offer sells too, at the other's price or at the version held.
+subtest 'the version held wins, unless a cheaper offer gives money back' => sub {
+    # A booking that cost $paid_cents, and a place of its version which another offer sells at $other_cents.
+    my sub scene ( $mode, $other_cents, $paid_cents ) {
+        my ( $from, $x ) = sold();
+        my ($program) = $db->query( 'SELECT project_id FROM events WHERE session_resource_id = ?', $from->id )->array->@*;
+        my $to    = make_session( $db, project_id => $program, days => [ days_from_now(50) ] );
+        my $offer = Registry::DAO::Offer->create( $db, { name => 'Paid ' . ++$made } );
+        my sub terms ($cents) {
+            return offer_terms( undef, resource_ids => [ $from->id, $to->id ], price_cents => $cents, policies => { refund => { kind => 'none' },
+                change => { kind => 'window', window_hours => 48, fee_cents => 0, targets => 'same_program', price_difference => $mode } } );
+        }
+        my $version = $offer->draft( $db, terms(5000) )->publish($db);
+        my $who     = person();
+        my $held    = Registry::DAO::Entitlement->grant( $db, { holder_user_id => $who->id, offer_version_id => $version->id, payment_plan_id => 'pay',
+            starts_at => '2020-01-01T00:00:00Z', resource_id => $from->id, units => 1, $paid_cents ? paid_for( $db, $SLUG, $who->id, $paid_cents ) : () } );
+        my $other = session_offer( $db, $to, price_cents => $other_cents );
+        return ( $held, $to, $other, sub ($cents) { $offer->draft( $db, terms($cents) )->publish($db) } );
+    }
+    my sub outcome_ok ( $held, $to, $version, $refund, $what ) {
+        my ($target) = grep { $_->{resource}->id eq $to->id } $held->change_targets($db)->@*;
+        is $target->{version}->id, $version, $what;
+        my $costs = Registry::DAO::WorkflowSteps::DecideChange->outcome( $db, $held, $target->{version}, $to->id );
+        is_deeply [ $costs->@{qw( charge_cents refund_cents errors )} ], [ 0, $refund, undef ], '... with $' . $refund / 100 . ' back, and nothing to pay';
+    }
+    for my $mode (qw( charge_and_refund charge_only same_price_only )) {
+        my $gives_back = $mode eq 'charge_and_refund';
+        my ( $held, $to, $other ) = scene( $mode, 3000, 5000 );
+        outcome_ok( $held, $to, $gives_back ? ( $other->id, 2000 ) : ( $held->offer_version_id, 0 ), "$mode, a cheaper offer: " . ( $gives_back ? 'that one' : 'the version held' ) );
+        ( $held, $to ) = scene( $mode, 7000, 5000 );
+        outcome_ok( $held, $to, $held->offer_version_id, 0, "$mode, a dearer offer: the version held" );
+        for my $cents ( 3000, 7000 ) {
+            ( $held, $to ) = scene( $mode, $cents, 0 );
+            outcome_ok( $held, $to, $held->offer_version_id, 0, "$mode, a booking that cost nothing and an offer of $cents cents: the version held" );
+        }
+        # Paid less than the list price: with a discount, or as part of it came back.
+        ( $held, $to ) = scene( $mode, 3000, 2500 );
+        outcome_ok( $held, $to, $held->offer_version_id, 0, "$mode, cheaper than the list and dearer than what was paid: the version held" );
+        ( $held, $to ) = scene( $mode, 3000, 5000 );
+        $held->record_refund( $db, { amount_cents => 2500, stripe_refund_id => 're_part_' . ++$made, payment_id => $held->payment_id } );
+        outcome_ok( reread($held), $to, $held->offer_version_id, 0, "$mode, the same after a refund of a part" );
+    }
+
+    # A new version of the own offer is cheaper still, and does not hide the other one.
+    my ( $held, $to, $other, $publish ) = scene( 'charge_and_refund', 3000, 5000 );
+    $publish->(2000);
+    outcome_ok( $held, $to, $other->id, 2000, 'a newer version of its own offer is no reason to miss the other' );
+
+    # The whole way.
+    my ($run) = moving( $held, $to );
+    ok !finished( $run, 'complete' )->{errors}, 'the change is made';
+    my $new = Registry::DAO::Entitlement->find( $db, { transferred_from_entitlement_id => $held->id } );
+    is $new && $new->offer_version_id, $other->id, '... to the cheaper offer';
+    is reread($run)->data->{change_refund}{refunds}[0]{amount_cents}, 2000, '... and the difference is given back';
 };
 
 # The page is still open when the hold has ended, and no payment ever told of it.
