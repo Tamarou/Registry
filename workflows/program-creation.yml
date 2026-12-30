@@ -5,20 +5,25 @@ description: "Add a program: its type, what is taught in it, and what it needs."
 
 steps:
   - slug: program-type-selection
+    label: Program type
     description: Select the type of program to create
     class: Registry::DAO::WorkflowSteps::ProgramTypeSelection
 
   - slug: curriculum-details
+    label: About the program
     description: Define program name, description, and curriculum
     class: Registry::DAO::WorkflowSteps::CurriculumDetails
 
   - slug: requirements-and-patterns
+    label: Ages and schedule
     description: Set age/grade requirements and schedule patterns
     class: Registry::DAO::WorkflowSteps::RequirementsAndPatterns
 
   - slug: review-and-create
+    label: Review
     description: Review all details and create the program
     class: Registry::DAO::WorkflowSteps::ReviewAndCreate
 
   - slug: complete
+    label: Done
     description: Program created successfully

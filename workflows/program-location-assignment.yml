@@ -5,17 +5,22 @@ description: Choose where a program is held, and add its dates there.
 first_step: select-program
 steps:
   - slug: select-program
+    label: Program
     description: Select Existing Program
     class: Registry::DAO::WorkflowSteps::SelectProgram
   - slug: choose-locations
+    label: Locations
     description: Choose Locations
     class: Registry::DAO::WorkflowSteps::ChooseLocations
   - slug: configure-location
+    label: Details
     description: Configure Per-Location Details
     class: Registry::DAO::WorkflowSteps::ConfigureLocation
   - slug: generate-events
+    label: Dates
     description: Generate Events
     class: Registry::DAO::WorkflowSteps::GenerateEvents
   - slug: complete
+    label: Done
     description: Program Assignment Complete
     class: Registry::DAO::WorkflowStep
