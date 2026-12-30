@@ -107,6 +107,12 @@ subtest 'a refusal keeps nothing' => sub {
     is_deeply [ $shown->($_)->@{qw( name description )} ], [ '', '' ], 'and the others are not kept either' for $told, $c->status( admin => $at );
 };
 
+subtest 'the step that adds a person is called what its page is' => sub {
+    my $stop = $c->submit( admin => $c->start( admin => 'user-creation' ), { name => 'Rae', email => 'rae@talks.test', user_type => 'staff' } );
+    is_deeply [ $stop->@{qw( outcome label )} ], [ 'stopped', 'Check their details' ], 'which does not read as if it were done';
+    $c->browser('admin')->get_ok( $stop->{link} =~ s{\Ahttp://[^/]+}{}r => $c->host('admin') )->text_is( h1 => 'Check their details' );
+};
+
 subtest 'nobody agrees to a page of which a part was left out' => sub {
     my @all = $c->program('Hidden week');
     my $offer = $all[3];

@@ -15,4 +15,4 @@ steps:
 - class: Registry::DAO::WorkflowSteps::CreateUser
   description: User creation complete
   slug: complete
-  label: Done
+  label: Check their details
