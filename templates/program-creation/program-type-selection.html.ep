@@ -18,7 +18,7 @@
             % if ($type->config->{description}) {
                 <br><small><%= $type->config->{description} %></small>
             % }
-        </label><br>
+        </label>
     % }
     </fieldset>
     % } else {
