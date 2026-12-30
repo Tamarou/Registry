@@ -9,6 +9,8 @@ use constant CONNECTOR => 'open';
 
 use Registry::DAO::Location;
 
+my $UUID = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
+
 method is_list () { 1 }
 
 method process ($db, $form_data, $run = undef) {
@@ -26,7 +28,7 @@ method process ($db, $form_data, $run = undef) {
 
     if ($action eq 'edit') {
         my $id = $form_data->{id} // '';
-        my $loc = $id
+        my $loc = $id =~ $UUID
             ? Registry::DAO::Location->find($db, { id => $id })
             : undef;
 

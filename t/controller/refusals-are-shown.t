@@ -129,11 +129,17 @@ subtest 'program-creation says what is wrong, at the top and by the field' => su
     is_deeply $top, ['Failed to create program. Please try again.'], 'a program that cannot be made';
 };
 
-subtest 'the two lists say that a record is gone' => sub {
+subtest 'the lists say that a record is gone or was never there' => sub {
     Test::Registry::Fixtures::create_location( $db, { name => 'Hall', slug => 'hall' } );
     my $gone = '00000000-0000-4000-8000-000000000000';
     my ($top) = refused( at_step('location-management'), { action => 'edit', id => $gone } );
     is_deeply $top, ["Unknown location: $gone"], 'a location';
+    ($top) = refused( at_step('location-management'), { action => 'edit', id => 'x' } );
+    is_deeply $top, ['Unknown location: x'], 'one whose id is none';
+    ($top) = refused( at_step('entitlement-refund'), { entitlement_id => 'x' } );
+    is_deeply $top, ['Choose a booking to refund'], 'a booking to refund';
+    ($top) = refused( at_step('entitlement-change'), { entitlement_id => 'x' } );
+    is_deeply $top, ['Choose a booking to change'], 'or to change';
     ($top) = refused( at_step('program-type-management'), { action => 'edit', slug => 'nowhere' } );
     is_deeply $top, ['Unknown program type: nowhere'], 'a program type';
 };
