@@ -169,7 +169,7 @@ subtest 'no step shows them either' => sub {
     };
     for my $who (qw( admin platform )) {
         for my $walk ( $walks->walks ) {
-            my $end = $walks->walk( $who, $walk, look => sub ($at) {
+            my $end = $walks->walk( $who, $walk, look => sub ( $at, @ ) {
                 my $step = "$at->{workflow}/$at->{step}";
                 $told->( $at, "$who: $step" );
                 $read{$step} = 1;
@@ -188,6 +188,31 @@ subtest 'no step shows them either' => sub {
             } );
             $told->( $end, "$who: where $walk->[0] ends" );
         }
+    }
+
+    # The records that the family touches: the offer of the session that the child is booked in, and its program.
+    for my $who (qw( admin platform )) {
+        my $db = $walks->db($who);
+        my ( $offer, $session, $program, $place ) = $db->query( q{
+            SELECT v.offer_id, u.resource_id, e.project_id, e.location_id FROM entitlements b JOIN family_members f ON f.id = b.holder_family_member_id
+              JOIN offer_versions v ON v.id = b.offer_version_id JOIN entitlement_units u ON u.entitlement_id = b.id JOIN events e ON e.session_resource_id = u.resource_id
+             WHERE f.child_name = 'Zephyrine Quillfeather' LIMIT 1 } )->array->@*;
+        my $go = sub ( $slug, @answers ) {
+            my $at = $told->( $talks->start( $who => $slug ), "$who: $slug, with the family" );
+            for my $answers (@answers) {
+                $told->( $talks->submit( $who => $walks->copy_of( $who, $at ), { nobody => 'Somebody' } ), "$who: $slug/$at->{step} of the family, answered wrongly" );
+                $at = $told->( $talks->submit( $who => $at, $answers ), "$who: $slug/$at->{step} of the family" );
+                ok !$at->{errors}, 'which is taken' or diag to_json( $at->{errors} );
+            }
+            return $at;
+        };
+        my $held = $go->( 'offer-withdrawal', { offer => $offer } );
+        like $held->{text}, qr/Who holds it\W+1 now/, 'the offer says how many hold it, and not who';
+        $go->( 'offer-withdrawal', { offer => $offer }, { action => 'off_sale' } );
+        like $go->( 'offer-withdrawal', { offer => $offer } )->{text}, qr/Somebody has this offer/, 'nor does it when it cannot be removed because of them';
+        is $go->( 'program-location-assignment', { project_id => $program }, { location_ids => [$place] }, { "location_configs[$place][capacity]" => 5 } )->{step}, 'generate-events', 'their program is given places';
+        is $go->( 'session-setup', { program_mode => 'existing', project_id => $program, location_id => $place }, { action => 'continue' }, { offer_name => "Theirs $who", resource_ids => [$session] } )->{step},
+            'offer-price', 'and their session another price';
     }
 
     # The last pages were read above as the ends, and the first page of People with read_page.

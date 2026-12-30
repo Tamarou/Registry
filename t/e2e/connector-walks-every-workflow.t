@@ -57,17 +57,19 @@ sub stored ( $who, $run ) { return Registry::DAO::WorkflowRun->find( $walks->db(
 
 # Each step is answered, and then again without an answer, as when somebody goes back to it: what is stored stays.
 subtest 'a submit without answers loses nothing' => sub {
+    my ( %kept, %passed_over );
     for my $who (qw( admin platform )) {
         for my $walk ($walks->walks) {
             my $what = "$who: $walk->[0], $walk->[1]";
             $walks->walk( $who, $walk, after => sub ( $at, $next ) {
-                return $next if $next->{run} ne $at->{run} || $next->{outcome} ne 'next';    # another task began, or this one is done
+                if ( $next->{run} ne $at->{run} ) { $passed_over{"$at->{workflow}/$at->{step}"} = 1; return $next }
+                $kept{"$at->{workflow}/$at->{step}"} = 1;
                 my $was = stored( $who, $at->{run} );
                 $walks->back_to( $who, $at );
                 my $again = $talks->status( $who, $at );
                 my $given = $talks->submit( $who => $again, {} );
                 is_deeply stored( $who, $at->{run} ), $was, "$what: $at->{step} keeps what is stored" . ( $given->{outcome} eq 'refused' ? ", and says: $given->{errors}[0]" : '' );
-                return $given if $given->{outcome} eq 'next';
+                return $next if $next->{outcome} eq 'finished';
                 $walks->back_to( $who, $next );
                 return $talks->status( $who, $at );
             } );
@@ -88,6 +90,8 @@ subtest 'a submit without answers loses nothing' => sub {
         is $saved->{outcome}, 'stopped', "$who: a location is saved without a change" or diag encode_json($saved);
         is_deeply $place->(), $was, '... and is as it was';
     }
+    is_deeply [ keys %passed_over ], ['program-setup/overview'], 'only the list that starts tasks is passed over: it stores nothing';
+    ok $kept{$_}, "$_ is not" for qw( user-creation/info session-setup/sessions location-management/location-details program-location-assignment/generate-events offer-withdrawal/confirm );
 };
 sub without_time ($json) { my $row = from_json($json); delete $row->{updated_at}; return $row }
 
