@@ -520,6 +520,41 @@ step, also before one that is passed over, and so does the job that it queues. T
 
 `WorkflowRun->unfinished_for( $db, $person_id, $limit )` finds the runs that a person can go on with, wherever they were begun.
 
+### What the connector may do
+
+An app such as Claude works on runs through five tools at `/mcp`, in `Registry::MCP::Workflows`. It acts as the person who
+allowed it, goes through the same runner as the browser, and may do less than that person:
+
+| Tool | Does | Needs |
+|---|---|---|
+| `list_workflows`, `read_page`, `run_status` | Say which tasks there are, what a page shows, and where a run stands | `registry:read registry:pages` |
+| `start_run`, `submit_step` | Start a run, and give answers to the step at which it waits | also `registry:write`, which only an admin can give and which is worth nothing once they are no admin |
+
+- `may_start_workflow` is asked on every call, so a right that is taken away ends at once.
+- The run stops before a step that is closed, for one of the five reasons [below](#what-the-claude-connector-may-do-with-a-step):
+  `money`, `access`, `agreement`, `people` and `not yet`. The app gets the reason and a link. The person goes on in the
+  browser, and the app from there.
+- The app names fields, never hidden values. What it leaves out keeps the value that the page has.
+
+**Nothing is done twice.** Each step comes with its `state`, which is how often a step of this run was processed.
+`submit_step` sends it back, and answers to another step or an older state are not submitted: the app is told where the run
+stands now. So a call that is sent again, because its answer was lost, changes nothing. For the time of one call the run is
+locked too (`WorkflowRun->alone`), and a second call at that moment is told to ask `run_status` first.
+
+**What this does not shut out.** The lock is between apps. A browser and a job do not take it:
+
+- *A browser and an app.* The app looks at `state` once more just before it submits. What is left is the time of the step
+  itself: both may then be processed, but only the first moves the run on. The data of both is merged.
+- *Two tabs of a browser* have no `state`. A form for a step that the run has left is not taken, but two of the same step at
+  the same moment are both processed.
+- *A job* that drives a run has a lock of its own, which keeps out other drivers only.
+
+So a step that must not do something twice has to see to it itself, as those that charge money or publish do.
+
+**The last page.** In the browser a run stays on a page that only says what was done, until its button is pressed. For an app
+the runner closes such a run, because nobody is there to press it: the app gets the text of the page, `finished`, the tasks
+that may follow, and where the run stands that waited for this one.
+
 ### Step Navigation
 
 Workflow steps are connected in a linear sequence using the `depends_on` field. The workflow system provides methods to:
@@ -849,7 +884,7 @@ It is `'open'` or the reason why the step is closed:
 - **Where two reasons apply, the stricter one counts**: `people` before `money`, `access` and `agreement`, because no run may be brought there.
 - Judge what the class does, and what the engine or a job runs after it. When in doubt, leave it closed.
 - A page that shows children, parents or payers is `people` until its templates hold them in `private_details` (below).
-- `user-creation/info` is open although the new person may be a parent or student: whoever asks gives the name and address themselves, the page shows nothing that is stored, and the step that makes the account is closed.
+- `user-creation/info` is open although the new person may be a parent or student: whoever asks gives the name and address themselves, the page shows only what this run was given, and the step that makes the account is closed.
 - What a class inherits does not count. One that extends an open class is closed until it states `CONNECTOR` itself, and an empty `CONNECTOR` is `not yet`.
 - A step of the plain base class cannot say what it is for. `%BASE_STEP` in `lib/Registry/MCP/Stops.pm` does, by workflow and step.
 - Only shipped workflows are open. One that a tenant or the platform's admin built is `not yet`, whatever its classes say, and nothing in a database row can open a step.

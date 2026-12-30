@@ -382,7 +382,7 @@ Each is a pull request that stands on its own. The first five can start now.
 3. **Reading:** `list_workflows` and `read_page`, with the stops and their tests.
    The platform's pages, and a tenant's dashboard and Payments page, work in
    conversation from here.
-4. **Running:** `registry:write`, consent, `start_run`, `run_status`,
+4. **Running** (built): `registry:write`, consent, `start_run`, `run_status`,
    `submit_step`, and what each app did on `/admin/connections`. Programs,
    classes, sessions, locations and offers work from here. Taking an offer off
    sale and removing it come first in this slice, before Claude may publish one.
