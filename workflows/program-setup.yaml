@@ -9,5 +9,6 @@ first_step: overview
 
 steps:
   - slug: overview
+    label: Checklist
     description: Setup checklist with callcc into each sub-workflow
     class: Registry::DAO::WorkflowSteps::ProgramSetupOverview
