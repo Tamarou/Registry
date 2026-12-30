@@ -42,6 +42,8 @@ subtest 'a price that is published is not on sale before its program is' => sub 
     $says->( 'published, and Stripe is ready', $yes );
     $db->query( q{UPDATE projects SET status = 'draft' WHERE id = ?}, $id );
     $says->( 'a draft, and Stripe is ready', $no );
+    $db->query( q{UPDATE workflow_runs SET data = data - 'session_program' WHERE id = ?}, $told->{run} );
+    like $text->(), qr/Families cannot choose it yet/, 'a run without its program still has a last page';
     $db->query(q{UPDATE registry.tenants SET stripe_connect_account_id = NULL WHERE slug = 'talks'});
 };
 

@@ -520,7 +520,7 @@ class Registry :isa(Mojolicious) {
             my $db     = $c->dao->db;
             my $tenant = Registry::DAO::Tenant->find( $db, { slug => $c->tenant } );
             return {
-                program        => Registry::DAO::Project->find( $db, { id => $id } ),
+                program        => scalar Registry::DAO::Project->find( $db, { id => $id } ),
                 payments_ready => $tenant && $tenant->stripe_connect_ready,
                 sessions       => [ map { my $session = Registry::DAO::Resource->find( $db, { id => $_ } ); $session ? $session->name_with_days($db) : () } @$sessions ],
             };
