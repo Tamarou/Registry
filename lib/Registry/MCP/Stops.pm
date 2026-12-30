@@ -36,7 +36,7 @@ our %BASE_STEP = (
 );
 
 # user-creation/info is open though the person it asks for may be a parent: whoever
-# asks gives the name and address themselves, the page shows nothing that is stored,
+# asks gives the name and address themselves, the page shows only what this run was given,
 # and the step that makes the account is closed.
 
 # The workflows whose first page can be read without starting a run. What they show

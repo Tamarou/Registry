@@ -163,7 +163,7 @@ subtest 'every field has a name and a label' => sub {
             is_deeply [ unnamed($dom) ], [], "$who: $what";
             $shown{$what} = $dom;
             for my $input ( $dom->find('main form')->grep( sub { ( $_->{action} // '' ) eq $address } )->map( sub { $_->find('input[type=hidden]')->each } )->each ) {
-                $hidden{"$what: $input->{name}"} = $input->{value} if $what =~ m{/} && $input->{name} !~ /\A(?:csrf_token|_page_note)\z/;
+                $hidden{"$what: $input->{name}"}{ $input->{value} // '' } = 1 if $what =~ m{/} && $input->{name} !~ /\A(?:csrf_token|_page_note)\z/;
             }
         };
         $walks->walk( $who, $_, look => sub ( $at, @ ) {
@@ -180,14 +180,14 @@ subtest 'every field has a name and a label' => sub {
     # which record is opened, which is shown before anything is changed. What else is done or for whom is a field or a button.
     my %OPENS = map { $_ => 1 } 'location-management/list-or-create: id', 'program-type-management/list-or-create: slug';
     my %SAYS  = (
-        'location-management/list-or-create: action'     => 'new',
+        'location-management/list-or-create: action'     => 'edit new',
         'offer-publishing/publish: action'               => 'publish',
         'offer-withdrawal/choose: action'                => 'choose',
         'in-studio-class-setup/publish: action'          => 'publish',
-        'program-type-management/list-or-create: action' => 'new',
+        'program-type-management/list-or-create: action' => 'edit new',
         'session-setup/publish: action'                  => 'publish',
     );
-    is_deeply { map { $_ => $hidden{$_} } grep { !$OPENS{$_} } keys %hidden }, \%SAYS, 'no hidden value decides what is done, or for whom';
+    is_deeply { map { $_ => join ' ', sort keys $hidden{$_}->%* } grep { !$OPENS{$_} } keys %hidden }, \%SAYS, 'no hidden value decides what is done, or for whom';
 
     is $shown{'admin-dashboard'}->at('#event-date')->{'aria-label'}, 'Day', 'the date on the dashboard too';
 };
