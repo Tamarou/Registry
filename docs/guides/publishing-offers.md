@@ -295,6 +295,9 @@ refund rule and how many hold it. Nothing has changed yet. The page has one butt
 
 - **Somebody who is buying it** when you take it off sale can finish while their place
   is held.
+- **Somebody who holds it** keeps the right to move their booking, if the offer gave it:
+  among the places of the version they hold, at its price. They can move to another offer
+  only while that one is on sale.
 - **To sell it again,** publish a new version of it (section 3). In the list on **Name
   your offer** it is marked "(off sale)", and the page before **Publish** says that
   publishing puts it back on sale. An offer over several sessions, or one with

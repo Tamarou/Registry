@@ -1252,7 +1252,9 @@ their failures. It keeps its units and stays in effect while past due.
     # on-sale resources those offers' current versions cover, or whose days or
     # occurrence belong to the project it holds, each at the cheapest version
     # its holder may choose now (choosable_for) that offers its payment plan;
-    # a resource no version qualifies is no target. Never one its holder
+    # a resource no version qualifies is no target. Where that takes in its own
+    # offer, a place its stamped version covers is at that version, on sale or
+    # not: whoever holds an offer keeps the right to move. Never one its holder
     # already has a place in, which includes the one it holds.
     method change_targets ($db) {
         $db = $db->db if $db isa Registry::DAO;
@@ -1266,6 +1268,8 @@ their failures. It keeps its units and stays in effect while past due.
             if $targets eq 'same_offer';
 
         my %listed = ref $targets eq 'HASH' ? map { $_ => 1 } $targets->{offer_ids}->@* : ();
+        my @mine   = !%listed || $listed{ $own->offer_id } ? $own->covered_resources($db)->@* : ();
+        my %mine   = map { $_->id => 1 } @mine;
         my @resources = ref $targets eq 'HASH'
             ? map { $_->covered_resources($db)->@* } grep {defined}
               map { my $o = Registry::DAO::Offer->find( $db, { id => $_ } ); $o && $o->current_version($db) } sort keys %listed
@@ -1273,9 +1277,10 @@ their failures. It keeps its units and stays in effect while past due.
         my $plan = $self->payment_plan($db);
         my $ctx  = { holder_family_member_id => $holder_family_member_id, cart_lines => [],
             at => $db->query( q{SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')} )->array->[0] };
+        push @resources, @mine if %listed;
         my ( %seen, @out );
         for my $r ( grep { !$seen{ $_->id }++ && $free->($_) && $_->on_sale($db) } @resources ) {
-            my ($pick) = grep { ( !%listed || $listed{ $_->offer_id } ) && $_->plan_like( $db, $plan ) && $self->seats_fit( $db, $own, $_ ) }
+            my ($pick) = $mine{ $r->id } ? $own : grep { ( !%listed || $listed{ $_->offer_id } ) && $_->plan_like( $db, $plan ) && $self->seats_fit( $db, $own, $_ ) }
                 map { $_->{version} } grep { !$_->{unmet}->@* }
                 Registry::DAO::OfferVersion->choosable_for( $db, $r->id, $ctx )->@*;
             push @out, { resource => $r, version => $pick } if $pick;

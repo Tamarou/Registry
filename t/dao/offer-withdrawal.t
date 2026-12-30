@@ -170,13 +170,18 @@ sub changing ( $to, $price, $fee_cents = 1000 ) {
     my $who  = person();
     my $held = Registry::DAO::Entitlement->grant( $db, { holder_user_id => $who->id, offer_version_id => $old->id, payment_plan_id => 'pay',
         starts_at => '2020-01-01T00:00:00Z', resource_id => $from->id, units => 1, paid_for( $db, $SLUG, $who->id, 3000 ) } );
+    return ( moving( $held, $to ), $held );
+}
+
+# A run that holds a place in $to for the booking $held, and its payment step.
+sub moving ( $held, $to ) {
     my $run = $change->new_run($db);
-    $run->update_data( $db, { user_id => $who->id, user => { id => $who->id }, __tenant_slug => $SLUG } );
+    $run->update_data( $db, { user_id => $held->holder_user_id, user => { id => $held->holder_user_id }, __tenant_slug => $SLUG } );
     for ( [ 'choose-target' => { entitlement_id => $held->id } ], [ 'choose-destination' => { target_occurrence_id => $to->id } ], [ decide => {} ], [ 'hold-target' => {} ] ) {
         my $said = $run->process( $db, step( $run, $_->[0] ), $_->[1] );
         die "$_->[0] refused: $said->{errors}[0]\n" if $said->{errors};
     }
-    return ( reread($run), step( $run, 'pay' ), $held );
+    return ( reread($run), step( $run, 'pay' ) );
 }
 
 # Where the live holds of $run end, as the page says it for the zone $zone.
@@ -375,6 +380,67 @@ subtest 'a place that is held stops the removal and says until when' => sub {
     is removed( offer_of($version) ), placed_until( end_in( $runs[1], $NY ) ), 'the last end counts';
     holds_end( $runs[1] );
     is removed( offer_of($version) ), placed_until( end_in( $runs[2], $NY ) ), '... of those that still hold it';
+};
+
+# Whoever holds an offer keeps the right to move, at the version they hold.
+subtest 'a booking of an offer off sale still moves among the places of its version' => sub {
+    # A booking of $from, under an offer that sells $to too and may move to $targets->($its_id), its offer off sale.
+    my sub booked ( $targets, $fee_cents = 1000 ) {
+        my ( $from, $x ) = sold();
+        my ($program) = $db->query( 'SELECT project_id FROM events WHERE session_resource_id = ?', $from->id )->array->@*;
+        my $to      = make_session( $db, project_id => $program, days => [ days_from_now(50) ] );
+        my $offer   = Registry::DAO::Offer->create( $db, { name => 'Two sessions ' . ++$made } );
+        my $version = $offer->draft( $db, offer_terms( undef, resource_ids => [ $from->id, $to->id ], price_cents => 3000, policies => { refund => { kind => 'none' },
+            change => { kind => 'window', window_hours => 48, fee_cents => $fee_cents, targets => $targets->( $offer->id ) } } ) )->publish($db);
+        my $who  = person();
+        my $held = Registry::DAO::Entitlement->grant( $db, { holder_user_id => $who->id, offer_version_id => $version->id, payment_plan_id => 'pay',
+            starts_at => '2020-01-01T00:00:00Z', resource_id => $from->id, units => 1, paid_for( $db, $SLUG, $who->id, 3000 ) } );
+        return ( $held, $to, $offer, $program );
+    }
+    my sub targets_of ($held) { return { map { $_->{resource}->id => $_->{version}->id } $held->change_targets($db)->@* } }
+    my sub is_moved ( $held, $to, $what ) {
+        my $now = reread($held);
+        is_deeply [ $now->state, $now->offer_version_id, $now->unit_resource_ids($db) ], [ 'active', $held->offer_version_id, $to->id ], $what;
+    }
+
+    my %targets = ( 'the program' => sub ($own) { 'same_program' }, 'a list with its own offer' => sub ($own) { { offer_ids => [$own] } } );
+    for my $what ( sort keys %targets ) {
+        my ( $held, $to, $offer, $program ) = booked( $targets{$what} );
+        my %own = ( $to->id => $held->offer_version_id );
+        is_deeply targets_of($held), \%own, "$what: the other session, while the offer is on sale";
+
+        # In the same program: a session of another offer, and one whose offer is off sale.
+        my @others = map { my $s = make_session( $db, project_id => $program, days => [ days_from_now( 60 + $_ ) ] ); [ $s, session_offer( $db, $s, price_cents => 3000 ) ] } 1, 2;
+        off_sale( offer_of( $others[1][1] ) );
+        is off_sale($offer), '', '... then it is taken off sale';
+        is_deeply targets_of($held), { %own, $what eq 'the program' ? ( $others[0][0]->id => $others[0][1]->id ) : () }, '... and it is there still, at the version held; of other offers those on sale';
+
+        my ( $run, $pay ) = moving( $held, $to );
+        is reread($run)->data->{change_hold}{charge_cents}, 1000, '... for the fee alone';
+        ok !paid( $run, card_form( $run, $pay ), 'complete' )->{errors}, '... which is paid';
+        is_moved( $held, $to, '... and the booking has moved, under its version' );
+
+        # Paid after the hold ended, and after somebody published a dearer version.
+        ( $held, $to, $offer ) = booked( $targets{$what} );
+        off_sale($offer);
+        ( $run, $pay ) = moving( $held, $to );
+        my $payment = card_form( $run, $pay );
+        holds_end($run);
+        $offer->draft( $db, offer_terms( $to->id, price_cents => 9000 ) )->publish($db);
+        is_deeply targets_of($held), { $to->id => $held->offer_version_id }, 'a dearer version is on sale: the place is at the version held';
+        ok !paid( $run, $payment, 'complete' )->{errors}, '... and a change that is paid late';
+        is_moved( $held, $to, '... is made as agreed' );
+
+        ( $held, $to, $offer ) = booked( $targets{$what}, 0 );
+        off_sale($offer);
+        ($run) = moving( $held, $to );
+        holds_end($run);
+        ok !finished( $run, 'complete' )->{errors}, 'a free one that comes late';
+        is_moved( $held, $to, '... is made too' );
+    }
+
+    my ( $held, $to, $offer ) = booked( sub ($own) { { offer_ids => [ ( sold() )[1]->offer_id ] } } );
+    ok !exists targets_of($held)->{ $to->id }, 'a list without its own offer does not get it';
 };
 
 # The page is still open when the hold has ended, and no payment ever told of it.
