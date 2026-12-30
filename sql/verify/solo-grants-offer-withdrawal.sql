@@ -1,10 +1,11 @@
 -- ABOUTME: Verify Solo v8 is published (a later Solo version may supersede it), and is v7 but for the right to take back an offer.
--- ABOUTME: Also fails while anyone still holds v7 in effect, or when one who was moved is not on the same plan and terms from that instant.
+-- ABOUTME: Also fails while anyone still holds v7 in effect, or when one who was moved is not on the same plan and terms from that instant until the same end.
 
 -- Verify registry:solo-grants-offer-withdrawal on pg
 
 BEGIN;
 
+-- The deploy asks the same before it commits; t/database/solo-grants-offer-withdrawal.t holds the two alike.
 DO $$
 DECLARE
     v7      constant uuid := md5('solo-grants-page-editor/version');
@@ -56,10 +57,11 @@ BEGIN
     END IF;
 
     -- v8 may have ended since, and is empty if that was before it began. One of v7 that had not begun is empty too.
+    -- When a term was to end is in the reason, because the move cut the term itself.
     SELECT string_agg(DISTINCT coalesce(t.slug, coalesce(o.holder_user_id, o.holder_family_member_id)::text), ', ')
       INTO holders
       FROM registry.entitlements o LEFT JOIN registry.tenants t ON t.id = o.holder_tenant_id
-     WHERE o.offer_version_id = v7 AND o.ended_reason = 'superseded by Solo v8'
+     WHERE o.offer_version_id = v7 AND o.ended_reason LIKE 'superseded by Solo v8%'
        AND NOT EXISTS (
            SELECT 1 FROM registry.entitlements n
             WHERE n.offer_version_id = v8
@@ -67,9 +69,11 @@ BEGIN
                   IS NOT DISTINCT FROM
                   (o.holder_tenant_id, o.holder_user_id, o.holder_family_member_id, o.payer_user_id, o.payment_plan_id, o.terms_version)
               AND (isempty(n.in_effect) OR lower(n.in_effect) = o.ended_at
-                   OR isempty(o.in_effect) AND lower(n.in_effect) > o.ended_at));
+                   OR isempty(o.in_effect) AND lower(n.in_effect) > o.ended_at)
+              AND (n.state <> 'active' OR upper(n.in_effect) IS NOT DISTINCT FROM
+                   substring(o.ended_reason FROM 'was to end (.+)$')::timestamptz));
     IF holders IS NOT NULL THEN
-        RAISE EXCEPTION 'solo-grants-offer-withdrawal: [%] did not keep their plan and terms when they moved to Solo v8', holders;
+        RAISE EXCEPTION 'solo-grants-offer-withdrawal: [%] did not keep their plan, terms and end when they moved to Solo v8', holders;
     END IF;
 END $$;
 

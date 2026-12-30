@@ -5,6 +5,7 @@ use 5.42.0;
 use lib qw(lib t/lib);
 use App::Sqitch;
 use Capture::Tiny qw( capture );
+use Mojo::File qw( path );
 use Mojo::JSON qw( encode_json );
 use Mojo::Pg;
 use Mojo::URL;
@@ -155,7 +156,7 @@ subtest 'each holder moves and keeps terms and rate' => sub {
         my ( $old, $new, @more ) = entitlements( $db, holder_tenant_id => $id{$slug} )->@*;
         my ($then) = $was{$slug}->@*;
         is_deeply [ $old->@{qw( id offer_version_id state starts ended_reason stripe_subscription_id )} ],
-            [ $then->{id}, $v7, 'expired', $then->{starts}, 'superseded by Solo v8', $then->{stripe_subscription_id} ], "$slug: the old one ended";
+            [ $then->{id}, $v7, 'expired', $then->{starts}, 'superseded by Solo v8' . ( defined $then->{ends} ? ", was to end $then->{ends}" : '' ), $then->{stripe_subscription_id} ], "$slug: the old one ended";
         is_deeply [ $new->@{qw( offer_version_id state payment_plan_id terms_version ends stripe_subscription_id )} ],
             [ $v8, 'active', $then->@{qw( payment_plan_id terms_version ends )}, undef ], '... the new one goes on, as agreed, for as long';
         is $new->{starts}, $old->{ends}, '... from that instant';
@@ -174,7 +175,9 @@ subtest 'verify finds what is missing' => sub {
     my ( $uri, $db ) = before('verified');
     my $v7     = current($db)->{id};
     my ( $tenant, $left ) = map { tenant( $db, $_ ) } qw( checked left_out );
-    my $moved   = holds( $db, $v7, $OPEN, holder_tenant_id => $tenant );
+    my $until = tenant( $db, 'has_until' );
+    holds( $db, $v7, q{tstzrange(now() - interval '1 day', now() + interval '9 days', '[)')}, holder_tenant_id => $until );
+    my $moved = holds( $db, $v7, $OPEN, holder_tenant_id => $tenant );
     sqitch_ok( 'it deploys', $uri, 'deploy', @TO_CHANGE );
     my $v8 = current($db)->{id};
     sqitch_ok( 'it passes as deployed', $uri, 'verify', @ONLY_THIS );
@@ -195,7 +198,9 @@ subtest 'verify finds what is missing' => sub {
     my $list    = 'INSERT INTO registry.offer_version_resources (offer_version_id, resource_id) VALUES (?, ?)';
     my $unlist  = 'DELETE FROM registry.offer_version_resources WHERE offer_version_id = ? AND resource_id = ?';
     my $as_v7   = qr/Solo v8 differs from v7/;
-    my $lost    = qr/\[checked\] did not keep/;
+    my $lost    = qr/\[checked(?:, has_until)?\] did not keep/;
+    my $ends    = 'UPDATE registry.entitlements SET in_effect = tstzrange(lower(in_effect), %s, \'[)\') WHERE offer_version_id = ? AND holder_tenant_id = ?';
+    my $end     = $db->query( 'SELECT upper(in_effect) FROM registry.entitlements WHERE offer_version_id = ? AND holder_tenant_id = ?', $v8, $until )->array->[0];
     my @broken  = (
         [ 'v8 is a draft', qr/Solo v8 is not published/, [ [ sprintf( $version, 'published_at = NULL' ), $v8 ] ], [ [ sprintf( $version, 'published_at = now()' ), $v8 ] ] ],
         [ 'v7 is on offer', qr/Solo v7 is not superseded/,
@@ -218,9 +223,12 @@ subtest 'verify finds what is missing' => sub {
             [ [ q{UPDATE registry.entitlements SET in_effect = in_effect * tstzrange(NULL, now()) WHERE holder_tenant_id = ?}, $left ] ] ],
         [ 'a holder has another plan',       $lost, [ [ sprintf( $new, q{payment_plan_id = 'other'} ), $v8 ] ], [ [ sprintf( $new, q{payment_plan_id = 'revenue_share'} ), $v8 ] ] ],
         [ 'a holder agreed to other terms',  $lost, [ [ sprintf( $new, q{terms_version = 'other'} ), $v8 ] ],   [ [ sprintf( $new, q{terms_version = '2026-11-01'} ), $v8 ] ] ],
-        [ 'a holder was without it a while', $lost, [ [ sprintf( $new, q{in_effect = tstzrange(lower(in_effect) + interval '1 hour', NULL, '[)')} ), $v8 ] ],
-            [ [ sprintf( $new, q{in_effect = tstzrange(lower(in_effect) - interval '1 hour', NULL, '[)')} ), $v8 ] ] ],
-        [ 'a holder got nothing', $lost, [ [ sprintf( $new, 'offer_version_id = gen_random_uuid()' ), $v8 ] ],
+        [ 'a holder was without it a while', $lost, [ [ sprintf( $new, q{in_effect = tstzrange(lower(in_effect) + interval '1 hour', upper(in_effect), '[)')} ), $v8 ] ],
+            [ [ sprintf( $new, q{in_effect = tstzrange(lower(in_effect) - interval '1 hour', upper(in_effect), '[)')} ), $v8 ] ] ],
+        [ 'a limited term became endless', qr/\[has_until\] did not keep/, [ [ sprintf( $ends, 'NULL' ), $v8, $until ] ], [ [ sprintf( $ends, "'$end'" ), $v8, $until ] ] ],
+        [ 'a limited term got longer',     qr/\[has_until\] did not keep/, [ [ sprintf( $ends, "'$end'::timestamptz + interval '1 day'" ), $v8, $until ] ], [ [ sprintf( $ends, "'$end'" ), $v8, $until ] ] ],
+        [ 'an endless term became limited', $lost, [ [ sprintf( $ends, q{now() + interval '1 day'} ), $v8, $tenant ] ], [ [ sprintf( $ends, 'NULL' ), $v8, $tenant ] ] ],
+        [ 'a holder got nothing', $lost, [ [ sprintf( $new, 'offer_version_id = gen_random_uuid()' ) . ' AND holder_tenant_id = ?', $v8, $tenant ] ],
             [ [ q{UPDATE registry.entitlements SET offer_version_id = ? WHERE holder_tenant_id = ? AND id <> ?}, $v8, $tenant, $moved ] ] ],
     );
     for my $break (@broken) {
@@ -238,6 +246,32 @@ subtest 'verify finds what is missing' => sub {
     $db->query( q{UPDATE registry.entitlements SET state = 'expired', ended_at = now(), ended_reason = 'x', in_effect = in_effect * tstzrange(NULL, now()) WHERE offer_version_id = ?}, $v8 );
     unguarded( [ sprintf( $version, 'superseded_at = now()' ), $v8 ] );
     sqitch_ok( 'it passes after the billing job, an ending and a later version', $uri, 'verify', @ONLY_THIS );
+    $db->disconnect;
+};
+
+# Sqitch could not take back a v8 that has holders, so nothing of one that fails may be there.
+subtest 'a deploy whose outcome is wrong leaves nothing behind' => sub {
+    my ($of_deploy, $of_verify) = map { my ($last) = reverse path("sql/$_/$CHANGE.sql")->slurp =~ /^(DO \$\$.*?^END \$\$;)$/msg; $last } qw( deploy verify );
+    is $of_deploy, $of_verify, 'the deploy ends by asking what verify asks';
+
+    my ( $uri, $db ) = before('fails');
+    my $v7 = current($db)->{id};
+    my ( $tenant, $odd ) = map { tenant( $db, $_ ) } qw( holds_it odd_record );
+    holds( $db, $v7, $OPEN, holder_tenant_id => $tenant );
+    # One that says it was moved, and was not.
+    my $record = holds( $db, $v7, q{tstzrange(now() - interval '2 days', now() - interval '1 day', '[)')}, holder_tenant_id => $odd,
+        state => 'expired', ended_reason => 'superseded by Solo v8', ended_at => \q{now() - interval '1 day'} );
+    my @before = ( current($db), resources($db), map { entitlements( $db, holder_tenant_id => $_ ) } $tenant, $odd );
+
+    my ( $ok, $said ) = sqitch( $uri, 'deploy', '--verify', @TO_CHANGE );
+    ok !$ok, 'the deploy fails';
+    like $said, qr/\[odd_record\] did not keep/, 'and says why';
+    is_deeply [ current($db), resources($db), map { entitlements( $db, holder_tenant_id => $_ ) } $tenant, $odd ], \@before, 'all is as it was';
+    is $db->query( 'SELECT count(*) FROM sqitch.changes WHERE change = ?', $CHANGE )->array->[0], 0, 'and sqitch has no record of it';
+
+    $db->query( 'DELETE FROM registry.entitlements WHERE id = ?', $record );
+    sqitch_ok( 'once that is mended the next deploy goes through', $uri, 'deploy', '--verify', @TO_CHANGE );
+    isnt current($db)->{id}, $v7, 'with the new version on sale';
     $db->disconnect;
 };
 
