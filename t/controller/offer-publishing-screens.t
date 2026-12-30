@@ -109,7 +109,7 @@ subtest 'admin completes offer publishing over http' => sub {
     $t->content_like(qr/Life drawing/)->content_like(qr/\$40/);
     my %reviewed = map { $_->text => $_->next->all_text } $t->tx->res->dom->find('#workflow-content dt')->each;
     is_deeply [ @reviewed{ 'Refund policy', 'Change policy', 'Use policy', 'Expiry policy' } ],
-        [ 'None', 'None', 'Optional attendance', 'Never' ], 'the review shows every chosen policy by name before publishing';
+        [ 'None: all sales are final', 'None', 'Optional attendance', 'Never' ], 'the review shows every chosen policy by name before publishing';
 
     like submit_step( $t, 'publish', action => 'publish' ), qr{/complete\z},
         'publishing lands on the complete page';

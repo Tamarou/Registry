@@ -79,6 +79,7 @@ subtest 'dates are told, and that they lie in the past' => sub {
     @all = $c->program('Early week');
     $all[5] = { sibling => 'none', early_bird_until => '2099-01-02T00:00' };
     $at = $c->talk( admin => $c->start( admin => 'session-setup' ), @all[ 0 .. $#all - 1 ] );
+    like $at->{text}, qr/^Refund policy\nNone: all sales are final$/m, 'the review says what it means that there is no refund';
     like $at->{text}, qr/^Only until 2099-01-02 00:00 in the location's time$/m, 'one that is not over is as it was';
 };
 
