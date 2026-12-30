@@ -881,10 +881,10 @@ their failures. It keeps its units and stays in effect while past due.
     }
 
     # Grants the make-up credit an absence earns under use policy $use: a $0
-    # entitlement to the current version of its offer, under that version's
+    # entitlement to the newest published version of its offer, on sale or not, under that version's
     # one-time plan, held and paid for as this one is, in effect from now for
     # credit_days, with no payment and no units. Its id, or undef when
-    # max_per_term credits already exist, or the offer has no current version
+    # max_per_term credits already exist, or the offer has no published version
     # or one-time plan (the admins are told). Call under this entitlement's lock.
     method _earn_makeup ( $db, $use ) {
         my $count = $db->select( 'entitlement_uses', 'count(credit_entitlement_id)', { entitlement_id => $id } )->array->[0];
@@ -893,11 +893,11 @@ their failures. It keeps its units and stays in effect while past due.
         require Registry::DAO::Offer;
         require Registry::DAO::Notification;
         my $offer   = Registry::DAO::Offer->find( $db, { id => $use->{offer_id} } );
-        my $version = $offer && $offer->current_version($db);
+        my $version = $offer && $offer->newest_published($db);
         my ($plan)  = $version ? grep { $_->{kind} eq 'one_time' } $version->payment_plans($db)->@* : ();
         unless ($plan) {
             __PACKAGE__->_tell_once( $db, $id, undef, 'makeup_unavailable', 'A make-up credit could not be made',
-                'An absence should have earned a make-up credit, but its offer has no current version with a one-time plan.' );
+                'An absence should have earned a make-up credit, but its offer has no published version with a one-time plan.' );
             return undef;
         }
         my ( $starts, $ends ) = $db->query( 'SELECT now(), now() + make_interval(days => ?)', $use->{credit_days} )->array->@*;
@@ -1252,8 +1252,12 @@ their failures. It keeps its units and stays in effect while past due.
     # on-sale resources those offers' current versions cover, or whose days or
     # occurrence belong to the project it holds, each at the cheapest version
     # its holder may choose now (choosable_for) that offers its payment plan;
-    # a resource no version qualifies is no target. Never one its holder
-    # already has a place in, which includes the one it holds.
+    # a resource no version qualifies is no target. Where that takes in its own
+    # offer, a place its stamped version covers is at that version, on sale or
+    # not: whoever holds an offer keeps the right to move. Only where the policy
+    # refunds a difference does another offer win, and then one that costs less
+    # than was paid for this booking. Never one its holder already has a place
+    # in, which includes the one it holds.
     method change_targets ($db) {
         $db = $db->db if $db isa Registry::DAO;
         require Registry::DAO::Offer;
@@ -1266,6 +1270,8 @@ their failures. It keeps its units and stays in effect while past due.
             if $targets eq 'same_offer';
 
         my %listed = ref $targets eq 'HASH' ? map { $_ => 1 } $targets->{offer_ids}->@* : ();
+        my @mine   = !%listed || $listed{ $own->offer_id } ? $own->covered_resources($db)->@* : ();
+        my %mine   = map { $_->id => 1 } @mine;
         my @resources = ref $targets eq 'HASH'
             ? map { $_->covered_resources($db)->@* } grep {defined}
               map { my $o = Registry::DAO::Offer->find( $db, { id => $_ } ); $o && $o->current_version($db) } sort keys %listed
@@ -1273,11 +1279,20 @@ their failures. It keeps its units and stays in effect while past due.
         my $plan = $self->payment_plan($db);
         my $ctx  = { holder_family_member_id => $holder_family_member_id, cart_lines => [],
             at => $db->query( q{SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')} )->array->[0] };
+        push @resources, @mine if %listed;
+
+        require Registry::DAO::WorkflowSteps::DecideChange;
+        my $refunds    = Registry::DAO::OfferVersion->price_difference_for( $own->policies->{change} // {} ) eq 'charge_and_refund';
+        my $costs_less = sub ( $version, $resource_id ) {
+            my $outcome = Registry::DAO::WorkflowSteps::DecideChange->outcome( $db, $self, $version, $resource_id );
+            return !$outcome->{errors} && $outcome->{difference_cents} < 0;
+        };
         my ( %seen, @out );
         for my $r ( grep { !$seen{ $_->id }++ && $free->($_) && $_->on_sale($db) } @resources ) {
-            my ($pick) = grep { ( !%listed || $listed{ $_->offer_id } ) && $_->plan_like( $db, $plan ) && $self->seats_fit( $db, $own, $_ ) }
+            my ($pick) = grep { ( !%listed || $listed{ $_->offer_id } ) && !( $mine{ $r->id } && $_->offer_id eq $own->offer_id ) && $_->plan_like( $db, $plan ) && $self->seats_fit( $db, $own, $_ ) }
                 map { $_->{version} } grep { !$_->{unmet}->@* }
                 Registry::DAO::OfferVersion->choosable_for( $db, $r->id, $ctx )->@*;
+            $pick = $own if $mine{ $r->id } && !( $refunds && $pick && $costs_less->( $pick, $r->id ) );
             push @out, { resource => $r, version => $pick } if $pick;
         }
         return \@out;

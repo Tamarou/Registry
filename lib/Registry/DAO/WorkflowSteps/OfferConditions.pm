@@ -8,7 +8,7 @@ use Object::Pad;
 class Registry::DAO::WorkflowSteps::OfferConditions :isa(Registry::DAO::WorkflowStep) {
     use constant CONNECTOR => 'open';
     use DateTime;
-    use Registry::DAO::WorkflowSteps::ChangePolicy;
+    use Registry::DAO::Offer;
     use Registry::DAO::WorkflowSteps::GenerateOccurrences;
 
     # The one shape this step stores an instant in.
@@ -23,7 +23,7 @@ class Registry::DAO::WorkflowSteps::OfferConditions :isa(Registry::DAO::Workflow
             if ( $kind eq 'family_holds_entitlement' ) {
                 next if keys %$condition == 1;
                 my $ids     = $condition->{offer_ids};
-                my %current = map { $_->id => 1 } Registry::DAO::WorkflowSteps::ChangePolicy->current_offers($db)->@*;
+                my %current = map { $_->id => 1 } Registry::DAO::Offer->nameable($db);
                 return q{Choose the offers a sibling's place counts from among your offers}
                     unless keys %$condition == 2 && ref $ids eq 'ARRAY' && @$ids
                     && !grep { !( defined && !ref && $current{$_} ) } @$ids;
@@ -100,7 +100,7 @@ class Registry::DAO::WorkflowSteps::OfferConditions :isa(Registry::DAO::Workflow
         my ($before)   = grep { $_->{kind} eq 'before' } @conditions;
         my $location   = ( $run->data->{session_program} // {} )->{location_id};
         return {
-            offers      => Registry::DAO::WorkflowSteps::ChangePolicy->current_offers($db),
+            offers      => [ Registry::DAO::Offer->nameable($db) ],
             sibling     => !$sibling ? 'none' : $sibling->{offer_ids} ? 'offers' : 'any',
             sibling_ids => { map { $_ => 1 } ( $sibling && $sibling->{offer_ids} // [] )->@* },
             # Shown back in the location's zone, as it was entered.

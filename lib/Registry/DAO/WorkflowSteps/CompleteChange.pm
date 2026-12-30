@@ -108,10 +108,18 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
             return $self->_stay($owed);
         }
 
-        my $live = Registry::PriceOps::Hold->live_sql('holds');
+        # From here under the locks of the place chosen and of the place it leaves, before any price is locked: the order
+        # is at Registry::DAO::Resource->locked.
+        my $target = Registry::DAO::Resource->locked_in_order( $db, $hold->resource_id, $entitlement->unit_resource_ids($db) )->{ $hold->resource_id };
+        my $live   = Registry::PriceOps::Hold->live_sql('holds');
         unless ( ( $db->query( "SELECT $live FROM holds WHERE id = ?", $hold->id )->array // [] )->[0] ) {
             # Paid after the hold lapsed. Registry never refunds a change fee,
-            # so the seats are taken again, under the target's lock, if free.
+            # so the seats are taken again, if free.
+            # Where nothing was paid nothing was agreed for good either: another
+            # price is granted only while it is on sale, and the person chooses again.
+            my $to = $change->{transfer};
+            return _choose_again( $db, $tx, $run, $entitlement, 'The price of that place has changed: choose where to move this booking again' )
+                if $to && !ref $payment && !Registry::DAO::OfferVersion->lock_on_sale( $db, $to->{offer_version_id} );
             $hold->release($db);
             my $again = eval {
                 Registry::PriceOps::Hold->place( $db, {
@@ -125,17 +133,16 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
                 die $@ unless $@ =~ /units free/;
                 return $self->_needs_admin( $db, $tx, $run, $data, $payment, 'the target occurrence is now full' )
                     if ref $payment;
-                return $self->_stay('That occurrence no longer has room');
+                return _choose_again( $db, $tx, $run, $entitlement, 'That occurrence no longer has room' );
             }
             $hold = $again;
             $run->update_data( $db, { change_hold => { %$change, hold_id => $hold->id } } );
         }
 
-        # Under the target's lock, as a booking is: the place may have gone off sale, or the child
+        # Asked under the target's lock, as of a booking: the place may have gone off sale, or the child
         # taken a place there some other way, while the person paid. Then nothing moves and
         # the charge is refunded in full.
-        my $target = Registry::DAO::Resource->locked( $db, $hold->resource_id );
-        my $unfit  = !$target->on_sale($db) ? 'the place you chose is no longer on sale'
+        my $unfit = !$target->on_sale($db) ? 'the place you chose is no longer on sale'
             : $entitlement->holder_has_place_in( $db, $target->id ) ? 'the child already has a place there' : undef;
         return $self->_refuse( $db, $tx, $run, $data, $entitlement, $payment, $hold, $unfit ) if $unfit;
 
@@ -282,16 +289,20 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         return $refund;
     }
 
+    # The place cannot be had any more ($why), and nothing was paid.
+    sub _choose_again ( $db, $tx, $run, $entitlement, $why ) {
+        my $result = Registry::DAO::WorkflowSteps::ChooseChangeTarget->choose_again( $db, $run, $entitlement, $why );
+        $tx->commit if $tx;
+        return $result;
+    }
+
     # The paid change cannot be made ($why): the hold is let go, nothing moves and the whole
     # charge is refunded, as a paid booking is when its class has gone (CompleteBooking). The
     # platform's fee is kept, as on every refund (ADR 003). Decided once, under the run's lock.
     method _refuse ( $db, $tx, $run, $data, $entitlement, $payment, $hold, $why ) {
         $hold->release($db);
         my $told = "Your change could not be made: $why, so your booking has not moved.";
-        unless ( ref $payment ) {
-            $tx->commit if $tx;
-            return $self->_stay($told);
-        }
+        return _choose_again( $db, $tx, $run, $entitlement, $told ) unless ref $payment;
         my $refund = { made => 0, decided_at => time, why => $why, refunds => [ {
             payment_id      => $payment->id,
             entitlement_id  => $entitlement->id,

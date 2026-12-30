@@ -7,4 +7,5 @@
 <section class="card">
   <h2><%= $basics->{offer_name} %> is published</h2>
   <p>This version of the offer cannot be changed.</p>
+  <p><a href="/offer-publishing">Go to Payments</a></p>
 </section>

@@ -40,6 +40,7 @@ my %EXCEPTION = (
     '/oauth/authorize' => "a connected app's OAuth client sends the person here to grant it access",
 
     # Pages a step of a journey sends you to, not a home.
+    '/offer-withdrawal'      => 'a button on Payments begins it, "Take back an offer"',
     '/auth/magic-link-sent'  => 'where making an account in a booking sends you once it has mailed your link',
     '/terms'                 => 'linked from every form that asks you to agree to it (signup review, checkout, in-studio offer)',
 );

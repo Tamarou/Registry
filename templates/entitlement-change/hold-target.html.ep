@@ -1,8 +1,11 @@
 %# ABOUTME: entitlement-change step: confirms the place chosen; continuing holds its seats while the person pays.
-%# ABOUTME: Shows the run's change_destination_id among the listed change_targets; nothing is posted but the continue.
+%# ABOUTME: Shows the run's change_destination_id among the listed change_targets; a second button goes back to choose another place.
 % extends 'layouts/workflow';
 % title 'Hold your new place';
-% stash description => 'The seats are held for you while you finish.';
+% my $is_free = stash('is_held') || stash('can_hold');
+% stash description => stash('is_held') ? 'The seats are held for you while you finish.'
+%   : $is_free ? 'Nothing is held yet. Once you hold the seats, they are yours while you finish.'
+%   : 'This place cannot be had now, and nothing is held for you.';
 % my ($chosen) = grep { $_->{id} eq (stash('change_destination_id') // '') } @{ stash('change_targets') // [] };
 %= include 'entitlement-change/_errors'
 
@@ -11,6 +14,9 @@
   <p>Move to <strong><%= $chosen->{name} %></strong>.</p>
   % }
   <div class="form-actions">
-    <button type="submit" class="btn btn-primary">Hold these seats</button>
+    % if ($is_free) {
+    <button type="submit" class="btn <%= @{ stash('errors') // [] } ? 'btn-secondary' : 'btn-primary' %>">Hold these seats</button>
+    % }
+    %= include 'entitlement-change/_another_place', is_main => !$is_free || @{ stash('errors') // [] }
   </div>
 </form>

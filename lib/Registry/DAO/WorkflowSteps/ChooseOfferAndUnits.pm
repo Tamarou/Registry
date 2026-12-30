@@ -15,6 +15,9 @@ class Registry::DAO::WorkflowSteps::ChooseOfferAndUnits :isa(Registry::DAO::Work
     use Registry::DAO::WorkflowSteps::ChooseOccurrence;
 
     method process ( $db, $form_data, $run = undef ) {
+        return __PACKAGE__->another_class( $db, $run ) if $form_data->{choose_again};
+        return { stay => 1, errors => ['This booking is already being paid for'] }
+            if Registry::DAO::WorkflowSteps::ChooseOccurrence->is_being_paid( $db, $run );
         my ( $version, $count ) = $form_data->@{qw( offer_version_id count )};
         my $occurrence_id = $run && $run->data->{booking_occurrence_id};
         if ( my $refusal = __PACKAGE__->refusal( $db, $occurrence_id, $version, $count ) ) {
@@ -25,6 +28,12 @@ class Registry::DAO::WorkflowSteps::ChooseOfferAndUnits :isa(Registry::DAO::Work
             return { stay => 1, errors => [$why] };
         }
         return { booking_offer_version_id => $version, booking_count => 0 + $count };
+    }
+
+    # Takes $run back to the choice of a class.
+    sub another_class ( $class, $db, $run ) {
+        return { stay => 1 } unless $run->go_back_to( $db, 'occurrence' );
+        return { stay => 1, redirect => join '/', '', $run->workflow($db)->slug, $run->id, 'occurrence' };
     }
 
     # The current offer versions covering occurrence-resource $occurrence_id.
@@ -39,11 +48,17 @@ class Registry::DAO::WorkflowSteps::ChooseOfferAndUnits :isa(Registry::DAO::Work
     # a version superseded or an occurrence closed meanwhile is refused there.
     # Room is the hold's own check, under the occurrence's lock.
     sub refusal ( $class, $db, $occurrence_id, $version_id, $count ) {
-        return 'Choose one of the listed classes'
+        return 'That class can no longer be booked. Choose one of the listed classes'
             unless Registry::DAO::WorkflowSteps::ChooseOccurrence->bookable( $db, $occurrence_id );
         my $want = defined $version_id && !ref $version_id ? $version_id : '';
         my ($version) = grep { $_->id eq $want } $class->offers( $db, $occurrence_id )->@*;
-        return 'Choose one of the listed offers' unless $version;
+        unless ($version) {
+            # One that was on sale for this class is told by name; any other is nobody's to know of.
+            my $was = $want =~ /\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z/i && Registry::DAO::OfferVersion->find( $db, { id => $want } );
+            my $gone = $was && $was->published_at && $was->buys( $db, $occurrence_id )
+                ? Registry::DAO::Offer->find( $db, { id => $was->offer_id } )->name . ' is no longer sold. ' : '';
+            return "${gone}Choose one of the listed offers";
+        }
         return 'Choose how many, a whole number of at least one'
             unless defined $count && !ref $count && $count =~ /\A[1-9][0-9]*\z/;
         return sprintf 'This offer takes at most %d per booking', $version->per_booking_cap
@@ -53,10 +68,7 @@ class Registry::DAO::WorkflowSteps::ChooseOfferAndUnits :isa(Registry::DAO::Work
         return;
     }
 
-    my %REVIEWED = (
-        refund => 'Refunds are reviewed by the tenant before they are made.',
-        change => 'Changes are reviewed by the tenant.',
-    );
+    my %REVIEWED = ( change => 'Changes are reviewed by the tenant.' );
     my %PRICE_DIFFERENCE = (
         charge_and_refund => 'Moving to a different price charges or refunds the difference.',
         charge_only       => 'Moving to a different price charges the difference.',
@@ -67,15 +79,6 @@ class Registry::DAO::WorkflowSteps::ChooseOfferAndUnits :isa(Registry::DAO::Work
     sub policy_words ( $class, $version ) {
         my $p = $version->policies;
         my sub money ($cents) { $cents ? sprintf( 'for $%.2f', $cents / 100 ) : 'free of charge' }
-        my %refund = (
-            none              => sub { 'Sales are final.' },
-            full_until_cutoff => sub ($r) {
-                defined $r->{cutoff_hours}
-                    ? "Full refund up to $r->{cutoff_hours} hours before."
-                    : "Full refund until $r->{cutoff_at}.";
-            },
-            keep_fee_with_admin_exception => sub { 'Refunds keep the fee unless the tenant makes an exception.' },
-        );
         my %change = (
             none   => sub { 'Bookings cannot be rescheduled.' },
             window => sub ($c) { "Reschedule up to $c->{window_hours} hours before, " . money( $c->{fee_cents} ) . '.' },
@@ -88,8 +91,8 @@ class Registry::DAO::WorkflowSteps::ChooseOfferAndUnits :isa(Registry::DAO::Work
             },
         );
         my %expiry = ( end_of_occurrence   => sub { 'The booking ends when the class does.' } );
-        my @words;
-        for ( [ refund => \%refund ], [ change => \%change ], [ use => \%use ], [ expiry => \%expiry ] ) {
+        my @words = $version->refund_words;
+        for ( [ change => \%change ], [ use => \%use ], [ expiry => \%expiry ] ) {
             my ( $name, $words ) = @$_;
             my $policy = $p->{$name} or next;
             my $say    = $words->{ $policy->{kind} } or next;

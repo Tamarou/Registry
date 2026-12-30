@@ -9,17 +9,21 @@ first_step: list-or-create
 
 steps:
   - slug: list-or-create
+    label: Location
     description: Select an existing location to edit or create a new one
     class: Registry::DAO::WorkflowSteps::LocationList
 
   - slug: location-details
+    label: Details
     description: Location name, address, and capacity
     class: Registry::DAO::WorkflowSteps::LocationDetails
 
   - slug: select-contact
+    label: Contact
     description: Assign a contact person for this location
     class: Registry::DAO::WorkflowSteps::LocationContact
 
   - slug: complete
+    label: Done
     description: Location saved
     class: Registry::DAO::WorkflowStep

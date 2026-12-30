@@ -8,17 +8,22 @@ roles: [parent, admin, staff]
 
 steps:
   - slug: choose
+    label: Booking
     description: Choose the booking to refund
     class: Registry::DAO::WorkflowSteps::SelectEntitlementForRefund
   - slug: decide
+    label: Refund terms
     description: Read the booking's refund terms and ask; the policy computes the outcome
     class: Registry::DAO::WorkflowSteps::DecideRefund
   - slug: await-approval
+    label: Approval
     description: Wait for an admin when the policy needs approval
     class: Registry::DAO::WorkflowSteps::AwaitApproval
   - slug: apply
+    label: Refund
     description: Ask for the approved refund, after stopping the instalments
     class: Registry::DAO::WorkflowSteps::ApplyRefundPolicy
   - slug: done
+    label: Done
     description: The refund has been requested, or the offer's refusal, or the admin's decline
     class: Registry::DAO::WorkflowStep

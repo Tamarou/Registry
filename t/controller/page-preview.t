@@ -387,9 +387,10 @@ subtest 'every other page keeps its headers' => sub {
 
 subtest 'links have no address' => sub {
     for my $page ( $THEME->page_names->@* ) {
-        my @seen_by = $page eq $FRONT ? @ROLES : qw( staff admin );
+        my @seen_by = $page eq $FRONT ? @ROLES : $page =~ m{\Aoffer-withdrawal/} ? 'admin' : qw( staff admin );
+        my $text    = $TEXT{$page} // $THEME->source($page);
         for my $role (@seen_by) {
-            my $dom = dom( preview( $admin, page => $page, as => $role, source => "$TEXT{$page}\n[a link](/classes) and [another](https://example.com/)\n" )->status_is(200) );
+            my $dom = dom( preview( $admin, page => $page, as => $role, source => "$text\n[a link](/classes) and [another](https://example.com/)\n" )->status_is(200) );
             my @links = $dom->find('a, area')->each;
             cmp_ok scalar @links, '>', 3, "$page as $role: there are links";
             is_deeply [ map { "$_" } grep { exists $_->{href} || exists $_->{'xlink:href'} || exists $_->{ping} } @links ], [], '... and none has an address';

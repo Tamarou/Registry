@@ -755,6 +755,8 @@ legend {
 
 /* Platform web components that hold sections: an unknown element is inline */
 family-home,
+offer-choice,
+offer-take-back,
 program-list {
   display: block;
 }
@@ -1751,6 +1753,11 @@ footer {
 .table th {
   font-weight: var(--font-weight-bold);
   color: var(--text-secondary);
+}
+
+/* A long name breaks, so that a phone shows the other columns. */
+.offers-table td:first-child {
+  overflow-wrap: anywhere;
 }
 
 .table-scroll,

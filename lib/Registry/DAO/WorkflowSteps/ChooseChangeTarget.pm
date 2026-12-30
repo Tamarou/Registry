@@ -1,5 +1,5 @@
 # ABOUTME: entitlement-change step: checks a change against the entitlement's stamped policy and lists its targets.
-# ABOUTME: Targets are what its change policy lists (its own offer's places, listed offers, or its program) that are on sale and have room.
+# ABOUTME: Targets are the places its change policy lists (its own offer's, on sale or not, listed offers', or its program's) that have room.
 use 5.42.0;
 use utf8;
 
@@ -8,6 +8,7 @@ use Object::Pad;
 class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::WorkflowStep) {
     use constant CONNECTOR => 'people';
     use Registry::DAO::Entitlement;
+    use Registry::DAO::EntitlementRequest;
     use Registry::DAO::Offer;
     use Registry::DAO::Resource;
     use Registry::DAO::WorkflowSteps::GenerateOccurrences;
@@ -24,11 +25,39 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
         }
         return {
             change_entitlement_id => $entitlement->id,
-            change_targets        => [ map { {
-                id => $_->{resource}->id, name => $_->{resource}->name, price_cents => $_->{version}->price_cents,
-                offer_name => Registry::DAO::Offer->find( $db, { id => $_->{version}->offer_id } )->name,
-            } } __PACKAGE__->targets( $db, $entitlement )->@* ],
+            change_targets        => __PACKAGE__->listed( $db, $entitlement ),
         };
+    }
+
+    # Takes $run back to where the person chooses a place for $entitlement, with the places listed anew; the page there
+    # says $why, when there is something to explain. In the caller's transaction, if it has one. Of a change that an admin
+    # approved, only that place was approved: it ends, and its last page offers a new change.
+    sub choose_again ( $class, $db, $run, $entitlement, $why = undef ) {
+        return { change_refused => $why // 'You asked for another place than the one that was approved' }
+            if Registry::DAO::EntitlementRequest->for_run( $db, $run->id );
+        my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        return { stay => 1 } unless $run->go_back_to( $db, 'choose-destination' );
+        $run->update_data( $db, { change_again => $why, ( map { $_ => undef } qw( change_hold change_outcome change_destination_id ) ),
+            change_targets => $class->listed( $db, $entitlement ) } );
+        $tx->commit if $tx;
+        return { stay => 1, redirect => join '/', '', $run->workflow($db)->slug, $run->id, 'choose-destination' };
+    }
+
+    # What the button "Choose another place" of a step before the hold does.
+    sub another_place ( $class, $db, $run ) {
+        my $id = $run->data->{change_entitlement_id};
+        my $entitlement = defined $id && !ref $id && Registry::DAO::Entitlement->find( $db, { id => $id } );
+        return { stay => 1, errors => ['Choose a booking to change'] } unless $entitlement;
+        if ( my $refusal = $class->stranger( $entitlement, $run->data->{user} ) ) { return { stay => 1, errors => [$refusal] } }
+        return $class->choose_again( $db, $run, $entitlement );
+    }
+
+    # Its targets as choose-destination's page lists them.
+    sub listed ( $class, $db, $entitlement ) {
+        return [ map { {
+            id => $_->{resource}->id, name => $_->{resource}->name, price_cents => $_->{version}->price_cents,
+            offer_name => Registry::DAO::Offer->find( $db, { id => $_->{version}->offer_id } )->name,
+        } } $class->targets( $db, $entitlement )->@* ];
     }
 
     # A link that names a booking shows that booking's change: $run if it is about it, else the change of it
