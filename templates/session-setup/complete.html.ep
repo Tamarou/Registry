@@ -12,7 +12,7 @@
   <p>It covers <%= join '; ', @{ $state->{sessions} } %>.</p>
   <p>This version of the price cannot be changed.</p>
   % if ($state->{program} && $state->{program}->status eq 'published') {
-  <p>The program "<%= $named %>" is published, so families can choose this price for each session it covers that is published too.</p>
+  <p>The program "<%= $named %>" is published, so families can choose this price, under its terms, for each session it covers that is published and has not begun.</p>
   % } else {
   <p>Families cannot choose it yet: the program "<%= $named %>" is not published. A person publishes it on <a href="/admin-dashboard">the dashboard</a>: under Program Overview, choose All, then Publish at that program.</p>
   % }

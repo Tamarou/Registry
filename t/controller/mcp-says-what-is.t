@@ -23,7 +23,7 @@ subtest 'a price that is published is not on sale before its program is' => sub 
     is $told->{step}, 'complete', 'the price is published';
     my $text = sub { return $c->status( admin => $told )->{text} };
     my $no   = q{Families cannot choose it yet: the program "Program 1" is not published. A person publishes it on the dashboard: under Program Overview, choose All, then Publish at that program.};
-    my $yes  = q{The program "Program 1" is published, so families can choose this price for each session it covers that is published too.};
+    my $yes  = q{The program "Program 1" is published, so families can choose this price, under its terms, for each session it covers that is published and has not begun.};
     my $pay  = 'Families can pay only once your Stripe account is ready. A person sets that up under Payments.';
     my $says = sub ( $what, @lines ) {
         my $page = $text->();
