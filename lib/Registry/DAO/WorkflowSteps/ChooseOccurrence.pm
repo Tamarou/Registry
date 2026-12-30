@@ -16,11 +16,17 @@ class Registry::DAO::WorkflowSteps::ChooseOccurrence :isa(Registry::DAO::Workflo
     method process ( $db, $form_data, $run = undef ) {
         # A run's start submits only what the link carried: show the list.
         return { stay => 1 } unless exists $form_data->{occurrence_id};
+        return { stay => 1, errors => ['This booking is already being paid for'] } if __PACKAGE__->is_being_paid( $db, $run );
         my $id = $form_data->{occurrence_id};
         my $resource = __PACKAGE__->bookable( $db, $id )
             or return { stay => 1, errors => ['Choose one of the listed classes'] };
         return { stay => 1, errors => ['That class is full'] } unless $resource->free_units($db) > 0;
         return { booking_occurrence_id => $resource->id };
+    }
+
+    # Whether a payment for $run has begun, maybe in another tab since the request read it: another choice would take it back.
+    sub is_being_paid ( $class, $db, $run ) {
+        return $run && defined $db->query( q{SELECT data->>'owed_payment_id' FROM workflow_runs WHERE id = ?}, $run->id )->array->[0];
     }
 
     # This schema's published offer versions that are not superseded.

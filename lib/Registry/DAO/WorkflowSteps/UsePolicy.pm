@@ -8,16 +8,17 @@ use Object::Pad;
 class Registry::DAO::WorkflowSteps::UsePolicy :isa(Registry::DAO::WorkflowStep) {
     use constant CONNECTOR => 'open';
     use Registry::DAO::Offer;
+    use Registry::DAO::WorkflowSteps::OfferBasics;
 
     my $UUID = qr/\A[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z/i;
     # A whole number from 1 to 3650, as OfferVersion accepts.
     my $DAYS = sub ($v) { defined $v && !ref $v && $v =~ /\A[1-9][0-9]{0,3}\z/ && $v <= 3650 };
 
-    # This schema's offers whose current version covers a class: the make-up choices.
-    # Unqualified, so only this schema's offers are found.
-    sub class_offers ( $class, $db ) {
-        return [ grep { my $v = $_->current_version($db); $v && $v->class_project_id }
-            Registry::DAO::Offer->find( $db, {}, { -asc => 'name' } ) ];
+    # This schema's offers on sale that cover a class: the make-up choices. The one that the version before the run
+    # $data's promises stays among them off sale. Unqualified, so only this schema's offers are found.
+    sub class_offers ( $class, $db, $data ) {
+        my $promised = ( Registry::DAO::WorkflowSteps::OfferBasics->policies_before( $db, $data )->{use} // {} )->{offer_id};
+        return [ grep { $_->newest_published($db)->class_project_id } Registry::DAO::Offer->nameable( $db, [ $promised // () ] ) ];
     }
 
     # Why $policy is not one this step records, or nothing. Publish asks it
@@ -29,7 +30,7 @@ class Registry::DAO::WorkflowSteps::UsePolicy :isa(Registry::DAO::WorkflowStep) 
 
         my $id = $policy->{offer_id};
         return 'Choose one of your current class offers for make-ups'
-            unless defined $id && !ref $id && $id =~ $UUID && grep { $_->id eq $id } $class->class_offers($db)->@*;
+            unless defined $id && !ref $id && $id =~ $UUID && grep { $_->id eq $id } $class->class_offers( $db, $data )->@*;
         return 'A make-up credit lasts a whole number of days from 1 to 3650' unless $DAYS->( $policy->{credit_days} );
         return 'Choose what a refund does to unused make-up credits: end them or keep them'
             if exists $policy->{on_refund} && ( ref $policy->{on_refund} || ( $policy->{on_refund} // '' ) !~ /\A(?:end|keep)\z/ );
@@ -57,7 +58,7 @@ class Registry::DAO::WorkflowSteps::UsePolicy :isa(Registry::DAO::WorkflowStep) 
 
     method prepare_template_data ( $db, $run, $params = {} ) {
         return { %{ $run->data // {} },
-            makeup_offers => [ map { { id => $_->id, name => $_->name } } __PACKAGE__->class_offers($db)->@* ] };
+            makeup_offers => [ map { { id => $_->id, name => $_->listed_as($db) } } __PACKAGE__->class_offers( $db, $run->data // {} )->@* ] };
     }
 }
 

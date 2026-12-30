@@ -2,7 +2,7 @@
 -- ABOUTME: In registry and every tenant schema; new tenants get it through clone_schema.
 
 -- Deploy registry:workflow-runs-starter-index to pg
--- requires: workflow-plain-words
+-- requires: workflow-step-labels
 
 BEGIN;
 

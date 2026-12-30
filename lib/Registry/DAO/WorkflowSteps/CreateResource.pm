@@ -20,23 +20,24 @@ class Registry::DAO::WorkflowSteps::CreateResource :isa(Registry::DAO::WorkflowS
 
     # The payments page: the request tenant's Stripe account status (read from
     # the tenant row Stripe's webhook and the onboarding return keep; Stripe is
-    # not asked) and its offers with a current published version. Named:
+    # not asked) and its published offers, on sale and off. Named:
     # requester (see Registry::Guard). A requester who is not this tenant's
     # admin, or none, gets a Registry::Refusal and nothing read.
     sub landing_data ( $class, $db, $params = {}, %opt ) {
         if ( my $refusal = Registry::Guard::step_refusal( $db, $opt{requester}, AUTHORITY ) ) { return $refusal }
         my $tenant = Registry::DAO::Tenant->find( $db, { slug => $opt{requester}{tenant} } );
         my @offers = map {
-            my $current = $_->current_version($db);
-            $current ? +{ name => $_->name, version => $current->version, price_cents => $current->price_cents,
-                          currency => $current->currency } : ()
-        } Registry::DAO::Offer->find( $db, {}, { -asc => 'name' } );
-        return { account_status => $tenant ? $tenant->connect_status : 'not_started', offers => \@offers };
+            my $newest = $_->newest_published($db);
+            $newest ? +{ id => $_->id, name => $_->listed_as($db), version => $newest->version, price_cents => $newest->price_cents,
+                         currency => $newest->currency, puts_back => $_->state($db) eq 'off_sale' && $_->can_have_new_version($db) } : ()
+        } Registry::DAO::Offer->for_admin($db)->@*;
+        return { account_status => $tenant ? $tenant->connect_status : 'not_started', offers => \@offers,
+            has_to_take_back => scalar Registry::DAO::Offer->to_take_back($db)->@* };
     }
 
     method process ( $db, $form_data, $run = undef ) {
         my %f = map { $_ => ( ref $form_data->{$_} ? '' : $form_data->{$_} // '' ) }
-            qw( resource_mode resource_name resource_kind capacity event_id class_project_id );
+            qw( resource_mode resource_name resource_kind capacity event_id class_project_id offer_id );
 
         # The run's user, which the controller seeds server-side, never the
         # form's, and their role in the tenant whose schema the run is in: the
@@ -46,6 +47,17 @@ class Registry::DAO::WorkflowSteps::CreateResource :isa(Registry::DAO::WorkflowS
         my $tenant = $db->query('SELECT current_schema()')->array->[0];
         return { stay => 1, errors => ['Only an administrator of this tenant can choose what an offer sells'] }
             unless ( Registry::DAO::Tenant->role_in( $db, $tenant, $user->{id} ) // '' ) eq 'admin';
+
+        # The button of an offer: a new version of it, so what it sells is chosen already.
+        if ( $f{offer_id} =~ $UUID ) {
+            my $offer = Registry::DAO::Offer->find( $db, { id => $f{offer_id}, removed_at => undef } );
+            if ( $offer && $offer->can_have_new_version($db) ) {
+                my $newest = $offer->newest_published($db);
+                my $class  = $newest->class_project_id;
+                return { resource_choice => { offer_id => $offer->id,
+                    $class ? ( mode => 'class', class_project_id => $class ) : ( mode => 'existing', resource_id => $newest->resource_id ) } };
+            }
+        }
 
         return { resource_choice => { mode => 'existing' } } if $f{resource_mode} eq 'existing';
 

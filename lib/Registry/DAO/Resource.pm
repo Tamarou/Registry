@@ -322,6 +322,17 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
     # The resource, its row locked until the caller's transaction ends: every
     # grant and hold takes this lock first, so capacity is read and claimed
     # with no other claim in between.
+    #
+    # The order in which one transaction locks rows, so that no two wait for each other:
+    #   1. the workflow run
+    #   2. the entitlement that a change moves (a make-up credit, which has no place yet, comes after its place)
+    #   3. places: all it will need, by id (locked_in_order)
+    #   4. a place's waitlist entries, and its holds
+    #   5. offers: all it will need, by id (PublishOfferVersion, OfferVersion::with_offer_locked)
+    #   6. an offer's version (OfferVersion->lock_on_sale, Entitlement->accept, publishing, taking off sale)
+    # Leave out what you do not need, and never go back. Writing an entitlement locks no offer that anyone waits for, but
+    # drafting a version locks the place that it names: whoever drafts in a transaction of their own locks the place first.
+    # "places are locked before offers" in t/dao/offer-withdrawal.t races each pair: add yours there.
     sub locked ( $class, $db, $id ) {
         my $row = $db->query( 'SELECT * FROM resources WHERE id = ? FOR UPDATE', $id )->expand->hash;
         croak "no resource $id here" unless $row;

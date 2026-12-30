@@ -319,6 +319,11 @@ subtest 'the offer uses the version current at offer time' => sub {
         'a version published after the offer does not change the offered line';
     is $step->('cart')->prepare_template_data( $db, $run )->{lines}[0]{price}, '250.00', 'nor its price';
 
+    ok $step->('cart')->prepare_template_data( $db, $run )->{lines}[0]{is_promised}, 'and the cart has no button to remove it';
+    my $drop = { action => 'remove_line', family_member_id => $ann_kid->id, resource_id => $s->id };
+    like $run->process( $db, $step->('cart'), $drop )->{errors}[0], qr/held for you at the price you were offered/, 'nor does it take one that is sent';
+    is_deeply [ map { $_->{offer_version_id} } Registry::DAO::WorkflowRun->find( $db, { id => $run->id } )->data->{cart_lines}->@* ], [ $new->id ], 'so it stays';
+
     # And it is paid for as offered, though a newer version is now the one on sale.
     my $now = $db->query( q{SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')} )->array->[0];
     my ($current) = $CART->choosable( $db, $s->id, $bo_kid->id, [], $now )->@*;

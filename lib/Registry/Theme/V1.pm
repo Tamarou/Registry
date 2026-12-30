@@ -74,6 +74,40 @@ sub contracts ($class) {
                 };
             },
         },
+        'offer-withdrawal/choose' => {
+            title      => 'Take back an offer',
+            layout     => 'workflow',
+            describe   => { page => 'Taking back an offer: the list' },
+            components => { 'offer-choice' => { required => 1 } },
+        },
+        'offer-withdrawal/confirm' => {
+            title      => 'Take back an offer',
+            layout     => 'workflow',
+            describe   => { page => 'Taking back an offer: before the button' },
+            components => { 'offer-take-back' => { required => 1 } },
+        },
+        'offer-withdrawal/complete' => {
+            title    => 'Done',
+            layout   => 'workflow',
+            values   => ['offer.outcome'],
+            describe => {
+                page   => 'Taking back an offer: done',
+                values => { 'offer.outcome' => 'What was done: that the offer is off sale, or that it was removed.' },
+            },
+
+            # What Registry::DAO::WorkflowSteps::TakeBackOffer wrote. The page can be opened without it.
+            data => sub ($step_data) {
+                my $done  = $step_data->{taken_back} // {};
+                my $again = $done->{can_be_version} ? 'To put it back on sale, go to Payments and press "Put it back on sale" below it.' : 'To sell it again, go to Payments and publish it as a new offer.';
+                my %says = (
+                    off_sale => "is off sale. Nobody new can get it, and whoever has it keeps what they have. $again",
+                    remove   => 'was removed. It is no longer in your lists.',
+                );
+                my $says = $says{ $done->{action} // '' };
+                return { values => { 'offer.outcome' => $says ? qq{"$done->{name}" $says} : 'No offer was taken back.' } };
+            },
+            example => sub ($db) { return { taken_back => { name => 'Sample offer', action => 'off_sale', can_be_version => true } } },
+        },
         'tenant-storefront/program-listing' => {
             title      => 'Programs',
             layout     => 'app',
@@ -88,7 +122,7 @@ sub contracts ($class) {
 }
 
 # The class of each platform web component.
-sub components ($class) { return qw( Registry::Theme::V1::FamilyHome Registry::Theme::V1::ProgramList ) }
+sub components ($class) { return qw( Registry::Theme::V1::FamilyHome Registry::Theme::V1::OfferChoice Registry::Theme::V1::OfferTakeBack Registry::Theme::V1::ProgramList ) }
 
 # The names of the components that every page may use.
 sub general ($class) { return }

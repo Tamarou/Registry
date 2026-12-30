@@ -146,7 +146,7 @@ subtest 'each person is told of what they may use' => sub {
         'tenant-storefront'           => 'page',
         'user-creation'               => 'page task stops at complete for access',
     );
-    my %admin = ( %staff, map { $_ => 'task' } qw( in-studio-class-setup in-studio-schedule program-creation session-setup ) );
+    my %admin = ( %staff, map { $_ => 'task' } qw( in-studio-class-setup in-studio-schedule offer-withdrawal program-creation session-setup ) );
     $admin{'offer-publishing'} = 'page task';
     is_deeply $say->( $of{staff} ), \%staff, 'staff: pages, tasks and where each stops';
     is_deeply $say->( $of{admin} ), \%admin, 'an admin has these besides';
@@ -203,7 +203,7 @@ subtest 'the list costs the same however many workflows there are' => sub {
         local *DBI::connect              = sub { $connections++; goto &$connect };
         return scalar given( $who => 'list_workflows' )->{workflows}->@*;
     };
-    for my $of ( [ platform => 19 ], [ admin => 12 ], [ staff => 7 ] ) {
+    for my $of ( [ platform => 20 ], [ admin => 13 ], [ staff => 7 ] ) {
         my ( $who, $many ) = @$of;
         is $ask->($who), $many, "$who: $many workflows";
         cmp_ok $queries, '<=', 30, "for at most 30 queries" or diag $queries;

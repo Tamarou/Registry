@@ -279,6 +279,13 @@ the same offer:
   time** holds the new seats for 15 minutes. Then **Pay the change fee**
   (skipped when the fee is 0), then **Move my booking**. The old seats are
   freed only when the booking moves.
+- **After the 15 minutes.** **Move my booking** still works while the new time has
+  room. There is one exception: a move to another offer that cost nothing is refused
+  once that offer is off sale or has a new version, also when the new version has the
+  same price. Nothing was paid, so the price was not promised for longer. The
+  customer is taken back to the choice of a new time, with the reason, and nothing has
+  moved. When an administrator had approved the change, it ends there, and the customer
+  can start a new one. A change that was paid in time is made as it was agreed.
 
 After the window closes, the change screen says "Changes close 48 hours before
 the class starts". A booking whose offer allows no changes is refused with

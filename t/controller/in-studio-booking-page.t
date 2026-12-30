@@ -20,6 +20,7 @@ use Registry::DAO::Offer;
 use Registry::DAO::Payment;
 use Registry::DAO::Project;
 use Registry::DAO::Resource;
+use Registry::DAO::WorkflowRun;
 use Registry::Terms;
 
 my $test_db = Test::Registry::DB->new;
@@ -65,9 +66,10 @@ sub check_screen ( $t, $screen ) {
     is_deeply [ grep { $css !~ /\.\Q$_\E(?![\w-])/ } @classes ], [], "$screen uses design-system classes only";
 }
 
-# An anonymous visitor's client at the offer page for $seats.
-sub at_offers ($seats) {
+# The client of an anonymous visitor, or of $user, at the offer page for $seats.
+sub at_offers ( $seats, $user = undef ) {
     my $t = Test::Registry::Mojo->new('Registry');
+    authenticate_as( $t, $user ) if $user;
     $t->get_ok('/in-studio-booking')->status_is(200);
     my $form = $t->tx->res->dom->at('#workflow-content form');
     ok $form, 'the occurrence screen has a form' or return $t;
@@ -247,6 +249,76 @@ subtest 'a paid booker returning from Stripe sees the booking' => sub {
     ok $change, 'with a form that starts a reschedule' or return;
     like $change->all_text, qr/Reschedule/, 'labelled so';
     is $seats->free_units($db), 5, 'the booker holds the seat';
+};
+
+subtest 'an offer that goes off sale is named, and a class that cannot be had leads back to the classes' => sub {
+    my ( $class, $seats ) = occurrence('Trimming');
+    my ( $first, $second ) = map { offer( $class, $_, price_cents => 3000 ) } 'Early seat', 'Late seat';
+    my $booker = Test::Registry::Fixtures::create_user( $dao, { username => 'book_uma', name => 'Book Uma', email => 'uma@book.test', user_type => 'parent' } );
+    my $t = at_offers( $seats, $booker );
+    my $offer = $t->tx->req->url->path->to_string;
+    my sub choose ($version) { $t->post_ok( $offer => form => { offer_version_id => $version->id, count => 1, agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION } )->status_is(302) }
+    my sub off_sale ($version) { $db->query( 'UPDATE offer_versions SET superseded_at = now() WHERE id = ?', $version->id ) }
+
+    off_sale($first);
+    choose($first);
+    $t->get_ok($offer)->content_like( qr/Early seat is no longer sold\. Choose one of the listed offers/, 'the offer is named' )
+        ->element_exists( qq{input[value="${\ $second->id }"]}, 'and the other is listed' );
+    choose($second);
+    $t->get_ok( $t->tx->res->headers->location )->status_is(200);
+    $t->post_ok( $t->tx->res->dom->at('#workflow-content form')->attr('action') => form => { action => 'continue_logged_in' } )->status_is(302)->header_like( Location => qr{/hold\z} );
+    my $hold = $t->tx->res->headers->location;
+    $db->query( 'UPDATE resources SET capacity = 0 WHERE id = ?', $seats->id );
+    $t->post_ok( $hold => form => {} )->status_is(302);
+    $t->get_ok($hold)->content_like(qr/no longer has room/)->text_is( '#workflow-content button.btn-primary', 'Choose again', 'the way back is the main button' );
+    $t->post_ok( $hold => form => { choose_again => 1 } )->status_is(302)->header_like( Location => qr{/occurrence\z}, 'and leads to the classes' );
+    $t->get_ok( $t->tx->res->headers->location )->status_is(200)->content_unlike( qr/Trimming/, 'where the full one is not listed' );
+};
+
+subtest 'a class with no offer left has a way out' => sub {
+    my ( $class, $seats ) = occurrence('Carving');
+    my $only = offer( $class, 'Only seat' );
+    my $t = at_offers($seats);
+    my $page = $t->tx->req->url->path->to_string;
+    $db->query( 'UPDATE offer_versions SET superseded_at = now() WHERE id = ?', $only->id );
+    $t->get_ok($page)->status_is(200)->content_like(qr/no offers on sale/)->text_is( '#workflow-content button', 'Choose another class' );
+    $t->post_ok( $page => form => { choose_again => 1 } )->status_is(302)->header_like( Location => qr{/occurrence\z} );
+    $t->get_ok( $t->tx->res->headers->location )->status_is(200)->content_unlike(qr/Carving/);
+};
+
+# Each is sent by a request that read the run before it went on in another tab.
+subtest 'a booking that has gone on keeps its seats' => sub {
+    my ( $class, $seats ) = occurrence('Coiling');
+    my $version = offer( $class, 'Coil seat', price_cents => 3000 );
+    my $booker = Test::Registry::Fixtures::create_user( $dao, { username => 'book_vic', name => 'Book Vic', email => 'vic@book.test', user_type => 'parent' } );
+    my $t = Test::Registry::Mojo->new('Registry');
+    authenticate_as( $t, $booker );
+    $t->get_ok('/in-studio-booking')->status_is(200);
+    my ( $id, %early );
+    my sub run_now () { return Registry::DAO::WorkflowRun->find( $db, { id => $id } ) }
+    my %sent = ( occurrence => { occurrence_id => $seats->id }, offer => { offer_version_id => $version->id, count => 1, agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION },
+        account => { action => 'continue_logged_in' }, hold => {} );
+    for my $slug (qw( occurrence offer account hold )) {
+        my $url = $t->tx->res->dom->at('#workflow-content form')->attr('action');
+        $early{$slug} = run_now() if $id;
+        $t->post_ok( $url => form => $sent{$slug} )->status_is(302);
+        ($id) = $t->tx->res->headers->location =~ m{/([0-9a-f-]{36})/};
+        $t->get_ok( $t->tx->res->headers->location )->status_is(200) unless $slug eq 'hold';
+    }
+    $early{occurrence} = run_now();
+    my sub now () { my $run = run_now(); return [ $run->next_step($db)->slug, $run->data->@{qw( booking_occurrence_id booking_offer_version_id booking_hold owed_payment )}, $seats->free_units($db) ] }
+    my $before = now();
+    is_deeply [ $before->@[ 0, -1 ] ], [ 'payment', 5 ], 'one of six seats is held, to be paid for';
+
+    my sub step ($slug) { return $early{hold}->workflow($db)->get_step( $db, { slug => $slug } ) }
+    $early{hold}->process( $db, step('hold'), { choose_again => 1 } );
+    is_deeply now(), $before, 'Choose again gives no seat back when the run does not go back';
+
+    run_now()->update_data( $db, { owed_payment_id => 'started' } );
+    for my $slug (qw( occurrence offer )) {
+        is_deeply $early{$slug}->process( $db, step($slug), $sent{$slug} )->{errors}, ['This booking is already being paid for'], "another $slug is refused once it is being paid for";
+        is_deeply now(), $before, '... and the run stays where it is';
+    }
 };
 
 done_testing;

@@ -18,7 +18,8 @@ my @OWN = (
     ) ],
     [ 'Shared pieces that are not pages' => qw(
         errors/_of_step
-        admin/domains/_row admin-dashboard/_bulk_allowance admin-dashboard/_not_loaded entitlement-change/_outcome
+        offer-publishing/_changed
+        admin/domains/_row admin-dashboard/_bulk_allowance admin-dashboard/_not_loaded entitlement-change/_another_place entitlement-change/_outcome
         entitlement-decision/_change
         tenant-signup/_landing
     ) ],

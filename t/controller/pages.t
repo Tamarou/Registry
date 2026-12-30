@@ -404,7 +404,7 @@ subtest 'what a component is given' => sub {
     my $dom = $t->get_ok( '/page-probe/made/page?a=1&a=2&b=%3Cb%3E&c[x]=1&d' => $HOST{northpages} )->status_is(200)->tx->res->dom;
     my @seen = map { from_json( $_->text ) } $dom->find('shows-all pre')->each;
     my %same = ( tenant => 'northpages', person => 'Staff Person', roles => ['staff'], run => undef, step_data => { greeting => 'Hi' }, action => '/sent',
-        path => '/page-probe/made/page', count => 2, query => { a => '2', b => '<b>', 'c[x]' => '1', d => '' }, errors => {}, typed => undef, has_title => 1, db => 'Mojo::Pg::Database',
+        path => '/page-probe/made/page', count => 2, query => { a => '2', b => '<b>', 'c[x]' => '1', d => '' }, errors => {}, typed => undef, has_title => 1, db => 'Registry::DAO::Handle',
         keys => [ sort qw( tenant person roles run step_data action path query number count heading_level has_title errors typed ) ] );
     is_deeply $seen[0], { %same, number => 1, heading_level => 2 }, 'all that it may ask of the request';
     is_deeply $seen[1], { %same, number => 2, heading_level => 3 }, 'and the second block has its own place';

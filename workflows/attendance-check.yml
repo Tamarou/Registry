@@ -9,6 +9,7 @@ steps:
 - class: Registry::DAO::WorkflowSteps::AttendanceCheck::TenantProcessor
   description: Process all tenant schemas for attendance monitoring
   slug: process-tenants
+  label: Attendance
   # Background: the gate answers 404 to every browser request for it; the job
   # starts its runs directly. sql/deploy/background-workflows.sql sets the
   # same flag on stored rows.
@@ -17,6 +18,8 @@ steps:
 - class: Registry::DAO::WorkflowSteps::AttendanceCheck::MissingAttendanceProcessor
   description: Check for events missing attendance and send notifications
   slug: check-missing-attendance
+  label: Missing attendance
 - class: Registry::DAO::WorkflowSteps::AttendanceCheck::UpcomingEventProcessor
   description: Check for upcoming events and send reminder notifications
   slug: check-upcoming-events
+  label: Upcoming events

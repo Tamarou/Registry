@@ -258,8 +258,8 @@ the author's resource `run:<slug>` (ADR 004, rulings (b) and (c), and
   such version, and since v3 the same migration moves the active holders at
   the same price. The sweep (see Lapse) then copies what is new to them.
   When a holder outside SACP exists, perigrin decides whether that stays the rule.
-- **Tenants hold their run rights through Solo.** The version in force, v7
-  (`solo-grants-page-editor`), lists a run right for every shipped workflow
+- **Tenants hold their run rights through Solo.** The version in force, v8
+  (`solo-grants-offer-withdrawal`), lists a run right for every shipped workflow
   that `Registry::WorkflowDivergence::never_copied` does not name, the page
   editor (`run:page-editor`) among them. Those it names are `registry`'s: the
   signup funnel, the apex storefront, the platform's screens and its home. A

@@ -59,4 +59,19 @@ subtest 'answering an earlier step again moves the run back to it' => sub {
     is at($run), 'one', 'back at one';
 };
 
+subtest 'a request that read the run before it went on does not take it back' => sub {
+    my $run = $workflow->new_run($db);
+    $run->process( $db, $step{one}, {} );
+    my $early = Registry::DAO::WorkflowRun->find( $db, { id => $run->id } );
+    $run->process( $db, $step{two}, {} );
+    $early->process( $db, $step{one}, {} );
+    is at($run), 'two', 'it stays at two';
+    is $early->next_step($db)->slug, 'three', 'the request knows where it stands now';
+    $early->process( $db, $early->next_step($db), {} );
+    is at($run), 'three', '... and can go on from there';
+
+    Registry::DAO::WorkflowRun->find( $db, { id => $run->id } )->process( $db, $step{one}, {} );
+    is at($run), 'one', 'one that read it there takes it back on purpose';
+};
+
 done_testing;

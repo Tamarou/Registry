@@ -59,7 +59,7 @@ class Registry::DAO::WorkflowSteps::ChangePolicy :isa(Registry::DAO::WorkflowSte
         my $targets = $policy->{targets};
         if ( ref $targets eq 'HASH' ) {
             my $ids     = $targets->{offer_ids};
-            my %current = map { $_->id => 1 } $class->current_offers($db)->@*;
+            my %current = map { $_->id => 1 } $class->target_offers( $db, $data )->@*;
             return 'Choose the offers a change may move to from your offers'
                 unless keys %$targets == 1 && ref $ids eq 'ARRAY' && @$ids
                 && !grep { !( defined $_ && !ref $_ && $current{$_} ) } @$ids;
@@ -77,15 +77,16 @@ class Registry::DAO::WorkflowSteps::ChangePolicy :isa(Registry::DAO::WorkflowSte
         return 'A change window needs an offer bound to an occurrence, covering a class, or over sessions';
     }
 
-    # This schema's offers with a current version: those a window's targets may list.
-    # Unqualified, so only this schema's offers are found.
-    sub current_offers ( $class, $db ) {
-        return [ grep { $_->current_version($db) } Registry::DAO::Offer->find( $db, {}, { -asc => 'name' } ) ];
+    # This schema's offers that a window's targets may list: those on sale, and those that the version before the run
+    # $data's lists. Unqualified, so only this schema's offers are found.
+    sub target_offers ( $class, $db, $data ) {
+        my $listed = ( Registry::DAO::WorkflowSteps::OfferBasics->policies_before( $db, $data )->{change} // {} )->{targets};
+        return [ Registry::DAO::Offer->nameable( $db, ref $listed eq 'HASH' ? $listed->{offer_ids} : [] ) ];
     }
 
     method prepare_template_data ( $db, $run, $params = {} ) {
         return { %{ $run->data // {} },
-            target_offers => [ map { { id => $_->id, name => $_->name } } __PACKAGE__->current_offers($db)->@* ] };
+            target_offers => [ map { { id => $_->id, name => $_->listed_as($db) } } __PACKAGE__->target_offers( $db, $run->data // {} )->@* ] };
     }
 }
 
