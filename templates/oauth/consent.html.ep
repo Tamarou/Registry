@@ -33,7 +33,7 @@
             <legend>Choose what it may do</legend>
             % for my $of (
             %     [ read  => 'Only read', $only_reads ],
-            %     [ write => 'Read and make changes', 'It can set up programs, classes, sessions, locations and offers in your name, and publish them. It cannot take payments, make refunds, add people or accept terms.' ],
+            %     [ write => 'Read and make changes', 'It can set up programs, classes, sessions, locations and offers in your name, and publish offers. Publishing a program stays with a person. It cannot take payments, make refunds, add people or accept terms.' ],
             % ) {
             <label class="choice-card">
                 <input type="radio" name="access" value="<%= $of->[0] %>" required>

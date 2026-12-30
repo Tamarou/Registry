@@ -52,8 +52,8 @@ is chosen for you:
 
 - **Only read**: Claude cannot change anything in Registry.
 - **Read and make changes**: Claude can set up programs, classes, sessions,
-  locations and offers in your name, and publish them. It cannot take payments,
-  make refunds, add people or accept terms.
+  locations and offers in your name, and publish offers. It cannot publish a
+  program, take payments, make refunds, add people or accept terms.
 
 If you are not sure, choose **Only read**. To change your answer later,
 disconnect Claude as described below, then connect it again. Disconnect first: an

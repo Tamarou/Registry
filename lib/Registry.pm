@@ -514,6 +514,14 @@ class Registry :isa(Mojolicious) {
             return Registry::DAO::Resource->range_words( $first, $last );
         } );
 
+        # Whether families can choose a price of the program $id as things are: { program, payments_ready }, for the page that a
+        # finished run stays on. Asked when that page is shown, since a person changes both after it.
+        $self->helper( on_sale_state => sub ( $c, $id ) {
+            my $db     = $c->dao->db;
+            my $tenant = Registry::DAO::Tenant->find( $db, { slug => $c->tenant } );
+            return { program => Registry::DAO::Project->find( $db, { id => $id } ), payments_ready => $tenant && $tenant->stripe_connect_ready };
+        } );
+
         # What the step had against the answer to $field, for a page that is written by hand: error_marks goes inside the tag of
         # the field, and error_of after it. Both are empty when nothing was wrong there. The list at the top is errors/_of_step.
         my $wrong_with = sub ( $c, $field ) {
