@@ -605,7 +605,7 @@ sub _stands ( $c, $run, %opt ) {
     elsif ($reason) {
         $answer{stop} = { reason => $reason, link => $link, sentence => 'The step ' . _quoted( $answer{label} ) . " is closed to connected apps, because $WHY{$reason}. "
             . 'The person does it themselves in Registry: open the link, signed in as whoever started this, fill in the page and press its button. '
-            . 'What was answered before is kept. Ask run_status when they have done it.' };
+            . 'The earlier answers are kept in this task, but whatever this step does, such as saving what they say, is not done until the person presses that button. Ask run_status when they have done it.' };
     }
     else {
         try {

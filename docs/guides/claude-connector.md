@@ -98,8 +98,9 @@ the button in Registry.
 Some steps are closed to Claude: those that take money, give somebody access or
 accept terms, and those that show families. Claude then tells you why and gives
 you a link. Open it, signed in as yourself, fill in the page and press its
-button. What was answered before is kept. When you are done, tell Claude, and it
-goes on from there.
+button. The earlier answers are kept in the task, but what that page does, such as
+saving a location, is not done until you press the button on it. When you are
+done, tell Claude, and it goes on from there.
 
 You can go on in the browser at any other step too: ask Claude for the link. Use
 one of the two at a time. If you went on in the browser, Claude sees that its

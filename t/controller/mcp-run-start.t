@@ -379,12 +379,13 @@ subtest 'a run that stands at a stop says why' => sub {
             reason   => $reason,
             link     => "$here/$told->{workflow}/$told->{run}/$step",
             sentence => qq{The step "$label" is closed to connected apps, because $why. The person does it themselves in Registry: open the link, signed in as whoever started this, }
-                . 'fill in the page and press its button. What was answered before is kept. Ask run_status when they have done it.',
+                . 'fill in the page and press its button. The earlier answers are kept in this task, but whatever this step does, such as saving what they say, is not done until the person presses that button. Ask run_status when they have done it.',
         }, 'with the reason, a sentence and a link';
     };
     my $place = in_browser( admin => 'location-management', { action => 'new' },
         { name => 'Attic', address_street => '1 Main St', address_city => 'Albany', address_state => 'NY', postal_code => '12207', capacity => 5, time_zone => 'America/New_York' } );
     is $place->{at}, 'select-contact', 'the browser is at a closed step';
+    is $db->query(q{SELECT count(*) FROM locations WHERE name = 'Attic'})->array->[0], 0, 'which is what saves the location';
     my $told = given( admin => 'run_status', { run => $place->{run} } );
     $stop->( $told, 'access', 'select-contact', 'Contact', 'it gives somebody access' );
     $place->{browser}->get_ok( $told->{stop}{link} =~ s{\Ahttp://[^/]+}{}r => { Host => 'sacp.localhost' } )->status_is( 200, 'the link opens it for the person' )
