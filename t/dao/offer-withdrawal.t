@@ -181,12 +181,13 @@ sub end_in ( $run, $zone ) {
 }
 
 subtest 'an offer that may not be taken off sale or removed says why' => sub {
-    my $solo = Registry::DAO::Offer->find( $rdb, { id => $SOLO_OFFER_ID } );
+    my ($name) = $rdb->query( 'SELECT name FROM registry.offers WHERE id = ?', $SOLO_OFFER_ID )->array->@*;
     $rdb->query( q{UPDATE registry.offers SET name = 'By another name' WHERE id = ?}, $SOLO_OFFER_ID );
+    my $solo = Registry::DAO::Offer->find( $rdb, { id => $SOLO_OFFER_ID } );
     is off_sale( $solo, $rdb ), $SAYS{solo}, 'Solo, by whatever name, stays on sale';
     is removed( $solo, $rdb ),  $SAYS{solo}, '... and is not removed';
     is $solo->state($rdb), 'on_sale', '... and is on sale';
-    $rdb->query( 'UPDATE registry.offers SET name = ? WHERE id = ?', $solo->name, $SOLO_OFFER_ID );
+    $rdb->query( 'UPDATE registry.offers SET name = ? WHERE id = ?', $name, $SOLO_OFFER_ID );
 
     # One of the platform's to itself, and one of a tenant.
     for ( [ $rdb, Registry::DAO::Offer->find( $rdb, { id => '00000000-0000-0000-0002-000000000002' } ), q{the platform's own} ],
@@ -369,6 +370,10 @@ subtest 'a payment that may still come stops the removal' => sub {
             my ( $session, $version ) = sold( session => { capacity => 1 } );
             return ( $version, cart( person(), [ sold() ], [ $session, $version ] ), 'complete', $session );
         },
+        'a cart of one' => sub {
+            my ( $session, $version ) = sold( session => { capacity => 1 } );
+            return ( $version, cart( person(), [ $session, $version ] ), 'complete', $session );
+        },
         'a change of booking' => sub {
             my ( $to, $version ) = sold( price_cents => 4000, session => { capacity => 1 } );
             my ( $run, $pay )    = changing( $to, $version );
@@ -421,8 +426,8 @@ subtest 'a payment that may still come stops the removal' => sub {
         paid( $run, $payment, $complete );
         is $offer->holders($db)->{ever}, 0, "$what: paid late, for a place that has begun, and nobody holds the offer";
         like reread($payment)->status, qr/\A(?:partially_)?refunded\z/, '... because it is refunded';
-        # Decided, and Stripe has yet to do it.
-        $db->query( q{UPDATE payments SET status = 'completed' WHERE id = ?}, $payment->id );
+        # As it is when that is decided, and Stripe has yet to do it.
+        $db->query( q{UPDATE payments SET status = 'completed', entitlement_id = NULL WHERE id = ?}, $payment->id );
         is removed($offer), '', '... so the offer can be removed';
     }
 
