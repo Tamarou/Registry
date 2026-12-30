@@ -61,11 +61,14 @@ class Registry::DAO::Offer :isa(Registry::DAO::Object) {
     my $IS_OWN = q{coalesce( ( SELECT v.conditions @> '[{"kind": "holder_is_offerer"}]' FROM offer_versions v WHERE v.offer_id = o.id
                                 ORDER BY v.published_at DESC NULLS LAST, v.version DESC LIMIT 1 ), false )};
 
-    # What an admin may take back: this schema's offers that are not removed and not made to the tenant itself, by name.
+    # The offers an admin has: this schema's that are not removed and not made to the tenant itself, by name.
     sub for_admin ( $class, $db ) {
         return $db->query("SELECT o.* FROM offers o WHERE o.removed_at IS NULL AND NOT $IS_OWN ORDER BY o.name, o.id")
             ->hashes->map( sub { $class->new( $_->%* ) } )->to_array;
     }
+
+    # Those of them that can be taken back: all but Solo, which stays (why_not_taken_back).
+    sub to_take_back ( $class, $db ) { return [ grep { $_->id ne $SOLO_OFFER_ID } $class->for_admin($db)->@* ] }
 
     my sub refuse ($why) { Registry::DAO::Offer::Refused->throw($why) }
 
@@ -120,16 +123,22 @@ class Registry::DAO::Offer :isa(Registry::DAO::Object) {
         # meanwhile is seen at one of them. What lasts longest is what is told.
         my $until   = $self->_held_until($db);
         my $is_paid = $self->_may_still_be_paid($db);
-        return 'Somebody holds or held this offer, and their record points at its terms. It stays, off sale.'
+        return 'Somebody has this offer or had it before. It stays in your lists, off sale, so that you can still see what they got.'
             if $self->holders($db)->{ever};
-        my $promises = $self->_promised_by($db);
-        return qq{The offer "$promises" promises a make-up class from this one. It stays, off sale, until nobody is promised one any more.}
-            if defined $promises;
-        return 'Somebody began to pay this price and may still finish. The offer stays, off sale, until that is settled.'
-            if $is_paid;
-        return "Somebody has a place held at this price until $until. You can remove the offer after that, if they have not bought it."
+        if ( my $by = $self->promised_by($db) ) {
+            return "It is promised as a make-up class by $by. It stays in your lists, off sale, until nobody is promised one any more.";
+        }
+        return 'Somebody has begun to pay for it and may still finish. Try again later.' if $is_paid;
+        return "Somebody has a place held at this price$until. You can remove the offer after that, if they have not bought it."
             if defined $until;
         return undef;
+    }
+
+    # Who may be buying it at this moment, in a sentence, or undef when nobody is.
+    method being_bought ($db) {
+        return 'Somebody has begun to pay for it.' if $self->_may_still_be_paid($db);
+        my $until = $self->_held_until($db);
+        return defined $until ? "Somebody has a place held at this price$until." : undef;
     }
 
     # Whether the screens of offer-publishing can publish a new version of it, which puts it back on sale: it sells one
@@ -139,18 +148,19 @@ class Registry::DAO::Offer :isa(Registry::DAO::Object) {
         return ( $newest->resource_id // $newest->class_project_id ) && !$newest->has_more_than_screens($db) ? 1 : 0;
     }
 
-    # The name of an offer that promises this one as a make-up, in a version that is on sale or that somebody holds now
-    # or later; the first by name, or undef. An absence earns the credit even while this offer is off sale.
-    method _promised_by ($db) {
+    # The names of the offers that promise this one as a make-up, in a version that is on sale or that somebody holds now
+    # or later, as words; undef when none does. An absence earns the credit even while this offer is off sale.
+    method promised_by ($db) {
         my $held = Registry::DAO::Entitlement->in_effect_sql( 'e', 'tstzrange(now(), NULL)' );
         my $by   = $db->query( qq{
-            SELECT o.name FROM offer_versions v JOIN offers o ON o.id = v.offer_id
+            SELECT DISTINCT o.name FROM offer_versions v JOIN offers o ON o.id = v.offer_id
              WHERE v.policies #>> '{use,offer_id}' = ?
                AND ( v.published_at IS NOT NULL AND v.superseded_at IS NULL
                      OR EXISTS (SELECT 1 FROM entitlements e WHERE e.offer_version_id = v.id AND $held) )
-             ORDER BY o.name, o.id LIMIT 1
-        }, $id )->array;
-        return $by && $by->[0];
+             ORDER BY o.name
+        }, $id )->arrays->flatten->map( sub { qq{"$_"} } )->to_array;
+        my $last = pop @$by;
+        return @$by ? CORE::join( ', ', @$by ) . " and $last" : $last;
     }
 
     # Whether the text $id_sql is the id of a version of the offer that is bound here.
@@ -164,19 +174,19 @@ class Registry::DAO::Offer :isa(Registry::DAO::Object) {
     # The price that the booking of run row r is changing to. Its payment names the offer that the booking has.
     my $CHANGES_TO_IT = is_a_version(q{r.data #>> '{change_hold,transfer,offer_version_id}'});
 
-    # When the last live hold ends of a run that buys this offer, in the time of its place and with the name of
-    # that zone; undef when there is none. A resource without an event has no place, and gets UTC.
+    # Until when the last live hold of a run that buys this offer lasts, as " until " and the time where its place is;
+    # undef when there is none. A resource without an event has no place, so no time is said.
     method _held_until ($db) {
         my @buys = ( is_a_version(q{r.data ->> 'booking_offer_version_id'}), is_a_version(q{r.data #>> '{booking_hold,offer_version_id}'}),
             names_a_version( 'r.data', '$.cart_lines[*].offer_version_id' ), $CHANGES_TO_IT );
         my $live = Registry::DAO::Hold->live_sql('h');
         my $last = $db->query( qq{
-            SELECT to_char(h.expires_at AT TIME ZONE z.name, 'Mon DD HH12:MI AM') || ' (' || z.name || ')'
+            SELECT coalesce( to_char(h.expires_at AT TIME ZONE z.name, '" until "FMDay, FMMonth FMDD "at" FMHH12:MI AM'), ' for now' )
               FROM holds h JOIN workflow_runs r ON r.id = h.workflow_run_id
-              CROSS JOIN LATERAL (SELECT coalesce( ( SELECT l.time_zone
+              CROSS JOIN LATERAL (SELECT ( SELECT l.time_zone
                     FROM resources res JOIN events ev ON ev.session_resource_id = res.id OR ev.id = res.event_id
                     JOIN locations l ON l.id = ev.location_id
-                   WHERE res.id = h.resource_id ORDER BY ev.time, ev.id LIMIT 1 ), 'UTC' ) AS name) z
+                   WHERE res.id = h.resource_id ORDER BY ev.time, ev.id LIMIT 1 ) AS name) z
              WHERE $live AND (@{[ join ' OR ', @buys ]})
              ORDER BY h.expires_at DESC LIMIT 1
         }, ($id) x @buys )->array;

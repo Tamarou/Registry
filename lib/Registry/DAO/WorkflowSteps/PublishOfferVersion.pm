@@ -33,6 +33,18 @@ class Registry::DAO::WorkflowSteps::PublishOfferVersion :isa(Registry::DAO::Work
         return "$percent%";
     }
 
+    # What became of the offer that $basic gives a new version, since the run chose it, in a sentence; undef while it is as
+    # it was. A run without based_on_state is of a release that listed offers on sale alone.
+    my sub changed_since ( $db, $basic ) {
+        my $id     = $basic->{offer_id} // return undef;
+        my $offer  = Registry::DAO::Offer->find( $db, { id => $id } );
+        my $newest = $offer && !defined $offer->removed_at && $offer->newest_published($db);
+        my $what   = !$newest ? 'was removed'
+            : $newest->id ne ( $basic->{based_on_version_id} // '' ) ? 'got a new version'
+            : $offer->state($db) ne ( $basic->{based_on_state} // 'on_sale' ) ? 'was taken off sale' : return undef;
+        return qq{"$basic->{offer_name}" $what while you were working on this page. Nothing was published.};
+    }
+
     method process ( $db, $form_data, $run = undef ) {
         return { stay => 1 } unless ( $form_data->{action} // '' ) eq 'publish';
 
@@ -163,17 +175,12 @@ class Registry::DAO::WorkflowSteps::PublishOfferVersion :isa(Registry::DAO::Work
             # concurrent or earlier publish of it leaves this run with an error,
             # never two current versions or a newer one replaced unseen. So does
             # an offer that was removed, or taken off sale, since: only a run that
-            # chose it off sale puts it back. A run without based_on_state is of
-            # a release that listed offers on sale alone.
+            # chose it off sale puts it back.
             my ( $offer, $newest );
             if ( my $offer_id = $basic->{offer_id} ) {
-                $offer  = Registry::DAO::Offer->find( $db, { id => $offer_id, removed_at => undef } );
-                $newest = $offer && $offer->newest_published($db);
-                unless ( $newest && $newest->id eq ( $basic->{based_on_version_id} // '' )
-                    && $offer->state($db) eq ( $basic->{based_on_state} // 'on_sale' ) ) {
-                    $stale = 1;
-                    die "stale run\n";
-                }
+                $stale  = changed_since( $db, $basic ) and die "stale run\n";
+                $offer  = Registry::DAO::Offer->find( $db, { id => $offer_id } );
+                $newest = $offer->newest_published($db);
             }
             my $published = ( $offer // Registry::DAO::Offer->create( $db, { name => $basic->{offer_name} } ) )->draft( $db, {
                 $basic->%{qw( resource_id class_project_id resource_ids )},    # one of them
@@ -199,7 +206,7 @@ class Registry::DAO::WorkflowSteps::PublishOfferVersion :isa(Registry::DAO::Work
             my $guard_refused = $at_guard && ( $db->dbh->state // '' ) eq 'P0001';
             $db->query('ROLLBACK TO SAVEPOINT publish_offer_version') unless $tx;
             # A refusal the admin can act on, not an internal error.
-            return { stay => 1, errors => ['This offer changed since this run began; start again'] }
+            return { stay => 1, errors => [$stale] }
                 if $stale;
             warn 'offer publish failed for run ' . $run->id . ": $@";
             return { stay => 1, errors => ['Publishing this would leave signup with no platform offer to tenants, so nothing was saved'] }
@@ -221,6 +228,7 @@ class Registry::DAO::WorkflowSteps::PublishOfferVersion :isa(Registry::DAO::Work
         return {
             %$data,
             # It was chosen off sale, and a run that chose it on sale cannot publish once it is not.
+            changed   => $data->{published_offer_version_id} ? undef : changed_since( $db, $basic ),
             puts_back => ( $basic->{based_on_state} // '' ) eq 'off_sale' ? 1 : 0,
             # An early bird in the program location's time, as it was entered.
             early_bird_local => $before

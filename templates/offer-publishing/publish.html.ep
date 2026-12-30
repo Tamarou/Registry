@@ -24,7 +24,10 @@
 % my %difference = ( charge_only => ', charging any higher price', charge_and_refund => ', charging or refunding any price difference' );
 % my $name = sub { my $kind = shift; defined $kind ? $named{$kind} // $kind : '' };
 
-% if (my @errors = @{ stash('errors') // [] }) {
+% my $changed = stash('changed');
+% if (defined $changed) {
+%= include 'offer-publishing/_changed', changed => $changed
+% } elsif (my @errors = @{ stash('errors') // [] }) {
 <div class="alert alert-error" role="alert">
   <ul>
   % for my $error (@errors) {
@@ -60,10 +63,11 @@
   </dl>
 </section>
 
-% if (stash('puts_back')) {
+% if (stash('puts_back') && !defined $changed) {
 <div class="alert alert-warning"><p>This offer is off sale now. Publishing puts it back on sale.</p></div>
 % }
 
+% unless (defined $changed) {
 <form method="POST" action="<%= $action %>">
   <input type="hidden" name="action" value="publish">
 
@@ -71,3 +75,4 @@
     <button type="submit" class="btn btn-primary">Publish</button>
   </div>
 </form>
+% }

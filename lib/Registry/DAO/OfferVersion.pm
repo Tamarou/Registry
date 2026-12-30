@@ -35,7 +35,7 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
 
     # The resources accepting this version buys units of: its one resource,
     # each resource of its set, or every occurrence-resource of its class,
-    # including ones made after it was published, in occurrence order. The one
+    # including ones made after it was published, in order of their days. The one
     # coverage rule.
     method covered_resources ($db) {
         $db = $db->db if $db isa Registry::DAO;
@@ -43,7 +43,7 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
             SELECT r.* FROM resources r LEFT JOIN events e ON e.id = r.event_id
              WHERE r.id = ? OR e.project_id = ?
                 OR r.id IN (SELECT resource_id FROM offer_version_resources WHERE offer_version_id = ?)
-             ORDER BY e.time, r.id
+             ORDER BY coalesce( e.time, (SELECT min(d.time) FROM events d WHERE d.session_resource_id = r.id) ), r.id
         }, $resource_id, $class_project_id, $id )->expand->hashes
             ->map( sub { Registry::DAO::Resource->new(%$_) } )->to_array;
     }
@@ -433,19 +433,24 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
     # How many names a list of what it sells has at most.
     my $MOST_NAMES = 5;
 
-    # What it sells, by name: every date of a class, a resource or a session with its days. The rights to run
+    # What it sells, by name: every date of a class, a resource or a session with its days, and how many of it one buys
+    # when that is more than one: uses of what has no days, and places in what has. The rights to run
     # workflows, which the platform sells by the dozen, are only counted.
     method sells_words ($db) {
         $db = $db->db if $db isa Registry::DAO;
-        return 'Every date of ' . $db->select( 'projects', 'name', { id => $class_project_id } )->array->[0] if $class_project_id;
+        my $places = $units_per_acceptance > 1 ? ", $units_per_acceptance places in each" : '';
+        return 'Every date of ' . $db->select( 'projects', 'name', { id => $class_project_id } )->array->[0] . $places if $class_project_id;
         my ( @named, $rights );
         for my $resource ( $self->covered_resources($db)->@* ) { $resource->name =~ /\Arun:/ ? $rights++ : push @named, $resource }
         my $more  = @named > $MOST_NAMES ? @named - $MOST_NAMES : 0;
         my @names = map { $_->name_with_days($db) } @named[ 0 .. $#named - $more ];
         push @names, "$more more" if $more;
         push @names, $rights == 1 ? '1 page of Registry' : "$rights pages of Registry" if $rights;
-        my $last = pop @names;
-        return @names ? CORE::join( '; ', @names ) . " and $last" : $last;
+        my $last  = pop @names;
+        my $words = @names ? CORE::join( '; ', @names ) . " and $last" : $last;
+        return $words if $units_per_acceptance == 1;
+        return Registry::DAO::Resource->all_have_days( $db, map { $_->id } @named ) ? $words . ( @named > 1 ? $places : ", $units_per_acceptance places" )
+            : "$units_per_acceptance uses of $words";
     }
 
     # When a payer gets their money back.

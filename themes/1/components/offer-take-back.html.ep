@@ -32,5 +32,13 @@
     </div>
   </form>
   % }
+  % if (defined $puts_back) {
+  <form method="POST" action="/offer-publishing">
+    <input type="hidden" name="offer_id" value="<%= $puts_back %>">
+    <div class="form-actions">
+      <button type="submit" class="btn btn-secondary">Put it back on sale</button>
+    </div>
+  </form>
+  % }
   <p><a href="/offer-withdrawal">Back to the list of offers</a></p>
 </section>

@@ -1,0 +1,9 @@
+%# ABOUTME: offer-publishing partial: the offer changed while the person worked on a new version of it, and one button that starts again.
+%# ABOUTME: Publishing would be refused, so the page has this instead of its own button. The offer is chosen already in the new run.
+<div class="alert alert-error" role="alert"><p><%= $changed %></p></div>
+<form method="POST" action="<%= url_for 'workflow_start', workflow => stash('workflow') %>">
+  <input type="hidden" name="offer_id" value="<%= ( stash('offer_basics') // {} )->{offer_id} %>">
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">Start again</button>
+  </div>
+</form>

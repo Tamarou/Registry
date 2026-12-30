@@ -174,6 +174,7 @@ my @MOVED = (
       templates/makeup-booking/credit.html.ep
       templates/makeup-booking/done.html.ep
       templates/makeup-booking/occurrence.html.ep
+      templates/offer-publishing/_changed.html.ep
       templates/offer-publishing/change-policy.html.ep
       templates/offer-publishing/complete.html.ep
       templates/offer-publishing/expiry-policy.html.ep

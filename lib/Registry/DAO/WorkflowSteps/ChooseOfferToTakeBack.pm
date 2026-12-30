@@ -32,7 +32,7 @@ class Registry::DAO::WorkflowSteps::ChooseOfferToTakeBack :isa(Registry::DAO::Wo
         my ( $action, $id ) = map { ref $_ ? '' : $_ // '' } $form_data->@{qw( action offer )};
         return { stay => true } unless $action eq 'choose';
         return { stay => true, errors => [$NOT_YOURS], field_errors => { offer => $NOT_YOURS } }
-            unless grep { $_->id eq $id } Registry::DAO::Offer->for_admin($db)->@*;
+            unless grep { $_->id eq $id } Registry::DAO::Offer->to_take_back($db)->@*;
         return { offer_to_take_back => $id };
     }
 
@@ -41,7 +41,7 @@ class Registry::DAO::WorkflowSteps::ChooseOfferToTakeBack :isa(Registry::DAO::Wo
         return { offers => [ map {
             my $newest = $_->newest_published($db);
             +{ id => $_->id, name => $_->name, price => $newest && $newest->price_words($db), state => $STATE{ $_->state($db) } };
-        } Registry::DAO::Offer->for_admin($db)->@* ] };
+        } Registry::DAO::Offer->to_take_back($db)->@* ], stays => [ map { $_->name } grep { $_->why_not_taken_back($db) } Registry::DAO::Offer->for_admin($db)->@* ] };
     }
 }
 

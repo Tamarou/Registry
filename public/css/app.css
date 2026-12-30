@@ -1755,6 +1755,11 @@ footer {
   color: var(--text-secondary);
 }
 
+/* A long name breaks, so that a phone shows the other columns. */
+.offers-table td:first-child {
+  overflow-wrap: anywhere;
+}
+
 .table-scroll,
 .dashboard-card-content,
 .dashboard-section {
