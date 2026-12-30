@@ -11,8 +11,8 @@ method process ($db, $form_data, $run = undef) {
     $run //= do { my $w = $self->workflow($db); $w->latest_run($db) };
 
     my @errors;
-    push @errors, 'Program name is required'        unless $form_data->{name};
-    push @errors, 'Program description is required'  unless $form_data->{description};
+    push @errors, { field => 'name', message => 'Program name is required' } unless $form_data->{name};
+    push @errors, { field => 'description', message => 'Program description is required' } unless $form_data->{description};
 
     return { errors => \@errors } if @errors;
 

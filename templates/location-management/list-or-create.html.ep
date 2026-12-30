@@ -1,6 +1,8 @@
 % layout 'workflow';
 % title 'Locations';
 
+%= include 'errors/_of_step'
+
 <p>Create a new location or edit an existing one.</p>
 
 % my $locations = stash('locations') || [];

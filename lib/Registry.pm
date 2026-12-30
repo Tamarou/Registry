@@ -514,6 +514,20 @@ class Registry :isa(Mojolicious) {
             return Registry::DAO::Resource->range_words( $first, $last );
         } );
 
+        # What the step had against the answer to $field, for a page that is written by hand: error_marks goes inside the tag of
+        # the field, and error_of after it. Both are empty when nothing was wrong there. The list at the top is errors/_of_step.
+        my $wrong_with = sub ( $c, $field ) {
+            my ($error) = grep { ref && ( $_->{field} // '' ) eq $field } @{ $c->stash('errors') // [] };
+            return $error && $error->{message};
+        };
+        $self->helper( error_marks => sub ( $c, $field ) {
+            return Mojo::ByteStream->new( defined $c->$wrong_with($field) ? qq{ aria-invalid="true" aria-describedby="$field-error"} : '' );
+        } );
+        $self->helper( error_of => sub ( $c, $field ) {
+            my $message = $c->$wrong_with($field) // return '';
+            return $c->tag( small => ( id => "$field-error", class => 'error' ) => $message );
+        } );
+
         # Where a location is, for a page that shows it as text: <%= location_address $line, $place %>. $line is the whole
         # address, which a screen shows. A page for the Claude connector gets the city and state of the hash $place alone,
         # because a location may be somebody's home. Without them the answer is empty, and the location's name has to do.

@@ -1,6 +1,8 @@
 % layout 'workflow';
 % title 'Program Types';
 
+%= include 'errors/_of_step'
+
 <p>Create a new program type or edit an existing one.</p>
 
 % my $types = stash('program_types') || [];

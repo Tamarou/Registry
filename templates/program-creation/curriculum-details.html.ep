@@ -1,19 +1,23 @@
 % layout 'workflow';
 % title 'Curriculum Details';
 
+%= include 'errors/_of_step'
+
 <p>Program type: <strong><%= stash('program_type_name') || 'Unknown' %></strong></p>
 
 <form method="POST" action="<%= $action %>">
     <div>
         <label for="name">Program Name <strong>*</strong></label><br>
         <input type="text" id="name" name="name"
-               value="<%= stash('name') || '' %>" required>
+               value="<%= stash('name') || '' %>" required<%= error_marks 'name' %>>
+        <%= error_of 'name' %>
     </div>
 
     <div>
         <label for="description">Description <strong>*</strong></label><br>
         <textarea id="description" name="description" rows="4"
-                  required><%= stash('description') || '' %></textarea>
+                  required<%= error_marks 'description' %>><%= stash('description') || '' %></textarea>
+        <%= error_of 'description' %>
     </div>
 
     <div>

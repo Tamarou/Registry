@@ -1,6 +1,8 @@
 % layout 'workflow';
 % title 'Select Program Type';
 
+%= include 'errors/_of_step'
+
 <h2>Create New Program</h2>
 <p>Choose the type of program you want to create.</p>
 
