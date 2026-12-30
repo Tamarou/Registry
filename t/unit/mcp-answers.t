@@ -252,6 +252,38 @@ sub compare_page ( $slug, $step ) {
     return;
 }
 
+# A browser sends a number, a date or a time where the form asks for one, and an app may send anything. Sends each such field
+# of the page that $t shows a word, with the other answers as they should be: the run stays where it is, and nothing is stored.
+# What the other answers make needless is passed over, so %COUNTS has those with which a field counts.
+my %COUNTS = (
+    seats_per_occurrence => { class_mode => 'create', class_name => 'Of words', location_id => '' },
+    capacity             => { resource_mode => 'create', resource_name => 'Of words', resource_kind => 'finite', waitlist => 'none' },
+    credit_days          => { use => 'makeup' },
+    max_per_term         => { use => 'makeup', credit_days => 30 },
+    grace_days           => { missed_payment => 'grace' },
+);
+my %refuses;    # by step, the fields of which that was tried: whether the step refused
+sub send_words ( $slug, $step, $action, $answers ) {
+    my ($run) = $action =~ m{/([0-9a-f-]{36})/};
+    my $row   = sub { return $db->query( 'SELECT data::text, latest_step_id FROM workflow_runs WHERE id = ?', $run )->hash };
+    my $tables = $db->query(q{SELECT string_agg( format( 'SELECT %L AS t, count(*) AS n FROM registry.%I', table_name, table_name ), ' UNION ALL ' ) FROM information_schema.tables
+        WHERE table_schema = 'registry' AND table_type = 'BASE TABLE' AND table_name <> 'workflow_run_steps'})->array->[0];
+    my $rows   = sub { return { map { $_->{t} => $_->{n} } $db->query($tables)->hashes->each } };
+    my @fields = map { $_->{fields}->@* } grep { $_->{fields} } Registry::MCP::PageText->read( $t->tx->res->text, { action => $action } )->{forms}->@*;
+    for my $field ( grep { $_->{type} =~ /\A(?:number|date|time|datetime)\z/ } @fields ) {
+        my ( $was, $had ) = ( $row->(), $rows->() );
+        $t->post_ok( $action => form => { %$answers, ( $COUNTS{ $field->{name} } // {} )->%*, $field->{name} => 'five' } );
+        my $now = $row->();
+        is_deeply $rows->(), $had, "$slug/$step: $field->{name} as a word makes nothing";
+        unlike $now->{data}, qr/"five"/, 'and is not kept';
+        my $refused = ( $now->{latest_step_id} // '' ) eq ( $was->{latest_step_id} // '' );
+        $refuses{"$slug/$step"}{ $field->{name} =~ s/[0-9a-f-]{36}/ID/r } ||= $refused;
+        is $now->{data}, $was->{data}, 'nor is anything else' if $refused;
+        $db->query( 'UPDATE workflow_runs SET data = ?::jsonb, latest_step_id = ? WHERE id = ?', $was->{data}, $was->{latest_step_id}, $run );
+    }
+    return;
+}
+
 # Goes through $slug as an admin in a browser, answering its steps, and compares the page of each step as it is shown first,
 # and once more when the run is at its last question, filled with what was answered.
 sub walk ( $slug, @steps ) {
@@ -281,6 +313,7 @@ sub walk ( $slug, @steps ) {
                 compare_page( $slug, $address =~ m{([^/]+)\z} );
             }
         }
+        send_words( $slug, $step, $action, $next->[1] ) unless ( $next->[1]{action} // '' ) eq 'continue';    # with that button the fields are needless
         $t->post_ok( $action => form => { $next->[1]->%* } );
         $t->get_ok( $t->tx->res->headers->location ) if $t->tx->res->code == 302;    # "Add this session" shows the step again
         $t->status_is( 200, "$slug/$step is answered" );
@@ -341,6 +374,8 @@ subtest 'without answers the form is what a browser would send' => sub {
         [ 'generate-events' => { 'generation_params[start_date]' => days_from_now(7), 'generation_params[duration_weeks]' => 1, confirm_generation => 1 } ] );
     walk( 'user-creation', [ info => { name => 'Tess', email => 'tess@lay.test', user_type => 'staff' } ] );
     walk($_) for qw( admin-dashboard program-setup registry-storefront tenant-storefront platform-dashboard platform-tenants platform-revenue platform-usage platform-runbook platform-settings );
+
+    is_deeply [ map { my $step = $_; map {"$step: $_"} grep { !$refuses{$step}{$_} } sort keys $refuses{$step}->%* } sort keys %refuses ], [], 'a word is refused where a number, a date or a time belongs';
 
     # No open step is missed: one that a workflow gets later has to be walked here too.
     my %open;

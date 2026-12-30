@@ -215,7 +215,7 @@ subtest 'each kind of field' => sub {
             { name => 'n', label => 'What', type => $type, required => 1, value => $value{$type}, min => '1', max => '9', help => 'Some help' }, $type;
     }
     is field_of(qq{<input type="$_->[0]" name="n">})->{type}, $_->[1], "$_->[0] is $_->[1]"
-        for [ range => 'number' ], [ tel => 'text' ], [ url => 'text' ], [ 'datetime-local' => 'text' ], [ NUMBER => 'number' ], [ odd => 'text' ];
+        for [ range => 'number' ], [ tel => 'text' ], [ url => 'text' ], [ 'datetime-local' => 'datetime' ], [ NUMBER => 'number' ], [ odd => 'text' ];
     is_deeply field_of(qq{<textarea name="n" aria-label="Notes">\nOne\n  two</textarea>}),
         { name => 'n', label => 'Notes', type => 'text', required => 0, value => "One\n  two" }, 'a textarea, named by aria-label';
     is field_of('<h2 id="a">First</h2><b id="b">name</b><input name="n" aria-labelledby="a b">')->{label}, 'First name', 'aria-labelledby';
@@ -259,6 +259,9 @@ subtest 'each kind of field' => sub {
     is_deeply fields_of("<h2>Go on</h2>$buttons" . '<button type="button" name="b" value="1">x</button><button name="c" value="1" disabled>x</button><input type="reset" name="d">'),
         [ { %buttons, required => 1 } ], 'named buttons are a choice, and none is pressed yet';
     is_deeply fields_of("<h2>Go on</h2>$buttons<button>Save</button>"), [ { %buttons, required => 0 } ], 'which is not needed where another button has no name';
+
+    my $choices = fields_of('<input name="a" required><button name="action" value="add">Add</button><button name="action" value="continue" formnovalidate>Continue</button>')->[1]{choices};
+    is_deeply $choices, [ { value => 'add', label => 'Add' }, { value => 'continue', label => 'Continue', skips_required => 1 } ], 'a button that sends the form as it is says so';
 
     is_deeply [ @{ form_of("$buttons<button name=\"b\"></button><textarea name=\"t\"></textarea>") }{qw( buttons multiline )} ], [ [qw( action b )], ['t'] ],
         'the form has the names of its buttons, and of what takes several lines';
@@ -341,6 +344,9 @@ subtest 'several forms get names that tell them apart' => sub {
         [ 'Main Hall: Edit', 'Annex: Edit', 'Annex: Edit (2)', 'Annex: Edit (3)', 'Room 1: Edit', 'Room 1: Remove', 'Yoga: Edit', "$PRIVATE: Edit", 'Open', 'Create' ],
         'the first line of the item, row or article, and the button';
     is_deeply form_of('<button>Save</button>'), { fields => [], hidden => [] }, 'one alone has no name';
+    is page( form('Save <b>it</b>') )->{button}, 'Save it', 'but the page says what its button is called';
+    ok !exists page( form('One') . form('Two') )->{button}, 'which of several the names say';
+    ok !exists page(qq{<form method="POST" action="$ACTION">$_</form>})->{button}, "and nothing for $_" for '<button name="a" value="1">Save</button>', '<input name="a">';
     is_deeply [ map { $_->{option} } @{ page( "<ul><li>A" . form('Edit') . '</li><li>A' . form('Edit (2)') . '</li><li>A' . form('Edit') . '</li></ul>' )->{forms} } ],
         [ 'A: Edit', 'A: Edit (2)', 'A: Edit (3)' ], 'no two are the same, whatever they are called';
     is_deeply page( form('One') . qq{<form method="POST" action="$ACTION"><input type="file" name="f"><button>Two</button></form>} )->{forms}[1],
