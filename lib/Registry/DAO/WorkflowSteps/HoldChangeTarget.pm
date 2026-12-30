@@ -25,6 +25,18 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
         return $self->_hold( $db, $run, 0 );
     }
 
+    # What is true of the place chosen as its page is shown: is_held for this run, or can_hold.
+    method prepare_template_data ( $db, $run, $params = {} ) {
+        my ( $id, $target_id ) = $run->data->@{qw( change_entitlement_id change_destination_id )};
+        my $entitlement = defined $id && !ref $id && Registry::DAO::Entitlement->find( $db, { id => $id } ) or return $run->data;
+        my $live = Registry::PriceOps::Hold->live_sql('holds');
+        return {
+            $run->data->%*,
+            is_held  => $db->query( "SELECT EXISTS (SELECT 1 FROM holds WHERE workflow_run_id = ? AND resource_id::text = ? AND $live)", $run->id, $target_id )->array->[0],
+            can_hold => !!grep( { $_->{resource}->id eq ( $target_id // '' ) } Registry::DAO::WorkflowSteps::ChooseChangeTarget->targets( $db, $entitlement )->@* ),
+        };
+    }
+
     # A fresh hold for a run whose own has lapsed before its payer came to pay (an approved change's
     # email is read at leisure): everything hold-target asks again, the charge not yet taken.
     method rehold ( $db, $run ) { $self->_hold( $db, $run, 1 ) }

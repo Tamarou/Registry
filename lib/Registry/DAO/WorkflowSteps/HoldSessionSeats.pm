@@ -30,6 +30,12 @@ class Registry::DAO::WorkflowSteps::HoldSessionSeats :isa(Registry::DAO::Workflo
         # ends up pointing at a released one.
         return { stay => 1, errors => ['This cart is already being paid for'] }
             if defined $data->{owed_payment_id};
+        # The button back to the cart: a run that waits here takes no answer there.
+        if ( $form_data->{choose_again} ) {
+            return { stay => 1 } unless $run->go_back_to( $db, 'cart' );
+            $tx->commit if $tx;
+            return { stay => 1, redirect => join '/', '', $run->workflow($db)->slug, $run->id, 'cart' };
+        }
 
         # The seat a waitlist offer holds for this run is the family's until the
         # offer lapses: a refused cart, or one without that line, does not give it
