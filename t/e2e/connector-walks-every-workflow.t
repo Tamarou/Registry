@@ -122,7 +122,7 @@ sub unnamed ($dom) {
 }
 
 subtest 'every field has a name and a label' => sub {
-    my %shown;
+    my ( %shown, %hidden );
     for my $who (qw( admin platform )) {
         my $browser = Test::Registry::Mojo->new('Registry');    # an app of its own, which knows this person only
         $browser->app->log->level('fatal');
@@ -131,6 +131,9 @@ subtest 'every field has a name and a label' => sub {
             my $dom = $browser->get_ok( $address => $who eq 'platform' ? { Host => 'localhost' } : $talks->host($who) )->status_is(200)->tx->res->dom;
             is_deeply [ unnamed($dom) ], [], "$who: $what";
             $shown{$what} = $dom;
+            for my $input ( $dom->find('main form')->grep( sub { ( $_->{action} // '' ) eq $address } )->map( sub { $_->find('input[type=hidden]')->each } )->each ) {
+                $hidden{"$what: $input->{name}"} = $input->{value} if $what =~ m{/} && $input->{name} !~ /\A(?:csrf_token|_page_note)\z/;
+            }
         };
         $walks->walk( $who, $_, look => sub ($at) {
             $look->( join( '/', '', $at->@{qw( workflow run step )} ), "$at->{workflow}/$at->{step}" );
@@ -141,6 +144,20 @@ subtest 'every field has a name and a label' => sub {
         } ) for $walks->walks;
         $look->( "/$_", $_ ) for map { $_->{slug} } grep { $_->{is_page} } $talks->given( $who, 'list_workflows' )->{workflows}->@*;
     }
+
+    # A hidden value is sent as it is when the answer comes, and nobody agreed to it. So it may say what the form always does, or
+    # which record is opened, which is shown before anything is changed. What else is done or for whom is a field or a button.
+    my %OPENS = map { $_ => 1 } 'location-management/list-or-create: id', 'program-type-management/list-or-create: slug';
+    my %SAYS  = (
+        'location-management/list-or-create: action'     => 'new',
+        'offer-publishing/publish: action'               => 'publish',
+        'offer-withdrawal/choose: action'                => 'choose',
+        'in-studio-class-setup/publish: action'          => 'publish',
+        'program-type-management/list-or-create: action' => 'new',
+        'session-setup/publish: action'                  => 'publish',
+    );
+    is_deeply { map { $_ => $hidden{$_} } grep { !$OPENS{$_} } keys %hidden }, \%SAYS, 'no hidden value decides what is done, or for whom';
+
     is $shown{'admin-dashboard'}->at('#event-date')->{'aria-label'}, 'Day', 'the date on the dashboard too';
 };
 

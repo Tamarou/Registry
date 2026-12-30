@@ -81,14 +81,14 @@ class Test::Registry::Walks {
                     { percentage_of_sales => 'declined' }, _terms('never');
             }, then => sub ( $who, $n, $at ) { is $self->offer_state( $who, "Wheel price $n" ), 'on_sale', 'the price is on sale' } ],
             [ 'offer-withdrawal', 'off sale, and removed' => sub ( $who, $n ) {
-                return { offer => $self->id_of( $who, 'offers', $self->newest_price($who) ) }, {};
+                return { offer => $self->id_of( $who, 'offers', $self->newest_price($who) ) }, { action => 'off_sale' };
             }, then => sub ( $who, $n, $at ) {
                 my $name = $self->newest_price($who);
                 is $self->offer_state( $who, $name ), 'off_sale', 'the price is off sale';
                 like $at->{text}, qr/\Q$name\E/, 'the last page says which';
                 $at = $talks->talk( $who => $talks->start( $who => 'offer-withdrawal' ), { offer => $self->id_of( $who, 'offers', $name ) } );
                 like $at->{text}, qr/It goes out of your lists for good/, 'what removing it means is told before';
-                is $talks->talk( $who => $at, {} )->{outcome}, 'finished', 'then it is removed';
+                is $talks->talk( $who => $at, { action => 'remove' } )->{outcome}, 'finished', 'then it is removed';
                 ok defined Registry::DAO::Offer->find( $db{$who}, { id => $self->id_of( $who, 'offers', $name ) } )->removed_at, 'for good';
             } ],
             [ 'program-setup', 'a type, from the list of what is to do' => sub ( $who, $n ) {

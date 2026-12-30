@@ -14,7 +14,9 @@ use Test::Registry::Conversation;
 use Test::Registry::DB;
 use Test::Registry::Fork qw( forget_inherited_handles reap );
 use Test::Registry::Mojo;
+use Test::Registry::Offers qw( offer_terms );
 use Registry;
+use Registry::DAO::Offer;
 use Registry::DAO::WorkflowRun;
 use Registry::DAO::WorkflowRunStep;
 use Registry::MCP::Stops;
@@ -193,6 +195,23 @@ subtest 'an answer that does not fit changes nothing' => sub {
     $type = $talks->start( admin => 'program-type-management' );
     $faster->( 'another_choice', $type, {}, $to->( $type, 'list-or-create' ), 'waiting', option => $NEW_TYPE );
     is $db->query(q{SELECT count(*) FROM program_types WHERE name = 'Faster Type'})->array->[0], 0, 'and no type is made';
+};
+
+# A page is written anew for each answer, so what a button does must be in the answer and not on the page alone.
+subtest 'an answer that was agreed for one thing does no other' => sub {
+    my $offer = Registry::DAO::Offer->create( $db, { name => 'Agreed offer' } );
+    $offer->draft( $db, offer_terms( Test::Registry::Fixtures::create_resource( $db, { name => 'Agreed room', kind => 'finite', capacity => 5 } )->id ) )->publish($db);
+    my $at = $talks->submit( admin => $talks->start( admin => 'offer-withdrawal' ), { offer => $offer->id } );
+    is_deeply [ map { $_->{value} } $at->{fields}[0]{choices}->@* ], ['off_sale'], 'the offer can be taken off sale';
+    $offer->take_off_sale($db);    # somebody else does, while the person says yes
+    for my $agreed ( {}, { action => 'off_sale' } ) {
+        my $told = $talks->submit( admin => $at, $agreed );
+        is $told->{outcome}, 'refused', 'what was agreed is not to be done any more';
+        like $told->{errors}[0], qr/Remove this offer/, '... and it says what the button does now';
+        ok !defined Registry::DAO::Offer->find( $db, { id => $offer->id } )->removed_at, '... which is not done';
+    }
+    is $talks->submit( admin => $at, { action => 'remove' } )->{outcome}, 'finished', 'who says so removes it';
+    ok defined Registry::DAO::Offer->find( $db, { id => $offer->id } )->removed_at, '... for good';
 };
 
 subtest 'the same call twice is done once' => sub {
