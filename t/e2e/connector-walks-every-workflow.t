@@ -91,6 +91,33 @@ subtest 'a submit without answers loses nothing' => sub {
 };
 sub without_time ($json) { my $row = from_json($json); delete $row->{updated_at}; return $row }
 
+# At each step every required field that has no value yet is left out once, with the others answered as the walk does.
+subtest 'a required field that is left empty is refused in words' => sub {
+    my %left_out;
+    for my $walk ( $walks->walks ) {
+        $walks->walk( 'admin', $walk, look => sub ( $at, $answers, $option ) {
+            my ($form) = defined $option ? grep { $_->{option} eq $option } $at->{options}->@* : $at;
+            return if $form->{starts};
+            my @fields = ( $form->{fields} // [] )->@*;
+
+            # The button that is pressed may send the form as it is.
+            return if grep { my $field = $_; grep { $_->{skips_required} && $_->{value} eq ( $answers->{ $field->{name} } // '' ) } ( $field->{choices} // [] )->@* } @fields;
+            for my $field ( grep { $_->{required} } @fields ) {
+                my $value = $field->{value};
+                next if ref $value eq 'ARRAY' ? @$value : $field->{type} eq 'yes_no' ? $value : length( $value // '' );
+                my %rest = %$answers;
+                delete $rest{ $field->{name} };
+                my $told = $talks->submit( admin => $walks->copy_of( 'admin', $at ), \%rest, defined $option ? ( option => $option ) : () );
+                my $what = "$at->{workflow}/$at->{step} without $field->{name}";
+                is $told->{outcome}, 'refused', $what;
+                like $told->{errors}[0] // '', qr/\w+ \w+/, '... in words: ' . ( $told->{errors}[0] // 'none' );
+                $left_out{$what} = 1;
+            }
+        } );
+    }
+    cmp_ok scalar( keys %left_out ), '>', 25, 'many were left out' or diag join "\n", sort keys %left_out;
+};
+
 # What the controls of a page lack: a name of their own to a screen reader, and for radio buttons a question of their own.
 sub unnamed ($dom) {
     my @lack;
@@ -135,7 +162,7 @@ subtest 'every field has a name and a label' => sub {
                 $hidden{"$what: $input->{name}"} = $input->{value} if $what =~ m{/} && $input->{name} !~ /\A(?:csrf_token|_page_note)\z/;
             }
         };
-        $walks->walk( $who, $_, look => sub ($at) {
+        $walks->walk( $who, $_, look => sub ( $at, @ ) {
             $look->( join( '/', '', $at->@{qw( workflow run step )} ), "$at->{workflow}/$at->{step}" );
 
             # The connector gives each field the same.

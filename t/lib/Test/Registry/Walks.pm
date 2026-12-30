@@ -97,7 +97,7 @@ class Test::Registry::Walks {
         );
     }
 
-    # Carries out the walk $walk as $who. $look is called at each step with what stands there and how it will be answered, and
+    # Carries out the walk $walk as $who. $look is called at each step with what stands there, the answers and the option, and
     # $after with what came of it, and gives where the run stands then. Gives the last answer.
     method walk ( $who, $walk, %on ) {
         my ( $slug, $what, $answers, %more ) = @$walk;
@@ -105,7 +105,7 @@ class Test::Registry::Walks {
         my $at = $talks->start( $who => $slug );
         for my $turn ( $answers->( $who, $n ) ) {
             my ( $option, $given ) = ref $turn eq 'ARRAY' ? @$turn : ( undef, ref $turn eq 'CODE' ? $turn->() : $turn );
-            $on{look}->($at) if $on{look};
+            $on{look}->( $at, $given, $option ) if $on{look};
             my $next = $talks->submit( $who => $at, $given, defined $option ? ( option => $option ) : () );
             ok !$next->{errors}, "$slug, $what: $at->{step} takes it" or do { diag encode_json( { $next->%{qw( errors step fields options )} } ); return $next };
             $at = $on{after} ? $on{after}->( $at, $next ) : $next;
