@@ -8,6 +8,7 @@ description: See your public page, where families find your programs and book th
 first_step: program-listing
 steps:
   - slug: program-listing
+    label: Programs
     description: Browse Available Programs
     class: Registry::DAO::WorkflowSteps::ProgramListing
     # The family home: sql/deploy/storefront-family-home.sql writes the same value

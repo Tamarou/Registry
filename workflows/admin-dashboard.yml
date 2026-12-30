@@ -8,6 +8,7 @@ description: See how your programs, bookings and waitlists stand, and what is wa
 
 steps:
   - slug: dashboard-overview
+    label: Dashboard
     description: Admin dashboard with sections and callcc into admin tools
     class: Registry::DAO::WorkflowSteps::AdminDashboardOverview
     # The home: import leaves a stored row alone, so a change here needs a

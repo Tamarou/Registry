@@ -8,6 +8,7 @@ roles: [admin]
 
 steps:
   - slug: apply-refund
+    label: Refund
     description: Apply the stored refund event to the entitlements of the payment it refunds
     class: Registry::DAO::WorkflowSteps::ApplyStripeRefund
     # Background: the gate answers 404 to every browser request for it; the
@@ -16,5 +17,6 @@ steps:
     metadata:
       background: true
   - slug: apply-dispute
+    label: Dispute
     description: Apply the stored dispute event to the entitlements of the payment it disputes
     class: Registry::DAO::WorkflowSteps::ApplyStripeDispute
