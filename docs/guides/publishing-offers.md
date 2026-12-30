@@ -280,3 +280,38 @@ edited; the database refuses it.
   supersedes it for everyone, publish a special arrangement as a new offer,
   not as a new version of the existing one. `offer-publishing` does not set
   conditions on who may hold an offer.
+
+## 7. Taking back an offer
+
+On Payments, press **Take back an offer**. Only an admin sees the button. Choose the
+offer, and press **Continue**. The next page shows its price, what it sells, its
+refund rule and how many hold it. Nothing has changed yet. The page has one button:
+
+| The offer is | The button | What it does |
+|---|---|---|
+| On sale | **Take it off sale** | Nobody new can accept it. Whoever holds it keeps what they have, on the terms they agreed to |
+| Off sale, and nobody ever held it | **Remove this offer** | It goes out of your lists for good |
+| Off sale, and it cannot be removed | None | The page says why |
+
+- **Somebody who is buying it** when you take it off sale can finish while their place
+  is held.
+- **To sell it again,** publish a new version of it (section 3). In the list on **Name
+  your offer** it is marked "(off sale)", and the page before **Publish** says that
+  publishing puts it back on sale. An offer over several sessions, or one with
+  allowances or meters, cannot have a new version there: publish it as a new offer.
+- **An offer that was removed** cannot come back. Publish it as a new offer.
+
+If two people change an offer at the same time, the page reads it again before it does
+anything.
+
+What the page says when it cannot be done:
+
+| Message | What it means |
+|---|---|
+| "Every new tenant accepts this offer, so it stays on sale." | It is Solo, the offer that signup needs |
+| "Signup needs an offer to tenants. Publish another one first." | It is the last offer that a new tenant could accept. Only the platform sees this |
+| "Take it off sale first." | Somebody put it back on sale while the page was open |
+| "Somebody holds or held this offer, and their record points at its terms. It stays, off sale." | It can be off sale for good, and is never removed |
+| "The offer _name_ promises a make-up class from this one. It stays, off sale, until nobody is promised one any more." | Take back the offer with that name first. It counts until the last booking of it has ended |
+| "Somebody began to pay this price and may still finish. The offer stays, off sale, until that is settled." | Their card form is still open, or their payment is being booked or refunded |
+| "Somebody has a place held at this price until _time_. You can remove the offer after that, if they have not bought it." | They are paying, or they were offered a place from a waitlist |

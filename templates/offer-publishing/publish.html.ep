@@ -60,6 +60,10 @@
   </dl>
 </section>
 
+% if (stash('puts_back')) {
+<div class="alert alert-warning"><p>This offer is off sale now. Publishing puts it back on sale.</p></div>
+% }
+
 <form method="POST" action="<%= $action %>">
   <input type="hidden" name="action" value="publish">
 

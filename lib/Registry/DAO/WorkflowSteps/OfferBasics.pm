@@ -135,16 +135,18 @@ class Registry::DAO::WorkflowSteps::OfferBasics :isa(Registry::DAO::WorkflowStep
                 chosen => { map { $_ => 1 } ( $basic->{resource_ids} // [] )->@* }, offer_name => $basic->{offer_name} };
         }
         my $choice = $run->data->{resource_choice} // {};
+        # Only offers a new version of which this run may publish: the
+        # class's, or one selling a single resource (the chosen one, once known).
+        my @offers = grep {
+            my $newest = $_->newest_published($db);
+            $newest && ( $choice->{class_project_id} || $choice->{resource_id}
+                ? _sells( $newest, $choice->@{qw( class_project_id resource_id )} )
+                : defined $newest->resource_id )
+        } Registry::DAO::Offer->find( $db, { removed_at => undef }, { -asc => 'name' } );
         return {
             resources            => [ Registry::DAO::Resource->find( $db, {}, { -asc => 'name' } ) ],
-            # Only offers a new version of which this run may publish: the
-            # class's, or one selling a single resource (the chosen one, once known).
-            offers => [ grep {
-                my $newest = $_->newest_published($db);
-                $newest && ( $choice->{class_project_id} || $choice->{resource_id}
-                    ? _sells( $newest, $choice->@{qw( class_project_id resource_id )} )
-                    : defined $newest->resource_id )
-            } Registry::DAO::Offer->find( $db, { removed_at => undef }, { -asc => 'name' } ) ],
+            offers               => \@offers,
+            is_off_sale          => { map { $_->id => 1 } grep { $_->state($db) eq 'off_sale' } @offers },
             selected_resource_id => $choice->{resource_id},
             class                => $choice->{class_project_id}
                 && Registry::DAO::Project->find( $db, { id => $choice->{class_project_id} } ),

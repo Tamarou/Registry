@@ -1,0 +1,47 @@
+# ABOUTME: The platform web component offer-take-back: one offer, what taking it back means, and the button that does it.
+# ABOUTME: Its HTML is in themes/1/components/offer-take-back.html.ep. The step TakeBackOffer gives it the offer.
+use 5.42.0;
+use Object::Pad;
+
+use Registry::Theme::Component;
+
+class Registry::Theme::V1::OfferTakeBack :isa(Registry::Theme::Component) {
+    method name     { return 'offer-take-back' }
+    method describe { return 'The chosen offer: its price, what it sells, who holds it, and what it means to take it back. It has the button, or says why there is none.' }
+    method roles    { return ['admin'] }
+
+    # What a page shows of $offer, as TakeBackOffer prepares it. A page without the step's data has a sentence.
+    my sub shown ( $offer, $action ) {
+        my $held  = $offer->{holders} // { now => 0, ever => 0 };
+        my $again = $offer->{can_be_version} && ( $offer->{action} // '' ) ne 'remove'
+            ? 'To sell it again, publish a new version of it.' : 'To sell it again, publish it as a new offer.';
+        my %means = (
+            off_sale => "Nobody new can accept it. Whoever holds it keeps what they have. $again",
+            remove   => "Nobody new can accept it. Removing it takes it out of your lists for good. $again",
+        );
+        return {
+            name    => $offer->{name},
+            action  => $action,
+            does    => $offer->{action},
+            why     => $offer->{action} ? undef : $offer->{why} // 'There is nothing to show here.',
+            means   => $offer->{action} ? $means{ $offer->{action} } : ( $offer->{state} // '' ) eq 'off_sale' ? $again : undef,
+            details => [ map { { term => $_->[0], text => $_->[1] } } grep { length $_->[1] }
+                [ Price          => $offer->{price} ],
+                [ 'What is sold' => $offer->{sells} ],
+                [ Refunds        => $offer->{refund} ],
+                [ 'Who holds it' => !$offer->{holders} ? '' : !$held->{ever} ? 'Nobody, now or before'
+                    : $held->{now} == $held->{ever} ? "$held->{now} now" : "$held->{now} now, and $held->{ever} in all" ] ],
+        };
+    }
+
+    method data ( $db, $options, $request ) { return shown( $request->{step_data}, $request->{action} ) }
+
+    method example ( $db, $options, $request ) {
+        return shown( {
+            name => 'Sample offer', state => 'on_sale', price => '$120', sells => 'Sample class', refund => 'Full refund up to 48 hours before.',
+            holders => { now => 8, ever => 11 }, action => 'off_sale', can_be_version => 1,
+        }, $request->{action} );
+    }
+}
+
+1;

@@ -117,7 +117,7 @@ class Registry::DAO::WorkflowSteps::PublishOfferVersion :isa(Registry::DAO::Work
             my $offer  = Registry::DAO::Offer->find( $db, { id => $offer_id } );
             my $latest = $offer && $offer->newest_published($db);
             return { stay => 1, errors => ['This offer carries allowances or meters that this workflow cannot edit, so it cannot publish a new version of it'] }
-                if $latest && ( $latest->allowances->@* || $latest->meters($db)->@* );
+                if $latest && $latest->has_more_than_screens($db);
         }
 
         # One version per run: the run's row is locked while this reads whether
@@ -215,6 +215,8 @@ class Registry::DAO::WorkflowSteps::PublishOfferVersion :isa(Registry::DAO::Work
         my ($before) = grep { $_->{kind} eq 'before' } ( $data->{session_program} && $data->{conditions} // [] )->@*;
         return {
             %$data,
+            # It was chosen off sale, and a run that chose it on sale cannot publish once it is not.
+            puts_back => ( $basic->{based_on_state} // '' ) eq 'off_sale' ? 1 : 0,
             # An early bird in the program location's time, as it was entered.
             early_bird_local => $before
                 ? Registry::DAO::WorkflowSteps::OfferConditions->local_of( $db, $before->{at}, $data->{session_program}{location_id} )

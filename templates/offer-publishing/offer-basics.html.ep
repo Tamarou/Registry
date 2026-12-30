@@ -46,7 +46,7 @@
     % for my $offer (@offers) {
     <div>
       <input type="radio" id="offer-<%= $offer->id %>" name="offer_id" value="<%= $offer->id %>">
-      <label for="offer-<%= $offer->id %>">A new version of <%= $offer->name %></label>
+      <label for="offer-<%= $offer->id %>">A new version of <%= $offer->name %><%= stash('is_off_sale')->{ $offer->id } ? ' (off sale)' : '' %></label>
     </div>
     % }
   </fieldset>

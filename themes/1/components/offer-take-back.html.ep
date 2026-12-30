@@ -1,0 +1,36 @@
+%# ABOUTME: The HTML of the platform web component offer-take-back: the offer, what it means, and one button or the reason for none.
+%# ABOUTME: Registry::Theme::V1::OfferTakeBack gives it the words. Which button there is depends on the offer as it is now.
+% my $level = List::Util::min( 6, $heading_level + ( defined $heading ? 1 : 0 ) );
+% if (defined $heading) {
+%= tag "h$heading_level" => $heading
+% }
+<section class="card">
+  % if (defined $name) {
+  %= tag "h$level" => $name
+  % }
+  % if (@$details) {
+  <dl class="record-grid">
+    % for my $detail (@$details) {
+    <div>
+      <dt><%= $detail->{term} %></dt>
+      <dd><%= $detail->{text} %></dd>
+    </div>
+    % }
+  </dl>
+  % }
+  % if (defined $why) {
+  <p><%= $why %></p>
+  % }
+  % if (defined $means) {
+  <p><% if ($does) { %><strong>When you press the button:</strong> <% } %><%= $means %></p>
+  % }
+  % if ($does) {
+  <form method="POST" action="<%= $action %>">
+    <input type="hidden" name="action" value="<%= $does %>">
+    <div class="form-actions">
+      <button type="submit" class="btn btn-danger"><%= $does eq 'remove' ? 'Remove this offer' : 'Take it off sale' %></button>
+    </div>
+  </form>
+  % }
+  <p><a href="/offer-withdrawal">Back to the list of offers</a></p>
+</section>

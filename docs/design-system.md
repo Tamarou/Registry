@@ -728,7 +728,7 @@ The Registry design system is consolidated into two CSS files:
 - What an admin writes in any other page (`.page-content`), and its heading (`.page-heading`)
 - Less space around a landing page's section (`.landing-features.is-compact`) and above its button (`.landing-cta-container.is-close`)
 - The lists that filter programs (`.program-filters`, `.program-filters-label`)
-- The elements of platform web components that hold sections (`family-home`, `program-list`), shown as blocks
+- The elements of platform web components that hold sections (`family-home`, `offer-choice`, `offer-take-back`, `program-list`), shown as blocks
 - Buttons (`.btn`, `.landing-cta-button`, `[data-variant]` buttons)
 - Cards (`.card`, `.landing-feature-card`)
 - Forms (inputs, selects, textareas, labels, help text)
