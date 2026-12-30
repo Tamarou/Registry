@@ -1,0 +1,3 @@
+%# ABOUTME: What a panel of the dashboard says when its data could not be read, so that it does not look empty.
+%# ABOUTME: AdminDashboardOverview names such panels in the stash's not_loaded, and logs why.
+<p class="empty-state" data-not-loaded>This could not be loaded. Load the page again in a moment.</p>

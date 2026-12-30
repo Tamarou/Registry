@@ -9,7 +9,7 @@ use warnings;
 use utf8;
 use lib qw(lib t/lib);
 use experimental qw(defer signatures);
-use Test::More import => [qw( done_testing is isnt ok like unlike subtest diag note )];
+use Test::More import => [qw( done_testing is isnt ok like unlike subtest diag note is_deeply )];
 defer { done_testing };
 
 use Mojo::File qw( path );
@@ -21,6 +21,9 @@ use Test::Registry::Sessions;
 use Registry::Service::Stripe;
 use Test::Registry::StripeWebhook;
 use Mojo::JSON;
+use Mojo::Promise;
+use Registry::DAO::Tenant;
+use Test::Registry::FakeStripe;
 
 local $ENV{STRIPE_CONNECT_WEBHOOK_SECRET} = 'whsec_local_connect_onboarding';
 
@@ -148,6 +151,37 @@ subtest 'onboarding readiness arrives through connect endpoint' => sub {
         'UPDATE registry.tenants SET stripe_connect_account_id = NULL,
             stripe_charges_enabled = FALSE, stripe_details_submitted = FALSE
          WHERE slug = ?', 'registry' );
+};
+
+subtest 'two presses at once make one connected account' => sub {
+    join_tenant( $dao, $admin );
+    authenticate_as( $t, $admin );
+    local $ENV{STRIPE_SECRET_KEY} = 'sk_test_placeholder_not_real';
+    my $stripe = Test::Registry::FakeStripe->new( seconds => 0.3 );
+    my $token  = $t->get_ok('/offer-publishing')->tx->res->dom->at('input[name="csrf_token"]')->attr('value');
+
+    # Both read the tenant before Stripe has answered either.
+    my @to;
+    Mojo::Promise->all( map { $t->ua->post_p( '/admin/billing/connect' => form => { csrf_token => $token } ) } 1 .. 2 )
+        ->then( sub (@done) { @to = map { $_->[0]->res->headers->location } @done } )->wait;
+    is_deeply \@to, [ ('https://connect.stripe.com/setup/fake') x 2 ], 'both go on to Stripe';
+    my @made = $stripe->seen->{made}->@*;
+    my @accounts = grep { $_->{path} eq 'accounts' } @made;
+    is scalar @accounts, 1, 'one account is made';
+    is_deeply [ map { $_->{account} } grep { $_->{path} eq 'account_links' } @made ], [ ( $accounts[0]{id} ) x 2 ], 'and both links are for it';
+    is Registry::DAO::Tenant->find( $dao->db, { slug => 'registry' } )->stripe_connect_account_id, $accounts[0]{id}, 'which the tenant names';
+
+    # A press after the tenant was renamed, before the first one's account was written down, gets the same account.
+    $dao->db->query( 'UPDATE registry.tenants SET stripe_connect_account_id = NULL, name = ? WHERE slug = ?', 'Renamed', 'registry' );
+    is $t->ua->post( '/admin/billing/connect' => form => { csrf_token => $token } )->res->headers->location,
+        'https://connect.stripe.com/setup/fake', 'a tenant that was renamed within the hour goes on to Stripe';
+    is scalar( grep { $_->{path} eq 'accounts' } $stripe->seen->{made}->@* ), 1, 'with no second account';
+    is Registry::DAO::Tenant->find( $dao->db, { slug => 'registry' } )->stripe_connect_account_id, $accounts[0]{id}, 'but the first one';
+
+    # One that was named meanwhile stays: a late answer does not take its place.
+    my $tenant = Registry::DAO::Tenant->find( $dao->db, { slug => 'registry' } );
+    is $tenant->claim_connect_account( $dao->db, 'acct_late' )->stripe_connect_account_id, $accounts[0]{id}, 'the first account is kept';
+    $dao->db->query( 'UPDATE registry.tenants SET stripe_connect_account_id = NULL WHERE slug = ?', 'registry' );
 };
 
 subtest 'starting onboarding is admin-only' => sub {

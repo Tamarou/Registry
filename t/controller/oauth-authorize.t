@@ -124,7 +124,7 @@ subtest 'the consent POST needs CSRF' => sub {
     $t->ua->max_redirects(0);
     authenticate_as( $t, $p->{admin} );
     my $before = codes();
-    $t->post_ok( '/oauth/authorize' => $h => form => { %params, decision => 'approve' } )->status_is(403)->content_is('CSRF token validation failed');
+    $t->post_ok( '/oauth/authorize' => $h => form => { %params, decision => 'approve' } )->status_is(403)->element_exists('[data-refusal="session"]');
     is codes(), $before, 'no code';
 };
 
@@ -181,6 +181,33 @@ subtest 'an operator who is not a member of the tenant cannot consent there' => 
 subtest 'a client name holding markup is shown as text' => sub {
     $admin->get_ok( '/oauth/authorize?' . query( %params, client_id => $evil->id ) => $h )->status_is(200)
       ->content_unlike(qr/<script>x/)->content_like(qr/&lt;script&gt;x/);
+};
+
+subtest 'the page says where the answer is sent' => sub {
+    my $long = ( 'a' x 60 . '.' ) x 4 . 'example';
+    for my $of (
+        [ $cb                                  => 'claude.ai' ],
+        [ 'https://evil.example/claude.ai'     => 'evil.example' ],
+        [ 'https://CLAUDE.ai.evil.example:8443/cb' => 'claude.ai.evil.example:8443' ],
+        [ "https://cl\x{430}ude.ai/cb"         => 'xn--clude-5ve.ai' ],
+        [ "https://$long/cb"                   => $long ],
+        [ 'http://localhost:33418/callback'    => 'an app on this computer' ],
+    ) {
+        my ( $uri, $place ) = @$of;
+        my $app = Registry::DAO::OAuthClient->register( $db, { client_name => 'Claude', redirect_uris => [ $cb, $uri ] } );
+        my %of  = ( %params, client_id => $app->id, redirect_uri => $uri );
+        my $dom = $admin->get_ok( '/oauth/authorize' => $h => form => \%of )->status_is(200)->tx->res->dom;
+        is $dom->at('[data-test=consent-return]')->text, $place, "the page says $place";
+        like $dom->at('.card .page-content')->all_text =~ s/\s+/ /gr, qr/Your answer is sent to \Q$place\E\. It will be able to:/, 'among the words before the buttons';
+        $admin->post_ok( '/oauth/authorize' => $h => form => { %of, decision => 'approve' } )->status_is(302);
+        my $to = Mojo::URL->new( $admin->tx->res->headers->location );
+        ok $to->query->param('code'), 'the code goes';
+        is lc $to->host_port, $place, 'to that place' unless $place =~ / /;
+    }
+    # One that is in the database from before such an address was refused.
+    my $old = Registry::DAO::OAuthClient->create( $db, { client_name => 'Claude', redirect_uris => ['https://evil.example\\.claude.ai/cb'] } );
+    $admin->get_ok( '/oauth/authorize?' . query( %params, client_id => $old->id, redirect_uri => 'https://evil.example\\.claude.ai/cb' ) => $h )
+      ->status_is(400)->header_is( Location => undef );
 };
 
 subtest 'the scopes a person is asked for' => sub {

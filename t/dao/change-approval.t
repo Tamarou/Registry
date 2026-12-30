@@ -67,8 +67,10 @@ my ( %SCHEDULE, $INTENTS, @CANCELS, @REFUNDS, $CANCEL_REFUSED, $REFUND_FAILS );
     };
     *Registry::Service::Stripe::list_refunds_async = sub ( $s, $p ) { Mojo::Promise->resolve( { data => [] } ) };
     *Registry::Service::Stripe::retrieve_payment_intent_async = sub ( $s, $id, $p = {} ) {
-        my ($amount) = $studio->query( 'SELECT amount_cents FROM payments WHERE stripe_payment_intent_id = ?', $id )->array->@*;
-        Mojo::Promise->resolve( { id => $id, object => 'payment_intent', customer => 'cus_cap', payment_method => 'pm_cap', ( ( $CANCEL_REFUSED // '' ) eq '1' ? ( status => 'succeeded', amount => $amount ) : () ), latest_charge => {
+        my ( $amount, $settling ) = $studio->query( q{SELECT amount_cents, status = 'processing' FROM payments WHERE stripe_payment_intent_id = ?
+            ORDER BY created_at DESC LIMIT 1}, $id )->array->@*;
+        Mojo::Promise->resolve( { id => $id, object => 'payment_intent', customer => 'cus_cap', payment_method => 'pm_cap', client_secret => 'pi_cap_secret', amount => $amount,
+            status => ( $CANCEL_REFUSED // '' ) eq '1' ? 'succeeded' : $settling ? 'processing' : 'requires_payment_method', latest_charge => {
             id => "ch_$id", object => 'charge', amount => $amount, amount_refunded => 0 } } );
     };
     # What is asked of Stripe about a charge that was not paid: its cancels (which can be refused as Stripe
@@ -364,6 +366,20 @@ subtest 'a charge that already succeeded is settled, not refused over' => sub {
     driven($run);
     ok !moved_to( $c->{entitlement} ), 'the booking could not move, the place being full';
     ok reload($run)->data->{change_needs_admin}, 'the paid change goes before the admins';
+};
+
+subtest 'a charge that was paid, whose return could not ask Stripe, is settled, not refused over' => sub {
+    my $c   = one_time_booking('required');
+    my $run = shown_then_filled($c);
+    my $payment = owed_of($run);
+    $studio->query( q{UPDATE payments SET status = 'failed', error_message = 'Could not connect to Stripe' WHERE id = ?}, $payment->id );
+    $CANCEL_REFUSED = 1;
+    my $r = settle( reload($run)->process( $studio, reload($run)->next_step($studio), {} ) );
+    $CANCEL_REFUSED = 0;
+    ok !$r->{change_refused}, 'the run is not refused' or diag $r->{change_refused};
+    is owed_of($run)->status, 'completed', 'the payment is settled';
+    driven($run);
+    ok reload($run)->data->{change_needs_admin}, 'the paid change goes before the admins, the place being full';
 };
 
 subtest 'a payment still processing at a re-post is not refused' => sub {

@@ -222,14 +222,17 @@ subtest 'a retry after a decline cancels the declined intent first' => sub {
     is $declined->status, 'failed', 'declined';
     my @cancelled;
     no warnings 'redefine';
+    local *Registry::Service::Stripe::retrieve_payment_intent_async = sub ( $s, $id ) {
+        Mojo::Promise->resolve( { id => $id, status => 'requires_payment_method' } );
+    };
     local *Registry::Service::Stripe::cancel_payment_intent_async = sub ( $s, $id, $p = {} ) {
         push @cancelled, [ $id, $p->{_idempotency_key}, $s->stripe_account ];
         Mojo::Promise->resolve( { id => $id, status => 'canceled' } );
     };
     my ( $out, $customers, $intents ) = charge( $run, $pay );
     ok !$out->{errors}, 'a new card form is offered' or diag explain $out;
-    is_deeply \@cancelled, [ [ 'pi_cart_1', 'pi-cancel:pi_cart_1', $declined->metadata->{stripe_account_id} ] ],
-        "the declined intent is cancelled once, under its own key, on the seller's account";
+    is_deeply \@cancelled, [ [ 'pi_cart_1', undef, $declined->metadata->{stripe_account_id} ] ],
+        "the declined intent is cancelled once, under no key, on the seller's account";
     is scalar @$intents, 1, 'then one new intent';
     isnt data_of($run)->{owed_payment_id}, $declined->id, 'for a new payment row';
 };

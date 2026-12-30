@@ -798,7 +798,7 @@ test.describe('csrf', () => {
     const { form, action } = await swapInForm(page);
     const refused = await page.request.post(action, { form: { csrf_token: 'wrong' }, maxRedirects: 0 });
     expect(refused.status(), 'the route refuses a wrong token').toBe(403);
-    expect(await refused.text()).toBe('CSRF token validation failed');
+    expect(await refused.text()).toContain('data-refusal="session"');
 
     const answered = page.waitForResponse((response) => response.request().method() === 'POST');
     await form.getByRole('button').click();

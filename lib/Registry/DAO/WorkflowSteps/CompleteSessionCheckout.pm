@@ -60,14 +60,14 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
             my $session = Registry::DAO::Resource->locked( $db, $line->{resource_id} );
             # A session that started while the parent paid is not booked (ruling 7a).
             unless ( $session->on_sale($db) ) {
-                $db->query( q{UPDATE holds SET state = 'released' WHERE id = ? AND state = 'held'}, $line->{hold_id} );
+                Registry::PriceOps::Hold->let_go( $db, $line->{hold_id} );
                 $lost{$key} = 'started';
                 next;
             }
             my $held = $db->query( "SELECT $live FROM holds WHERE id = ? AND workflow_run_id = ? AND resource_id = ?",
                 $line->{hold_id}, $run->id, $line->{resource_id} )->array;
             if ( $held && $held->[0] ) { $hold{$key} = $line->{hold_id}; next }
-            $db->query( q{UPDATE holds SET state = 'released' WHERE id = ? AND state = 'held'}, $line->{hold_id} );
+            Registry::PriceOps::Hold->let_go( $db, $line->{hold_id} );
             # Room as the cart reads it: the seat a queue is owed is not taken for a lapsed hold.
             my ( $again, $err );
             if ( Registry::DAO::WorkflowSteps::SessionCart->room( $db, $session, $run->data, $run->id ) >= 1 ) {
@@ -128,7 +128,7 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
         for my $line (@lines) {
             my $key = _key($line);
             if ( $lost{$key} ) {
-                $db->query( q{UPDATE holds SET state = 'released' WHERE id = ? AND state = 'held'}, $hold{$key} )
+                Registry::PriceOps::Hold->let_go( $db, $hold{$key} )
                     if $hold{$key};
                 push @refunds, {
                     $line->%{qw( family_member_id resource_id )},
@@ -225,12 +225,12 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
         my $child   = Registry::DAO::FamilyMember->find( $db, { id => $line->{family_member_id} } )->child_name;
         my $version = Registry::DAO::OfferVersion->find( $db, { id => $line->{offer_version_id} } );
         my $days    = $db->query( q{
-            SELECT r.name, l.name AS location, l.time_zone,
+            SELECT } . Registry::DAO::Resource->title_sql . q{ AS title, l.name AS location, l.time_zone,
                    to_char(min(e.time AT TIME ZONE l.time_zone), 'YYYY-MM-DD') AS first_day,
                    to_char(max(e.time AT TIME ZONE l.time_zone), 'YYYY-MM-DD') AS last_day,
                    to_char(min(e.time AT TIME ZONE l.time_zone), 'HH24:MI') AS start
               FROM resources r JOIN events e ON e.session_resource_id = r.id JOIN locations l ON l.id = e.location_id
-             WHERE r.id = ? GROUP BY r.name, l.name, l.time_zone
+             WHERE r.id = ? GROUP BY r.id, l.name, l.time_zone
         }, $line->{resource_id} )->hash;
         my $plan = $line->{kind} eq 'instalments'
             ? sprintf( '%s in %d payments: %s.', dollars( $version->price_cents ), scalar $line->{parts}->@*,
@@ -243,9 +243,9 @@ class Registry::DAO::WorkflowSteps::CompleteSessionCheckout :isa(Registry::DAO::
             first_day => $days->{first_day},
             last_day  => $days->{last_day},
             price_cents => $version->price_cents,
-            session  => $days->{name},
+            session  => $days->{title},
             location => $days->{location},
-            dates    => "$days->{first_day} to $days->{last_day}, from $days->{start} ($days->{time_zone})",
+            dates    => Registry::DAO::Resource->range_words( $days->@{qw( first_day last_day )} ) . ", from $days->{start} ($days->{time_zone})",
             plan     => $plan,
             policy   => Registry::DAO::WorkflowSteps::SessionCart->policy_words($version),
         };

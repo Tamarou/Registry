@@ -1100,6 +1100,12 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             { stripe_connect_account_id => $account } )->hash;
     }
 
+    # Names $account_id as this tenant's connected account, unless one is named already: that one stays.
+    # The tenant as it then is.
+    method claim_connect_account ( $db, $account_id ) {
+        return $self->update( $db, { stripe_connect_account_id => \[ 'COALESCE(stripe_connect_account_id, ?)', $account_id ] } );
+    }
+
     # Every tenant with a Stripe Connect account, as rows of slug and account.
     sub with_connect_account ( $class, $db ) {
         return $db->query( q{

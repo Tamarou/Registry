@@ -304,7 +304,7 @@ class Registry::DAO::WorkflowSteps::ApplyRefundPolicy :isa(Registry::DAO::Workfl
             },
             sub ($error) {
                 $failed_on->record_refund_failure( $db, $error ) if $failed_on;
-                my $message = "$error" =~ s/\s+\z//r;
+                my $message = "$error" =~ s/(?: at \S+ line [0-9]+\.?)?\s*\z//r;    # the admin needs the reason, not our file
                 # Some refunds are made already, and asking again will not repeat them.
                 return { stay => 1, errors => [ sprintf '%.2f of %.2f was refunded (%d of %d payments) and the rest was not: %s. '
                     . 'It is safe to ask again; refunds already made are not repeated.',

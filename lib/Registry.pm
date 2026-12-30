@@ -4,6 +4,7 @@ use 5.42.0;
 use Object::Pad;
 use Registry::DAO;
 use Registry::Utility::BaseDomain ();
+use Registry::Utility::ReturnTo ();
 use Registry::Middleware::RateLimit;
 use Registry::Terms;
 use Registry::Controller::PagePreview;
@@ -29,7 +30,7 @@ use Registry::Command::workflow;
 class Registry :isa(Mojolicious) {
     our $VERSION = v0.001;
     use Sys::Hostname            qw( hostname );
-    use Mojo::Util               qw( steady_time );
+    use Mojo::Util               qw( steady_time url_escape );
     use Registry::Guard          qw( guarded );
     use YAML::XS                 qw(Load);
     use Registry::Utility::Logger;
@@ -504,6 +505,23 @@ class Registry :isa(Mojolicious) {
         $self->helper(
             private_details => sub ( $c, $block ) {
                 return $c->stash('registry.for_connector') ? Mojo::ByteStream->new('<span data-private></span>') : $block->();
+            }
+        );
+
+        # The days from the first to the last, in words; one day is said once.
+        $self->helper( day_range => sub ( $c, $first, $last ) {
+            require Registry::DAO::Resource;
+            return Registry::DAO::Resource->range_words( $first, $last );
+        } );
+
+        # Where a location is, for a page that shows it as text: <%= location_address $line, $place %>. $line is the whole
+        # address, which a screen shows. A page for the Claude connector gets the city and state of the hash $place alone,
+        # because a location may be somebody's home. Without them the answer is empty, and the location's name has to do.
+        # This is the one place that decides it. It leaves no mark, so a form around it can still be answered there.
+        $self->helper(
+            location_address => sub ( $c, $line, $place ) {
+                return $line // '' unless $c->stash('registry.for_connector');
+                return join ', ', grep { length } $place->@{qw( city state )};
             }
         );
 
@@ -986,6 +1004,48 @@ class Registry :isa(Mojolicious) {
             }
         );
 
+        # The refusal of a request whose CSRF token does not hold, most often a form sent after its session had gone:
+        # 403, as a page, as a fragment to htmx, and as JSON to a script. It shows nothing of what was sent, and
+        # begins no session. The ways on are paths of this site: the page that the form was on, by the Referer of
+        # a request from this very address, and the sign-in, which leads back there and checks it again.
+        $self->helper(
+            render_session_ended => sub ($c) {
+                my $headers = $c->req->headers;
+                my $user    = $c->stash('current_user');
+                # Not no-store: Forward, after Back for the text, must find this page again.
+                $c->res->headers->cache_control('private');
+
+                my %refused = ( why => $c->req->is_limit_exceeded ? 'too_long' : !$c->is_from_here ? 'elsewhere'
+                    : $user || defined $c->session->{csrf_token} ? 'unmatched' : 'ended' );
+                my $page = $c->is_from_here && $headers->referrer
+                    ? Registry::Utility::ReturnTo::safe( Mojo::URL->new( $headers->referrer )->path_query ) : undef;
+                if ( defined $page ) {
+                    $refused{again} = $page;
+                    # A visitor's run opens to the session that began it, and to no other.
+                    if ( !$user && $page =~ m{\A/([a-z0-9][a-z0-9_-]*)/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/}
+                        && !grep { $_ eq $2 } @{ $c->session->{workflow_runs} // [] } ) {
+                        @refused{qw( again is_start )} = ( "/$1", 1 );
+                    }
+                    $refused{sign_in} = '/auth/login' . ( $page =~ m{\A/auth/} ? '' : '?return_to=' . url_escape($page) )
+                        if !$user && $page !~ m{\A/auth/login\b};
+                }
+
+                my $is_htmx = $headers->header('HX-Request');
+                if ( $headers->header('X-Requested-With')
+                    || ( $headers->accept // '' ) =~ m{application/json}
+                    || ( $headers->content_type // '' ) =~ m{\Aapplication/json\b}
+                    || ( !$is_htmx && ( $headers->header('Sec-Fetch-Dest') // '' ) eq 'empty' ) )    # a script's fetch
+                {
+                    my $why = { ended => 'Your session has ended, so nothing was saved.', unmatched => 'This could not be matched to your session, so nothing was saved.' }->{ $refused{why} }
+                        // 'This could not be taken, so nothing was saved.';
+                    return $c->render( json => { error => "$why Load the page again." }, status => 403 );
+                }
+                my $is_fragment = $c->stash('_htmx_fragment') ? 1 : 0;
+                $c->render( template => $is_fragment ? 'errors/_session_ended' : 'errors/session_ended',
+                    format => 'html', status => 403, refused => \%refused, is_fragment => $is_fragment );
+            }
+        );
+
         # A save of the page editor whose sign-in ended reaches no step, and the typed text is nowhere else. So the
         # refusal shows it, to copy: status 403, true. The editor's other buttons send no text, and are told that nothing
         # was changed. For any other request it does nothing and returns false. Asked wherever such a request can end; $opt{run_is_not_theirs} when the reason is that. Anyone may ask, signed in or not:
@@ -1436,7 +1496,7 @@ class Registry :isa(Mojolicious) {
                 if ( !$check || $check->has_error('csrf_token') ) {
                     return Registry::Controller::PagePreview->refuse($c) if $c->$is_preview && $c->is_from_here;
                     return if $c->typed_text_back;
-                    $c->render( text => 'CSRF token validation failed', status => 403 );
+                    $c->render_session_ended;
                     $c->stash( exception => 'CSRF' );
                 }
             }

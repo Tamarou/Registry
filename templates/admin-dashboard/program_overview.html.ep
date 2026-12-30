@@ -1,7 +1,9 @@
 %# ABOUTME: Programs and their sessions: seats held, children waiting and revenue per currency, with dates in each session's own zone.
 %# ABOUTME: Carries the publish and edit controls, which the dashboard script updates in place.
 % my $money = sub { join ', ', map { sprintf '%s %.2f', $_->{currency}, $_->{cents} / 100 } @{ $_[0] || [] } };
-% if (@$programs) {
+% if ( ( stash('not_loaded') // {} )->{'programs'} ) {
+    %= include 'admin-dashboard/_not_loaded'
+% } elsif (@$programs) {
     <div class="program-list">
         % for my $program (@$programs) {
             <div class="program-card" data-program-id="<%= $program->{program_id} %>">
@@ -16,6 +18,7 @@
                 <form class="publish-toggle"
                       hx-post="<%= url_for('admin_program_status', id => $program->{program_id}) %>"
                       hx-swap="none"
+                      hx-headers='{"Accept": "application/json"}'
                       hx-trigger="submit">
                     % if ($status eq 'published') {
                         <input type="hidden" name="status" value="draft">
@@ -34,11 +37,12 @@
                             %                : $sess_status eq 'closed'    ? 'badge-gray'
                             %                                               : 'badge-yellow';
                             <li data-session-id="<%= $sess->{id} %>">
-                                <span><%= $sess->{name} %></span>
+                                <span><%= $sess->{title} %></span>
                                 <span class="badge <%= $sess_badge %>"><%= ucfirst $sess_status %></span>
                                 <form class="publish-toggle-session"
                                       hx-post="<%= url_for('admin_session_status', id => $sess->{id}) %>"
                                       hx-swap="none"
+                                      hx-headers='{"Accept": "application/json"}'
                                       hx-trigger="submit">
                                     % if ($sess_status eq 'published') {
                                         <input type="hidden" name="status" value="draft">
@@ -51,7 +55,7 @@
                                 <a class="btn btn-sm btn-outline"
                                    href="<%= url_for('admin_session_edit', id => $sess->{id}) %>">Edit</a>
                                 <div class="item-meta">
-                                    <%= $sess->{first_day} %><%= $sess->{last_day} ne $sess->{first_day} ? ' to ' . $sess->{last_day} : '' %>
+                                    <%= day_range( $sess->@{qw( first_day last_day )} ) %>
                                     (<%= $sess->{time_zone} %>)
                                     &bull; <%= $sess->{held} %>/<%= $sess->{capacity} // '∞' %> held
                                     &bull; <%= $sess->{waiting} %> waiting

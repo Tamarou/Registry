@@ -14,10 +14,10 @@ my @OWN = (
     ) ],
     [ 'Error pages: they must show when other things are broken' => qw(
         not_found exception exception.production workflow-not-included saved-before errors/forbidden
-        errors/_home_link
+        errors/_home_link errors/_session_ended errors/session_ended
     ) ],
     [ 'Shared pieces that are not pages' => qw(
-        admin/domains/_row admin-dashboard/_bulk_allowance entitlement-change/_errors entitlement-change/_outcome
+        admin/domains/_row admin-dashboard/_bulk_allowance admin-dashboard/_not_loaded entitlement-change/_errors entitlement-change/_outcome
         entitlement-decision/_change entitlement-decision/_errors entitlement-refund/_errors in-studio-booking/_errors
         tenant-signup/_landing
     ) ],

@@ -14,7 +14,7 @@ class Registry::DAO::WorkflowSteps::SessionCartPayment :isa(Registry::DAO::Workf
     my $UUID  = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
     my $CENTS = qr/\A[1-9][0-9]{0,7}\z/;
 
-    # owed_payment($db, $run) -> { payment => Payment } | { errors => [...] }
+    # owed_row($db, $run) -> { amount_cents, offer_version_id, metadata } | { errors => [...] }
     #
     # owed_payment is HoldSessionSeats': { purpose, amount_cents, lines => [ {
     # family_member_id, resource_id, offer_version_id, payment_plan_id, kind,
@@ -24,8 +24,7 @@ class Registry::DAO::WorkflowSteps::SessionCartPayment :isa(Registry::DAO::Workf
     # lines, parts and due dates included, are kept in the row's metadata:
     # completion stamps each line's version on its entitlement, and the
     # instalment schedule is built from the line's parts.
-    method owed_payment ( $db, $run ) {
-        $db = $db->db if $db isa Registry::DAO;
+    method owed_row ( $db, $run ) {
         my sub refuse ($why) { return { errors => [$why] } }
 
         my $owed  = $run->data->{owed_payment};
@@ -56,11 +55,11 @@ class Registry::DAO::WorkflowSteps::SessionCartPayment :isa(Registry::DAO::Workf
             return refuse('A price in this cart cannot be sold.') unless $self->line_is_priced( $db, $line );
         }
 
-        return $self->open_or_create_payment( $db, $run, {
+        return {
             amount_cents     => $amount,
             offer_version_id => undef,
             metadata         => { lines => $lines, description => 'Session booking' },
-        } );
+        };
     }
 
     # line_is_priced($db, $line) -> bool

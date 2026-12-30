@@ -12,16 +12,14 @@ method process ($db, $form_data, $run = undef) {
     $run //= do { my $w = $self->workflow($db); $w->latest_run($db) };
     
     # If form was submitted
-    if ($form_data->{project_id}) {
-        # Validate project exists
-        my $project = Registry::DAO::Project->find($db, {
-            id => $form_data->{project_id}
-        });
+    if ( exists $form_data->{project_id} ) {
+        # One that the form lists
+        my ($project) = grep { $_->id eq ( $form_data->{project_id} // '' ) } Registry::DAO::Project->list($db)->@*;
 
         unless ($project) {
             return {
                 next_step => $self->id,
-                errors => ['Invalid program selected'],
+                errors => ['Choose one of the programs listed here'],
                 data => $self->prepare_data($db)
             };
         }

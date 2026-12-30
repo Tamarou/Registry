@@ -244,7 +244,7 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
             my ($plan)  = grep { $_->{id} eq $line->{payment_plan_id} }
                 $class->plans( $db, $version, $line->{resource_id} )->@*;
             { child   => $name->{ $line->{family_member_id} } // '',
-              session => Registry::DAO::Resource->find( $db, { id => $line->{resource_id} } )->name,
+              session => Registry::DAO::Resource->find( $db, { id => $line->{resource_id} } )->name_with_days($db),
               offer   => Registry::DAO::Offer->find( $db, { id => $version->offer_id } )->name,
               price   => dollars( $version->price_cents ),
               plan    => $plan ? plan_words( $plan, $version ) : '' }
@@ -292,7 +292,7 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
                 my $entry = Registry::DAO::WaitlistEntry->find( $db,
                     { resource_id => $session->id, family_member_id => $child->id, state => 'waiting' }, { -asc => 'id' } );
                 my $in_cart = $taken && grep { $_->{family_member_id} eq $child->id && $_->{resource_id} eq $session->id } @$lines;
-                { id => $session->id, name => $session->name, in_cart => $in_cart ? 1 : 0,
+                { id => $session->id, name => $session->name_with_days($db), in_cart => $in_cart ? 1 : 0,
                   full => !$in_cart && !@prices && $room <= $taken,
                   queue => ( $session->waitlist // {} )->{kind} eq 'queue',
                   waiting => $entry && Registry::DAO::WaitlistEntry->position( $db, $entry->id ),

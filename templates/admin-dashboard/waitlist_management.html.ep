@@ -5,7 +5,9 @@
 %# matters -- a screen that lists people and offers no way to act on them
 %# reads as broken, which is how it came to have an "Offer Spot" button
 %# posting to a route that was never written (#407).
-% if (@$waitlist_data) {
+% if ( ( stash('not_loaded') // {} )->{'waitlist'} ) {
+    %= include 'admin-dashboard/_not_loaded'
+% } elsif (@$waitlist_data) {
     <p class="item-meta">
         Spots are offered automatically as they free up, in queue order.
         Offers that go unanswered expire and pass to the next family.

@@ -7,12 +7,14 @@ use Object::Pad;
 class Registry::DAO::WorkflowSteps::GenerateEvents :isa(Registry::DAO::WorkflowStep) {
 use constant CONNECTOR => 'open';
 
+use Registry::DAO::Location;
 use Registry::DAO::Resource;
-use Registry::DAO::User;
+use Registry::DAO::WorkflowSteps::GenerateOccurrences;
 use DateTime;
 
-method process ($db, $form_data, $run = undef) {
-    $run //= do { my $w = $self->workflow($db); $w->latest_run($db) };
+my @SHORT_DAY = qw( Mon Tue Wed Thu Fri Sat Sun );
+
+method process ($db, $form_data, $run) {
     my $data = $run->data;
 
     # Bracketed field names (generation_params[start_date],
@@ -36,16 +38,34 @@ method process ($db, $form_data, $run = undef) {
             return {
                 next_step => $self->id,
                 errors => ['Choose a start date and from 1 to 52 weeks'],
-                data => $self->prepare_data($db)
+                data => $self->prepare_data($db, $run)
             };
         }
         
+        # Whoever is chosen is of the tenant's staff or admins. A blank choice is none.
         my $teacher_assignments = $form_data->{teacher_assignments} || {};
+        my %may_teach = map { $_->{id} => 1 } Registry::DAO::WorkflowSteps::GenerateOccurrences->teachers($db)->@*;
+        if ( ref $teacher_assignments ne 'HASH' || grep { length && !$may_teach{$_} } values %$teacher_assignments ) {
+            return {
+                next_step => $self->id,
+                errors => ['Choose a teacher from your staff and administrators'],
+                data => $self->prepare_data($db, $run)
+            };
+        }
+        my %is_here = map { $_->{id} => 1 } @{ $data->{configured_locations} // [] };
+        if ( grep { length $teacher_assignments->{$_} && !$is_here{$_} } keys %$teacher_assignments ) {
+            return {
+                next_step => $self->id,
+                errors => ['A teacher is chosen for a location that is not in this assignment. Choose the teachers again.'],
+                data => $self->prepare_data($db, $run)
+            };
+        }
 
-        # A tenant of one has nobody to pick: the teacher select only renders
-        # when other users exist, and events.teacher_id is NOT NULL, so a solo
-        # operator could not schedule anything at all -- every location failed
-        # with a generic "Failed to create session" (#401).
+        # A tenant of one need not pick: the teacher select may be left at "Me",
+        # or not render with no staff or admin among the tenant's users.
+        # events.teacher_id is NOT NULL, so without a fallback a solo operator
+        # could not schedule anything at all -- every location failed with a
+        # generic "Failed to create session" (#401).
         #
         # The person driving the workflow is the honest default. For a solo
         # business they are the teacher, and the /:workflow guard means there
@@ -71,7 +91,7 @@ method process ($db, $form_data, $run = undef) {
                         'No teacher for ' . $location->{name}
                           . ', and no signed-in user to fall back to.'
                     ],
-                    data => $self->prepare_data($db),
+                    data => $self->prepare_data($db, $run),
                 };
             }
             my $session_data = $self->create_session_for_location(
@@ -85,7 +105,7 @@ method process ($db, $form_data, $run = undef) {
                 return {
                     next_step => $self->id,
                     errors => [$session_data->{error}],
-                    data => $self->prepare_data($db)
+                    data => $self->prepare_data($db, $run)
                 };
             }
             
@@ -103,7 +123,7 @@ method process ($db, $form_data, $run = undef) {
     # Show generation form
     return {
         next_step => $self->id,
-        data => $self->prepare_data($db)
+        data => $self->prepare_data($db, $run)
     };
 }
 
@@ -133,9 +153,13 @@ method create_session_for_location ($db, $project_data, $location, $params, $tea
         map { $first->clone->add( days => $_ ) } 0 .. 7 * $params->{duration_weeks} - 1;
     return { error => "None of $location->{name}'s weekdays falls in those weeks" } unless @days;
 
-    my $name = "$project_data->{project_name} at $location->{name}";
-    my ( $session, $shifted ) = eval { Registry::DAO::Resource->create_session( $db, {
-        name        => $name,
+    # The name tells one season of a program at a place from the next: it has the first day and the last, and the week
+    # too when a session has that name already. With those, no two that differ in a day or a time have one name. The
+    # title is the same without the days, for where they stand beside it.
+    my ( $from, $to ) = map { $_->ymd } @days[ 0, -1 ];
+    my $range = Registry::DAO::Resource->range_words( $from, $to );
+    my $title = "$project_data->{project_name} at $location->{name}";
+    my %session = (
         capacity    => $location->{capacity},
         waitlist    => ref $location->{waitlist} eq 'HASH' ? $location->{waitlist} : { kind => 'none' },
         project_id  => $project_data->{project_id},
@@ -147,13 +171,32 @@ method create_session_for_location ($db, $project_data, $location, $params, $tea
         status      => 'draft',
         # The old generator's length for every day.
         minutes     => 60,
-    } ) };
+    );
+    my $same;
+    my ( $session, $shifted ) = eval {
+        $same = Registry::DAO::Resource->same_session( $db, \%session ) and return;
+        $title .= ' (' . join( ', ', map { sprintf '%s %02d:%02d', $SHORT_DAY[ $_ - 1 ], split /:/, $start_on{$_} } sort keys %start_on ) . ')'
+            if Registry::DAO::Resource->find( $db, { name => "$title, $range" } );
+        Registry::DAO::Resource->create_session( $db, { %session, name => "$title, $range", title => $title } );
+    };
+    if ($same) {
+        my $status = $same->session_status($db);
+        # The range of the dashboard's Program Overview that has it, by the day it is at the location.
+        my $today = DateTime->now( time_zone => Registry::DAO::Location->find( $db, { id => $location->{id} } )->time_zone )->ymd;
+        my $under = $from gt $today ? 'Upcoming' : $to ge $today ? 'Current' : 'All';
+        return { error => "$project_data->{project_name} already has a session at $location->{name} on the same days at the same times: "
+            . $same->name_with_days($db) . '. '
+            . ( $status eq 'draft'
+                ? 'It is a draft, so families do not see it. An administrator can price it in session setup and publish it on the '
+                    . "admin dashboard, where Program Overview shows it under $under."
+                : "It is $status. Choose other dates." ) };
+    }
     # The error itself names rows, so it is not shown.
     return { error => "Could not add the session for $location->{name}" } unless $session;
 
     return {
         resource_id   => $session->id,
-        session_name  => $name,
+        session_name  => $session->name,
         location_id   => $location->{id},
         location_name => $location->{name},
         capacity      => $session->capacity,
@@ -188,22 +231,18 @@ method day_name_to_offset ($day_name) {
 # Render contract: templates read stash('step_data'), so wrap prepare_data
 # under that key for the controller's GET render path.
 method prepare_template_data ($db, $run, $params = {}) {
-    return { step_data => $self->prepare_data($db) };
+    return { step_data => $self->prepare_data($db, $run) };
 }
 
-method prepare_data ($db) {
-    my $workflow = $self->workflow($db);
-    my $run = $workflow->latest_run($db);
+# What the form shows of $run, the run it is a page of.
+method prepare_data ($db, $run) {
     my $data = $run->data;
-
-    # Get available teachers for assignment (all staff users)
-    my $teachers = Registry::DAO::User->list($db, { user_type => 'staff' });
 
     return {
         project_name => $data->{project_name},
         configured_locations => $data->{configured_locations},
         total_locations => scalar(@{$data->{configured_locations} || []}),
-        available_teachers => $teachers
+        available_teachers => Registry::DAO::WorkflowSteps::GenerateOccurrences->teachers($db),
     };
 }
 

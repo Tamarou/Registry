@@ -862,4 +862,18 @@ On the screens the block is as if it were not there. In a page for the connector
 - An error of Perl or of the database is no text for a page, because it has a file, a line or a query in it. Say in words what is wrong, and log the error.
 - `t/controller/mcp-read-page.t` reads every open page and step with a child, a parent and a payer whose names are unmistakable. If your page shows people from another table, add them to its `seed_family`.
 
-`registry.for_connector` in the stash tells the helper. `Registry::Controller::Connector` alone sets it, while it writes a page.
+The street of a location is left out too, because it may be somebody's home. The connector gets the name and the city of a
+location, and the street only in the form of the location that is being edited, where it is the value of a field. Where a page
+shows an address as text, use `location_address`, with the whole address and a hash that has `city` and `state`:
+
+```perl
+<%= location_address $location->address_line( $location->address_info ), $location->address_info %>
+```
+
+On the screens it gives the whole address, and in a page for the connector city and state, or nothing when there are none.
+
+- Use `location_address` for the address of a location, above all inside a form. It leaves no mark, so the form can still be answered.
+- Use `private_details` for people. A form with its mark in it is withheld from the connector, because what it would send might be incomplete.
+- `t/security/connector-street-address.t` reads the steps of `location-management` and `program-location-assignment`. Add yours when it shows an address.
+
+`registry.for_connector` in the stash tells both helpers. `Registry::Controller::Connector` alone sets it, while it writes a page.

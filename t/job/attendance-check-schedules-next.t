@@ -88,8 +88,11 @@ subtest 'a check that keeps failing alerts no admin, logs, and keeps its chain' 
     is $minion->job($_)->info->{state}, 'failed', "check $_ failed" for $first, $second;
     is $mdb->select( 'registry.notifications', 'count(*)', { user_id => $admin->id } )->array->[0], 0,
         'no admin was alerted';
-    is scalar( grep { /process-tenants/ && /tenant list refused/ } @errors ), 2,
-        'each failure was logged with its step and error';
+    is scalar( grep { /process-tenants/ && /an error of the database/ } @errors ), 2,
+        'each failure was logged with its step and the kind of its error';
+    is scalar( grep {/tenant list refused/} @errors ), 0, 'and not its words, which can hold what was typed';
+    is $mdb->query( q{SELECT count(*) FROM registry.workflow_runs WHERE data->'__driver'->>'error' LIKE '%tenant list refused%'} )->array->[0], 2,
+        'which are on the run';
     is queued('attendance_check')->total, 1, 'the next check is still queued';
 };
 

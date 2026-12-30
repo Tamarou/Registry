@@ -92,7 +92,7 @@ class Registry::DAO::UnfinishedChange {
             has_moved   => !$refund || $refund->{made} ? 1 : 0,
             refunds     => \@refunds,
             instalments => $left ? $left->{instalments} : 0,
-            why         => $class->_why( ( $data->{__driver} // {} )->{error} ),
+            why         => $class->why( ( $data->{__driver} // {} )->{error} ),
             state       => !$left ? 'finished' : $class->is_halted($data) ? 'halted' : 'trying',
         };
     }
@@ -107,7 +107,7 @@ class Registry::DAO::UnfinishedChange {
     }
 
     # Why the last attempt failed, in words for somebody who does not know the code. What is not known here is not guessed.
-    sub _why ( $class, $error ) {
+    sub why ( $class, $error ) {
         return undef unless defined $error;
         my $by_hand = Registry::DAO::Payment::MADE_BY_HAND;
         return $1 =~ s/\s+\z//r if $error =~ /$by_hand: (.*)/s;
@@ -117,7 +117,7 @@ class Registry::DAO::UnfinishedChange {
             $says =~ s/\s+at \S+ line \d+\.?\s*\z//;
             $says =~ s/\s+\z//;
             # Its words are passed on when they are about the money, not about how Registry asked.
-            my $is_fit = $type =~ /\A(?:card|invalid_request)_error\z/ && length $says <= 200 && $says !~ m{\b(?:api|parameter|idempoten\w*)\b|://|\b[a-z]{2,5}_\w}i;
+            my $is_fit = $type =~ /\A(?:card|invalid_request)_error\z/ && length $says <= 200 && $says !~ m{\b(?:api|parameter|idempoten\w*)\b|://|\b[a-z]{2,5}_\w|\S\@\S}i;
             return $is_fit ? "Stripe refused it: $says" : 'Stripe refused it.';
         }
         return 'Stripe could not be reached, or could not answer.'

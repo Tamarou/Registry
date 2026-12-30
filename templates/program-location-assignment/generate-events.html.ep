@@ -55,7 +55,7 @@
       <select class="form-select" id="teacher-<%= $location->{id} %>" name="teacher_assignments[<%= $location->{id} %>]">
         <option value="">Me</option>
         % for my $teacher (@$available_teachers) {
-        <option value="<%= $teacher->id %>"><%= $teacher->name %></option>
+        <option value="<%= $teacher->{id} %>"><%= $teacher->{name} %></option>
         % }
       </select>
     </div>

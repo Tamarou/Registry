@@ -1,4 +1,6 @@
-% if (@$notifications) {
+% if ( ( stash('not_loaded') // {} )->{'recent notifications'} ) {
+    %= include 'admin-dashboard/_not_loaded'
+% } elsif (@$notifications) {
     %= private_details begin
     <div class="item-list">
         % for my $notification (@$notifications) {
@@ -7,7 +9,7 @@
                     <div class="item-dot-wrap">
                         % if ($notification->{type} =~ /^attendance/) {
                             <span class="item-dot is-info"></span>
-                        % } elsif ($notification->{type} =~ /^waitlist/) {
+                        % } elsif ($notification->{type} =~ /^(?:waitlist|signup)_/) {
                             <span class="item-dot is-warning"></span>
                         % } elsif ($notification->{type} =~ /^message/) {
                             <span class="item-dot is-success"></span>

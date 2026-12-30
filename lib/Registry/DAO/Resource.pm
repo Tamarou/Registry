@@ -60,26 +60,27 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
         return $class->new(%$row);
     }
 
+    # The most seats that a person may give a resource. The column holds twice that.
+    use constant MAX_CAPACITY => 999_999_999;
+
+    # Whether $text, as somebody typed it, is a number of seats: whole, and from 1 to MAX_CAPACITY.
+    sub is_capacity ( $class, $text ) {
+        return defined $text && !ref $text && $text =~ /\A[1-9][0-9]*\z/ && $text <= MAX_CAPACITY;
+    }
+
     # A session: one finite resource of $data->{capacity} seats whose days are
     # its events, one event per date in $data->{days} (at least one), each at
     # $data->{start} (HH:MM) in the location's zone for $data->{minutes}.
     # $data->{start} may instead map weekdays (1 Monday to 7 Sunday) to their
     # own times; every day's weekday must then be in it. $data->{status}
-    # (default published) is the status of every day. A start that does not
+    # (default published) is the status of every day. $data->{title} is the name
+    # without the days, for a name that has them: title() gives it back. A start that does not
     # exist on a day (the spring DST gap) moves forward, by GenerateOccurrences'
     # rule. In list context also returns those days as [ { asked, local_start } ],
     # as that step reports them.
     sub create_session ( $class, $db, $data ) {
         $db = $db->db if $db isa Registry::DAO;
-        require Registry::DAO::WorkflowSteps::GenerateOccurrences;
-        croak 'a session has at least one day' unless ref $data->{days} eq 'ARRAY' && $data->{days}->@*;
-        for my $start ( ref $data->{start} eq 'HASH' ? values $data->{start}->%* : $data->{start} ) {
-            croak "the start time is a local time like 09:00, not '" . ( $start // '' ) . "'"
-                unless ( $start // "" ) =~ /\A(?:[01]?[0-9]|2[0-3]):[0-5][0-9]\z/;
-        }
-        my $zone = $db->select( 'locations', 'time_zone', { id => $data->{location_id} } )->array
-            or croak "no location $data->{location_id} here";
-
+        my $starts  = $class->_starts( $db, $data );
         my $tx      = $db->dbh->{AutoCommit} ? $db->begin : undef;
         my $session = $class->create( $db, {
             name     => $data->{name},
@@ -88,24 +89,78 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
             waitlist => { -json => $data->{waitlist} // { kind => 'none' } },
         } );
         my @shifted;
-        for my $day ( $data->{days}->@* ) {
+        for my $slot (@$starts) {
+            push @shifted, { $slot->%{qw( asked local_start )} } if $slot->{shifted};
+            $db->insert( 'events', {
+                project_id => $data->{project_id}, location_id => $data->{location_id},
+                teacher_id => $data->{teacher_id}, time => $slot->{instant}, duration => $data->{minutes},
+                capacity   => $data->{capacity}, status => $data->{status} // 'published', session_resource_id => $session->id,
+                ( length( $data->{title} // '' ) ? ( metadata => { -json => { session_title => $data->{title} } } ) : () ),
+            } );
+        }
+        $tx->commit if $tx;
+        return wantarray ? ( $session, \@shifted ) : $session;
+    }
+
+    # The session of the program at the location that meets at exactly the times that create_session would make of
+    # $data, or undef. In a transaction it holds back whoever else asks this of the program until that ends.
+    sub same_session ( $class, $db, $data ) {
+        $db = $db->db if $db isa Registry::DAO;
+        $db->query( 'SELECT 1 FROM projects WHERE id = ? FOR NO KEY UPDATE', $data->{project_id} );
+        my $found = $db->query( q{
+            SELECT session_resource_id FROM events
+             WHERE project_id = ? AND location_id = ? AND session_resource_id IS NOT NULL
+             GROUP BY session_resource_id HAVING array_agg(time ORDER BY time) = ?::timestamptz[] LIMIT 1
+        }, $data->@{qw( project_id location_id )}, [ map { $_->{instant} } $class->_starts( $db, $data )->@* ] )->array;
+        return $found ? scalar $class->find( $db, { id => $found->[0] } ) : undef;
+    }
+
+    # When each of a session's days starts, in the order of $data->{days}, as GenerateOccurrences->instant gives it
+    # and with the local time that was asked. $data is that of create_session.
+    sub _starts ( $class, $db, $data ) {
+        require Registry::DAO::WorkflowSteps::GenerateOccurrences;
+        croak 'a session has at least one day' unless ref $data->{days} eq 'ARRAY' && $data->{days}->@*;
+        for my $start ( ref $data->{start} eq 'HASH' ? values $data->{start}->%* : $data->{start} ) {
+            croak "the start time is a local time like 09:00, not '" . ( $start // '' ) . "'"
+                unless ( $start // "" ) =~ /\A(?:[01]?[0-9]|2[0-3]):[0-5][0-9]\z/;
+        }
+        my $zone = $db->select( 'locations', 'time_zone', { id => $data->{location_id} } )->array
+            or croak "no location $data->{location_id} here";
+        return [ map {
+            my $day   = $_;
             my $start = $data->{start};
             if ( ref $start eq 'HASH' ) {
                 my ( $y, $m, $d ) = split /-/, $day;
                 my $dow = DateTime->new( year => $y, month => $m, day => $d )->day_of_week;
                 $start = $start->{$dow} // croak "no start time for weekday $dow ($day)";
             }
-            my $local = "$day $start";
-            my $slot  = Registry::DAO::WorkflowSteps::GenerateOccurrences->instant( $db, $local, $zone->[0] );
-            push @shifted, { asked => $local, local_start => $slot->{local_start} } if $slot->{shifted};
-            $db->insert( 'events', {
-                project_id => $data->{project_id}, location_id => $data->{location_id},
-                teacher_id => $data->{teacher_id}, time => $slot->{instant}, duration => $data->{minutes},
-                capacity   => $data->{capacity}, status => $data->{status} // 'published', session_resource_id => $session->id,
-            } );
-        }
-        $tx->commit if $tx;
-        return wantarray ? ( $session, \@shifted ) : $session;
+            my $asked = "$day $start";
+            +{ asked => $asked, Registry::DAO::WorkflowSteps::GenerateOccurrences->instant( $db, $asked, $zone->[0] )->%* };
+        } $data->{days}->@* ];
+    }
+
+    # What a session is called where its days stand beside it. A session whose name has its days in it, as those of
+    # GenerateEvents have, keeps its title on each of its days (metadata->>'session_title'). Any other is called by its
+    # name. $resources is what the query calls the resources.
+    sub title_sql ( $class, $resources = 'r' ) {
+        return "coalesce((SELECT min(titled.metadata->>'session_title') FROM events titled "
+            . "WHERE titled.session_resource_id = $resources.id), $resources.name)";
+    }
+
+    # From when to when, in words: the first day and the last, or the one there is.
+    sub range_words ( $class, $first, $last ) { return $first eq $last ? $first : "$first to $last" }
+
+    # What a session is called where nothing else says when it is: its title with its days, whether its name has them
+    # or not. What has no days is called by its name.
+    method name_with_days ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $about = $db->query( 'SELECT ' . __PACKAGE__->title_sql . q{ AS title,
+                   min(to_char(e.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD')) AS first_day,
+                   max(to_char(e.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD')) AS last_day
+              FROM resources r JOIN events e ON e.session_resource_id = r.id JOIN locations l ON l.id = e.location_id
+             WHERE r.id = ? GROUP BY r.id
+        }, $id )->hash or return $name;
+        return "$about->{title}, " . __PACKAGE__->range_words( $about->@{qw( first_day last_day )} );
     }
 
     # Its days (events) as { id, time, duration }, in time order; none unless
@@ -168,6 +223,13 @@ class Registry::DAO::Resource :isa(Registry::DAO::Object) {
         croak "$name ($id) has no days to publish" unless $self->is_session($db);
         $db->update( 'events', { status => $published ? 'published' : 'draft' }, { session_resource_id => $id } );
         return $self;
+    }
+
+    # published or closed when every one of its days is, and else draft: what the admin dashboard says of the session.
+    method session_status ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $all = $db->query( 'SELECT DISTINCT status FROM events WHERE session_resource_id = ?', $id )->arrays->flatten;
+        return $all->size == 1 && ( $all->first // '' ) =~ /\A(published|closed)\z/ ? $1 : 'draft';
     }
 
     # The programs its days belong to, by name: a session may span several.

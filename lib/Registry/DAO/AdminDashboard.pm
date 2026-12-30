@@ -160,9 +160,10 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
     # location and zone of its first day, its first and last day as local dates (each day in its own zone), today's
     # local date there, its status from its days, the seats held now and the children still in its line.
     sub _sessions ( $class, $db, $project_id = undef ) {
+        my $TITLE     = Registry::DAO::Resource->title_sql;
         my $in_effect = Registry::DAO::Entitlement->in_effect_sql( 'e', 'tstzrange(now(), NULL)' );
         return $db->query( qq{
-            SELECT r.id, r.name, r.capacity, d.project_id AS program_id, p.name AS program_name, p.status AS program_status,
+            SELECT r.id, r.name, $TITLE AS title, r.capacity, d.project_id AS program_id, p.name AS program_name, p.status AS program_status,
                    d.location_name, d.time_zone, d.first_day, d.last_day,
                    to_char(now() AT TIME ZONE d.time_zone, 'YYYY-MM-DD') AS today, d.status,
                    (SELECT count(*) FROM entitlement_units u JOIN entitlements e ON e.id = u.entitlement_id
@@ -579,7 +580,7 @@ class Registry::DAO::AdminDashboard :isa(Registry::DAO::Object) {
                        ev.metadata->>'title' AS event_name,
                        to_char(ev.time AT TIME ZONE l.time_zone, 'YYYY-MM-DD HH24:MI') AS event_time,
                        l.time_zone,
-                       coalesce(rs.name, ro.name) AS session_name,
+                       coalesce(ev.metadata->>'session_title', rs.name, ro.name) AS session_name,
                        fm.child_name,
                        up.name AS parent_name
                   FROM entitlement_uses x

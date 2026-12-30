@@ -6,7 +6,7 @@ use warnings;
 use lib qw(lib t/lib);
 use Test::More;
 use Test::Registry::DB;
-use Test::Registry::Helpers qw( own_run_right );
+use Test::Registry::Helpers qw( join_tenant own_run_right );
 use Test::Registry::Fixtures;
 use Registry::DAO::Workflow;
 use Registry::DAO::WorkflowStep;
@@ -29,17 +29,21 @@ my $tenant = Test::Registry::Fixtures::create_tenant($dao->db, {
 $dao->db->query('SELECT clone_schema(?)', 'smoke_test_admin');
 
 # Switch to tenant schema
+my $platform = $dao;
 $dao = Registry::DAO->new(url => $test_db->uri, schema => 'smoke_test_admin');
 my $db = $dao->db;
 
 # -- Seed data ---------------------------------------------------------------
 
-my $admin = Registry::DAO::User->create($db, {
+# A member of the tenant, as an invited one is: an account, a membership and a copy here.
+my $admin = Registry::DAO::User->create($platform->db, {
     name     => 'Victoria Admin',
     username => 'victoria',
     email    => 'victoria@example.com',
     user_type => 'staff',
 });
+join_tenant( $platform, $admin, 'staff', 'smoke_test_admin' );
+$platform->db->query( 'SELECT copy_user(dest_schema => ?, user_id => ?)', 'smoke_test_admin', $admin->id );
 
 my $program_type = Registry::DAO::ProgramType->create($db, {
     name   => 'After School Program',
@@ -288,7 +292,7 @@ subtest 'Location Assignment: ChooseLocations step' => sub {
     ok($step, 'ChooseLocations step found');
 
     # Test prepare_data - calls Location->list() which does not exist
-    my $data = eval { $step->prepare_data($db) };
+    my $data = eval { $step->prepare_data($db, $run) };
     ok(!$@, 'prepare_data does not crash (Location->list)') or diag("Error: $@");
 
     # Test process with location selection - calls Location->new(...)->load()
@@ -362,7 +366,7 @@ subtest 'Location Assignment: GenerateEvents step' => sub {
     pass('run has configured_locations data');
 
     # Test prepare_data
-    my $data = eval { $step->prepare_data($db) };
+    my $data = eval { $step->prepare_data($db, $run) };
     ok(!$@, 'prepare_data does not crash') or diag("Error: $@");
 
     # Test event generation
