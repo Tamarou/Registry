@@ -147,7 +147,9 @@ subtest 'a late free change goes back to the choice, in the same run' => sub {
         is_deeply now_held( $held->id ), [ $mine->id ], '... and the booking is where it was';
 
         send_ok( { target_occurrence_id => $second->id }, 'decide' );
-        $c->content_unlike( $says, 'another is chosen, and the note is gone' );
+        my $decide = $c->tx->req->url->path->to_string;
+        $c->get_ok("/entitlement-change/$id/choose-destination")->status_is(200)->content_unlike( $says, 'another is chosen, and the note is gone' );
+        $c->get_ok($decide)->status_is(200);
         send_ok( {}, 'hold-target' );
         send_ok( {}, 'complete-change' );
         $c->post_ok( form_of($c)->attr('action') => form => {} )->status_is(302);
