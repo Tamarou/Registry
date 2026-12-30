@@ -122,23 +122,25 @@ class Registry::DAO::Offer :isa(Registry::DAO::Object) {
         # Read in the order in which a purchase goes on, held, then paid, then booked. So one that goes on
         # meanwhile is seen at one of them. What lasts longest is what is told.
         my $until   = $self->_held_until($db);
-        my $is_paid = $self->_may_still_be_paid($db);
+        my $paying  = $self->_may_still_be_paid($db);
         return 'Somebody has this offer or had it before. It stays in your lists, off sale, so that you can still see what they got.'
             if $self->holders($db)->{ever};
         if ( my $by = $self->promised_by($db) ) {
             return "It is promised as a make-up class by $by. It stays in your lists, off sale, until nobody is promised one any more.";
         }
-        return 'Somebody has begun to pay for it and may still finish. Try again later.' if $is_paid;
+        return "$paying Removing it has to wait until that payment is finished or cancelled." if defined $paying;
         return "Somebody has a place held at this price$until. You can remove the offer after that, if they have not bought it."
             if defined $until;
         return undef;
     }
 
-    # Who may be buying it at this moment, in a sentence, or undef when nobody is.
+    # Who may still come to hold it, as { now, says }: now is true while somebody has a place held, and says is the sentence.
+    # Undef when nobody may. A card form that was left open can be paid days later.
     method being_bought ($db) {
-        return 'Somebody has begun to pay for it.' if $self->_may_still_be_paid($db);
         my $until = $self->_held_until($db);
-        return defined $until ? "Somebody has a place held at this price$until." : undef;
+        return { now => 1, says => "Somebody has a place held at this price$until." } if defined $until;
+        my $paying = $self->_may_still_be_paid($db);
+        return defined $paying ? { now => 0, says => $paying } : undef;
     }
 
     # Whether the screens of offer-publishing can publish a new version of it, which puts it back on sale: it sells one
@@ -193,13 +195,15 @@ class Registry::DAO::Offer :isa(Registry::DAO::Object) {
         return $last && $last->[0];
     }
 
-    # Whether a payment for this offer may still make a holder: one that can be paid, now or late, or one that is
-    # paid while its run has neither booked nor refunded it.
+    # The payment for this offer begun last that may still make a holder, in a sentence, or undef: one that can be paid, now
+    # or late, or one that is paid while its run has neither booked nor refunded it.
     method _may_still_be_paid ($db) {
         my @for_it = ( is_a_version('p.offer_version_id::text'), names_a_version( 'p.metadata', '$.lines[*].offer_version_id' ), $CHANGES_TO_IT );
         my $open   = Registry::DAO::Payment->may_be_paid_sql('p');
-        return $db->query( qq{
-            SELECT 1 FROM payments p LEFT JOIN workflow_runs r ON r.id::text = p.metadata ->> 'workflow_run_id'
+        my $newest = $self->newest_published($db);
+        my $row    = $db->query( qq{
+            SELECT to_char(p.created_at AT TIME ZONE ?, 'FMMonth FMDD, YYYY') AS day, p.status = 'completed' AS is_paid
+              FROM payments p LEFT JOIN workflow_runs r ON r.id::text = p.metadata ->> 'workflow_run_id'
              WHERE (@{[ join ' OR ', @for_it ]})
                AND ( $open OR p.status = 'completed' AND p.entitlement_id IS NULL
                      AND NOT EXISTS (SELECT 1 FROM entitlements e WHERE e.payment_id = p.id)
@@ -207,8 +211,10 @@ class Registry::DAO::Offer :isa(Registry::DAO::Object) {
                      AND NOT coalesce( jsonb_typeof(r.data -> 'checkout_outcome') = 'object', false )
                      AND NOT EXISTS (SELECT 1 FROM jsonb_path_query(r.data, '\$.change_refund.refunds[*].payment_id') AS back(it)
                                       WHERE back.it #>> '{}' = p.id::text) )
-             LIMIT 1
-        }, ($id) x @for_it )->rows ? 1 : 0;
+             ORDER BY p.created_at DESC LIMIT 1
+        }, $newest && $newest->time_zone($db) // 'UTC', ($id) x @for_it )->hash or return undef;
+        return $row->{is_paid} ? "Somebody began to pay for it on $row->{day}. The money is there, and their booking is not made yet."
+            : "Somebody began to pay for it on $row->{day} and could still finish.";
     }
 
     # Every version, drafts included, oldest first.

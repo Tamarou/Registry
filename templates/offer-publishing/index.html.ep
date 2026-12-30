@@ -87,7 +87,7 @@
                             <td colspan="3">
                                 <form method="post" action="<%= $action %>">
                                     <input type="hidden" name="offer_id" value="<%= $offer->{id} %>">
-                                    <button type="submit" class="btn btn-secondary btn-sm" aria-label="Put <%= $offer->{name} =~ s/ \(off sale\)\z//r %> back on sale">Put it back on sale</button>
+                                    <button type="submit" class="btn btn-secondary btn-sm" aria-label="Put it back on sale: <%= $offer->{name} =~ s/ \(off sale\)\z//r %>">Put it back on sale</button>
                                 </form>
                             </td>
                         </tr>

@@ -98,7 +98,7 @@ sub contracts ($class) {
             # What Registry::DAO::WorkflowSteps::TakeBackOffer wrote. The page can be opened without it.
             data => sub ($step_data) {
                 my $done  = $step_data->{taken_back} // {};
-                my $again = $done->{can_be_version} ? 'To put it back on sale, go to Payments and press the button beside it.' : 'To sell it again, go to Payments and publish it as a new offer.';
+                my $again = $done->{can_be_version} ? 'To put it back on sale, go to Payments and press "Put it back on sale" below it.' : 'To sell it again, go to Payments and publish it as a new offer.';
                 my %says = (
                     off_sale => "is off sale. Nobody new can get it, and whoever has it keeps what they have. $again",
                     remove   => 'was removed. It is no longer in your lists.',

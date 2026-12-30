@@ -414,8 +414,54 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
     # Its holder allowances, from its policies.
     method allowances { $policies->{allowances} // [] }
 
-    # Whether it has allowances or meters, for which offer-publishing has no screen.
-    method has_more_than_screens ($db) { return $self->allowances->@* || $self->meters($db)->@* ? 1 : 0 }
+    # The policies, and what each may say, that the pages of offer-publishing show and publish again.
+    my %ON_PAGES = (
+        refund         => [qw( kind cutoff_hours approval )],
+        change         => [qw( kind window_hours fee_cents targets price_difference approval )],
+        use            => [qw( kind offer_id credit_days max_per_term on_refund )],
+        missed_payment => [qw( kind days )],
+        expiry         => [qw( kind )],
+    );
+
+    # Whether it says something that those pages do not have, so that a new version made there would lose it: a meter, a
+    # second plan of a kind, or a policy or part of one that is not in the list above, as an allowance or a run_audience.
+    method has_more_than_screens ($db) {
+        my %plans;
+        return 1 if $self->meters($db)->@* || grep { $plans{ $_->{kind} }++ } $self->payment_plans($db)->@*;
+        for my $name ( keys %$policies ) {
+            my $on_pages = $ON_PAGES{$name} or return 1;
+            my %known    = map { $_ => 1 } @$on_pages;
+            return 1 if grep { !$known{$_} } keys $policies->{$name}->%*;
+        }
+        return 0;
+    }
+
+    # The time zone where the first of what it sells takes place, or undef when that is nowhere.
+    method time_zone ($db) {
+        my ($first) = $self->covered_resources($db)->@* or return undef;
+        my $zone = $db->query( q{
+            SELECT l.time_zone FROM events e JOIN locations l ON l.id = e.location_id
+             WHERE e.session_resource_id = $1 OR e.id = $2 ORDER BY e.time LIMIT 1 }, $first->id, $first->event_id )->array;
+        return $zone && $zone->[0];
+    }
+
+    # Who may choose it, a sentence for each of its conditions, for whoever publishes it. None is anyone.
+    method condition_words ($db) {
+        my $zone = $self->time_zone($db);
+        my %says = (
+            family_holds_entitlement => sub ($c) { 'Only for a child whose brother or sister already has a place here' },
+            before                   => sub ($c) {
+                my ( $until, $is_over ) = $db->query( q{
+                    SELECT to_char(?::timestamptz AT TIME ZONE ?, 'FMDay, FMMonth FMDD, YYYY "at" FMHH12:MI AM'), ?::timestamptz <= now()
+                }, $c->{at}, $zone // 'UTC', $c->{at} )->array->@*;
+                $until .= ' (UTC)' unless $zone;
+                return $is_over ? "Only until $until. That is over, so nobody can choose it now" : "Only until $until";
+            },
+            holder_is_offerer          => sub ($c) { 'Only for the one who offers it' },
+            holder_has_verified_domain => sub ($c) { 'Only for a tenant with a verified domain' },
+        );
+        return map { $says{ $_->{kind} }->($_) } @$conditions;
+    }
 
     # What a payer pays, by each of its plans: "$40, or 2.5% of each sale".
     method price_words ($db) {

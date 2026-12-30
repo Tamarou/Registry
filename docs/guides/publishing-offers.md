@@ -308,8 +308,8 @@ is buying it at this moment. Nothing has changed yet. The page has one button fo
 - **To put it back on sale,** press **Put it back on sale** beside it on Payments, where it
   is marked "(off sale)", or on the page above. You go through the publishing pages
   with the offer chosen already, and its terms filled in. An offer over several
-  sessions, or one with allowances or meters, has no such button: publish it as a new
-  offer.
+  sessions, or one with terms that the pages do not have, such as allowances or meters,
+  has no such button: publish it as a new offer.
 - **An offer that was removed** cannot come back. Publish it as a new offer.
 
 If two people change an offer at the same time, the page reads it again before it does
@@ -324,5 +324,5 @@ What the page says when it cannot be done:
 | "Take it off sale first." | Somebody put it back on sale while the page was open |
 | "Somebody has this offer or had it before. It stays in your lists, off sale, so that you can still see what they got." | It can be off sale for good, and is never removed |
 | "It is promised as a make-up class by _name_. It stays in your lists, off sale, until nobody is promised one any more." | Take back the offer with that name first. It counts until the last booking of it has ended |
-| "Somebody has begun to pay for it and may still finish. Try again later." | Their card form is still open, or their payment is being booked or refunded |
+| "Somebody began to pay for it on _date_ and could still finish. Removing it has to wait until that payment is finished or cancelled." | Their card form is still open, or their payment is being booked or refunded |
 | "Somebody has a place held at this price until _time_. You can remove the offer after that, if they have not bought it." | They are paying, or they were offered a place from a waitlist |

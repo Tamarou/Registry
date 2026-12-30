@@ -125,7 +125,7 @@ subtest 'an admin takes an offer off sale and then removes it' => sub {
         press( $t, $host );
         follow( $t, $host, 'it is pressed' );
         is words_of( $t->tx->res->dom->at('h1') ), 'Done', 'the last page';
-        like said($t), qr/"Wheel nights" is off sale\. Nobody new can get it, and whoever has it keeps what they have\. To put it back on sale, go to Payments and press the button beside it\./, '... says what was done';
+        like said($t), qr/"Wheel nights" is off sale\. Nobody new can get it, and whoever has it keeps what they have\. To put it back on sale, go to Payments and press "Put it back on sale" below it\./, '... says what was done';
         is main_of($t)->at('a[href="/offer-publishing"]')->text, 'Go to Payments', '... and leads back';
         is $offer->state($db), 'off_sale', '... and it is so';
 
@@ -236,6 +236,23 @@ subtest 'the page is true of who is buying, what promises it, packs and drafts' 
     $db->query( q{UPDATE holds SET expires_at = now() - interval '1 minute' WHERE workflow_run_id = ?}, $run->id );
     $t->get_ok( $t->tx->req->url->path->to_string => { Host => $host } );
     is detail('Being bought'), undef, 'once the hold has ended nobody is buying it';
+
+    # A card was declined three days ago, and the form left open. It can still be paid, but nobody is buying it now.
+    $rdb->query( q{UPDATE registry.tenants SET stripe_connect_account_id = 'acct_clay', stripe_charges_enabled = true, stripe_details_submitted = true WHERE slug = 'clayhouse'} );
+    my $evening = offer_for( $db, 'Open evening', $day->id );
+    ( $run, $pay ) = held_cart( $dao->connect_schema('clayhouse'), $parent->id, [ $child->id, $day->id, $evening->newest_published($db)->id, 'pay' ] );
+    my $owed = do { local $ENV{STRIPE_SECRET_KEY} = 'sk_test_placeholder'; $pay->owed_payment( $db, $run ) };
+    die $owed->{errors}[0] if $owed->{errors};
+    $owed->{payment}->_record_intent( $db, { id => 'pi_left_open', client_secret => 'x' } );
+    $owed->{payment}->record_decline( $db, 'Card declined' );
+    $db->query( q{UPDATE holds SET expires_at = now() - interval '3 days' WHERE workflow_run_id = ?}, $run->id );
+    $db->query( q{UPDATE payments SET created_at = '2031-02-26 03:00:00+00' WHERE id = ?}, $owed->{payment}->id );
+    to_confirm( $t, $host, $evening );
+    is detail('Not finished'), 'Somebody began to pay for it on February 25, 2031 and could still finish.', 'a payment that was left: when it was, and that it could still come';
+    unlike said($t), qr/buying it now|Being bought/, '... and nobody is said to buy it now';
+    $evening->take_off_sale($db);
+    to_confirm( $t, $host, $evening );
+    like said($t), qr/could still finish\. Removing it has to wait until that payment is finished or cancelled\./, '... and what a removal waits for';
 
     # Two offers promise it as a make-up class.
     my $use    = makeup_use($db);
@@ -508,7 +525,7 @@ subtest 'an offer off sale is put back with what it sells chosen already' => sub
     ok !row('Gone too (off sale)'), '... and one that was removed is not there';
 
     # From Payments, and from the page of taking back.
-    my sub from_payments ($name) { my $form = row("$name (off sale)")->next->at('form'); is words_of( $form->at('button') ), 'Put it back on sale', "$name has the button"; return $form }
+    my sub from_payments ($name) { my $form = row("$name (off sale)")->next->at('form'); is words_of( $form->at('button') ), 'Put it back on sale', "$name has the button"; is $form->at('button')->{'aria-label'}, "Put it back on sale: $name", '... whose name for a screen reader begins with those words'; return $form }
     my sub from_taking_back ($name) { to_confirm( $t, $host, $offer{$name} ); return main_of($t)->find('form')->first( sub { words_of( $_->at('button') ) eq 'Put it back on sale' } ) }
     for my $way ( \&from_payments, \&from_taking_back ) {
         for my $name ( 'Back', 'Class back' ) {

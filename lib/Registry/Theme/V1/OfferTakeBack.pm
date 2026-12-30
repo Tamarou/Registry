@@ -19,7 +19,7 @@ class Registry::Theme::V1::OfferTakeBack :isa(Registry::Theme::Component) {
         my $again = $offer->{can_be_version} ? 'You can put it back on sale from Payments.' : 'To sell it again, publish it as a new offer.';
         my %means = (
             off_sale => join( ' ', 'Nobody new can get it. Whoever has it keeps what they have.',
-                $offer->{buying} ? 'Somebody who is buying it now can still finish.' : (),
+                $offer->{buying} && $offer->{buying}{now} ? 'Somebody who is buying it now can still finish.' : (),
                 $offer->{promised_by} ? "It is promised as a make-up class by $offer->{promised_by}, and a missed class there still earns one." : (), $again ),
             remove => 'It goes out of your lists for good.' . ( $state eq 'draft' ? ' It was never on sale.' : ' To sell it after that, publish it as a new offer.' ),
         );
@@ -36,7 +36,7 @@ class Registry::Theme::V1::OfferTakeBack :isa(Registry::Theme::Component) {
                 [ Refunds        => $offer->{refund} ],
                 [ 'Who holds it' => !$offer->{holders} ? '' : !$held->{ever} ? 'Nobody, now or before'
                     : $held->{now} == $held->{ever} ? "$held->{now} now" : "$held->{now} now, and $held->{ever} in all" ],
-                [ 'Being bought' => $offer->{buying} ] ],
+                [ $offer->{buying} && !$offer->{buying}{now} ? 'Not finished' : 'Being bought' => ( $offer->{buying} // {} )->{says} ] ],
         };
     }
 

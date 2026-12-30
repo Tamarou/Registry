@@ -95,8 +95,13 @@ my %SAYS = (
     last    => 'Signup needs an offer to tenants. Publish another one first.',
     on_sale => 'Take it off sale first.',
     held    => 'Somebody has this offer or had it before. It stays in your lists, off sale, so that you can still see what they got.',
-    paying  => 'Somebody has begun to pay for it and may still finish. Try again later.',
 );
+# What is said while $payment may still be paid, or is and nothing was made of it. The places are in New York.
+sub paying ($payment) {
+    my ( $day, $is_paid ) = $db->query( q{SELECT to_char(created_at AT TIME ZONE 'America/New_York', 'FMMonth FMDD, YYYY'), status = 'completed' FROM payments WHERE id = ?}, $payment->id )->array->@*;
+    return "Somebody began to pay for it on $day" . ( $is_paid ? '. The money is there, and their booking is not made yet.' : ' and could still finish.' );
+}
+sub until_paid ($payment) { return paying($payment) . ' Removing it has to wait until that payment is finished or cancelled.' }
 sub promised_by ($version) {
     return sprintf q{It is promised as a make-up class by "%s". It stays in your lists, off sale, until nobody is promised one any more.}, offer_of($version)->name;
 }
@@ -628,11 +633,14 @@ subtest 'a payment that may still come stops the removal' => sub {
         my $offer = offer_of($version);
         is off_sale($offer), '', "$what: the offer is taken off sale";
         my $payment = card_form( $run, $pay );
-        is removed($offer), $SAYS{paying}, '... and while its place is held the payment is what is told';
+        is removed($offer), until_paid($payment), '... and while its place is held the payment is what is told';
+        is $offer->being_bought($db)->{now}, 1, '... and somebody is buying it now';
         holds_end($run);
-        is removed($offer), $SAYS{paying}, '... it is not removed after that, while the card form is open';
+        is removed($offer), until_paid($payment), '... it is not removed after that, while the card form is open';
         reread($payment)->record_decline( $db, 'Card declined' );
-        is removed($offer), $SAYS{paying}, '... nor after a card was declined on it';
+        $db->query( q{UPDATE payments SET created_at = now() - interval '3 days' WHERE id = ?}, $payment->id );
+        is_deeply $offer->being_bought($db), { now => 0, says => paying($payment) }, '... which was three days ago, and nobody is buying it now';
+        is removed($offer), until_paid($payment), '... nor after a card was declined on it';
         reread($payment)->record_cancelled($db);
         is removed($offer), '', '... but once the intent is cancelled';
 
@@ -643,7 +651,7 @@ subtest 'a payment that may still come stops the removal' => sub {
         $payment = $pay->owed_payment( $db, $run )->{payment};
         holds_end($run);
         my $mark = $payment->mark_starting($db);
-        is removed($offer), $SAYS{paying}, "$what: not removed while the card form is being made";
+        is removed($offer), until_paid($payment), "$what: not removed while the card form is being made";
         $payment->unmark_starting( $db, $mark );
         is removed($offer), '', '... but when that came to nothing';
 
@@ -654,7 +662,7 @@ subtest 'a payment that may still come stops the removal' => sub {
         $payment = card_form( $run, $pay );
         holds_end($run);
         reread($payment)->mark_completed( $db, $payment->stripe_payment_intent_id );
-        is removed($offer), $SAYS{paying}, "$what: paid late, and nothing made of it yet";
+        is removed($offer), until_paid($payment), "$what: paid late, and nothing made of it yet";
         ok !finished( $run, $complete )->{errors}, '... then it is made';
         is $offer->holders($db)->{now}, 1, '... so the offer has a holder';
         is removed($offer), $SAYS{held}, '... and is not removed';
@@ -780,7 +788,7 @@ subtest 'an offer comes back by a new version' => sub {
             resource_id => $resource->id, payment_plans => $plain->payment_plans($db), %$more, $what eq 'allowances' ? ( policies => { $plain->policies->%*, allowances => [ { resource => $resource->name, units => 5 } ] } ) : () } )->publish($db);
         is off_sale( offer_of($rich) ), '', "one with $what is taken off sale";
         my ( $again, $publish ) = publishing( answers( $resource, 2500, offer_id => $rich->offer_id ) );
-        like $again->process( $db, $publish, { action => 'publish' } )->{errors}[0], qr/carries allowances or meters/, '... and does not come back without them';
+        like $again->process( $db, $publish, { action => 'publish' } )->{errors}[0], qr/has terms that these pages do not have/, '... and does not come back without them';
         is offer_of($rich)->state($db), 'off_sale', '... so it is off sale';
     }
 
