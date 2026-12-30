@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Every page of a step that can refuse says why: each shipped one is written with an error, and program-creation over HTTP.
-# ABOUTME: A step that gets a refusal later is found by its class, so a new page that keeps quiet fails here.
+# ABOUTME: A step is found by its class, or by a later one that refuses its answers. What is passed over is in %NOBODY_ANSWERS.
 use 5.42.0;
 use warnings;
 use utf8;
@@ -26,7 +26,17 @@ $ENV{DB_URL} = $test_db->uri;
 import_all_workflows($dao);
 my $owner = Registry::DAO::Tenant->platform($db)->primary_user($db);    # admin and operator, whom every page admits
 
-# Steps of a class that refuses, whose page nobody answers or that have none.
+# Whether $step of $workflow can refuse. One of the plain class keeps what it is sent, unless it has answers defined or a later
+# step looks at them (refuse_answers).
+sub can_refuse ( $workflow, $step ) {
+    my $plain = 'Registry::DAO::WorkflowStep';
+    return path( 'lib', split /::/, $step->class . '.pm' )->slurp =~ /\berrors\s*=>|_validation_errors/ if $step->class ne $plain;
+    return true if $step->outcome_definition_id;
+    while ( $step = $step->next_step($db) ) { return true if $step->can('refuse_answers') != $plain->can('refuse_answers') }
+    return false;
+}
+
+# Steps that can refuse, whose page nobody answers or that have none.
 my %NOBODY_ANSWERS = (
     'entitlement-stripe-move/apply-refund'  => 'a job runs it',
     'entitlement-stripe-move/apply-dispute' => 'a job runs it',
@@ -38,13 +48,13 @@ my %NOBODY_ANSWERS = (
 subtest 'every page of a step that can refuse shows why' => sub {
     my $app = Test::Registry::Mojo->new('Registry')->app;
     $app->controller_class('Registry::Controller');
-    my $count = 0;
+    my %looked_at;
     for my $workflow ( sort { $a->slug cmp $b->slug } Registry::DAO::Workflow->find( $db, {} ) ) {
         for my $slug ( map { $_->{slug} } $workflow->get_ordered_steps($db)->@* ) {
             my $step = $workflow->get_step( $db, { slug => $slug } );
             my $name = $workflow->slug . "/$slug";
-            next if $step->class eq 'Registry::DAO::WorkflowStep' || $NOBODY_ANSWERS{$name};
-            next unless path( 'lib', split /::/, $step->class . '.pm' )->slurp =~ /\berrors\s*=>|_validation_errors/;
+            next if $NOBODY_ANSWERS{$name} || !can_refuse( $workflow, $step );
+            $looked_at{$name} = true;
 
             my $c = $app->build_controller;
             $c->req->url->parse("/$name");
@@ -61,10 +71,10 @@ subtest 'every page of a step that can refuse shows why' => sub {
             my @says = $name eq 'entitlement-change/decide' ? 'Choose a booking to change' : ( 'The kiln is &lt;full&gt;', 'The clay is dry' );
             like $html // '', qr/\Q$_\E/, "and says: $_" for @says;
             unlike $html // '', qr/HASH\(0x/, 'in words';
-            $count++;
         }
     }
-    cmp_ok $count, '>', 55, 'they are all looked at';
+    cmp_ok scalar( keys %looked_at ), '>', 60, 'they are all looked at';
+    ok $looked_at{"tenant-signup/$_"}, "and $_ of the signup, which a later step refuses" for qw( profile users );
 };
 
 my $t = Test::Registry::Mojo->new('Registry');
