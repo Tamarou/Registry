@@ -483,7 +483,8 @@ subtest 'an answer does not grow with what is chosen from' => sub {
     my $long = given( admin => 'start_run', { workflow => 'location-management' } );
     cmp_ok length $long->{text}, '<=', 20_000, 'a long page is cut';
     is $long->{text_left_out}, "The page goes on. The rest of it is in Registry: $here/location-management/$long->{run}/list-or-create", 'which is said';
-    is scalar $long->{options}->@*, scalar( $db->query('SELECT count(*) FROM locations')->array->[0] ) + 1, 'and every option is there';
+    ok !( grep { exists $long->{$_} } qw( options fields button ) ), 'and what it asks is not told, because nobody here has seen all of it';
+    is $long->{browser_only}, "This page is too long to be shown here whole, so the person answers this step in Registry: $here/location-management/$long->{run}/list-or-create", 'but who answers it';
     $db->query(q{DELETE FROM locations WHERE name LIKE 'Place %'});
 };
 

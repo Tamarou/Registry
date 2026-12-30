@@ -465,6 +465,8 @@ sub _submit_alone ( $c, $runner, $run, $args ) {
     return $nothing->('Nothing was submitted.') if !$page;
 
     my $refused = sub (@why) { return _stands( $c, $run, died => $DIED, outcome => 'refused', errors => \@why ) };
+    return $refused->( 'Nothing was submitted. ' . _too_long( join '/', $c->connector_origin, $slug, $run->id, $step->slug ) )
+        if Registry::MCP::PageText->part( $page->{text} )->{parts} > 1;
     my ( $form, $sentence ) = _chosen( $page, $args->{option} );
     return $refused->($sentence) if !$form;
     if ( my $starts = $form->{starts} ) {
@@ -635,7 +637,8 @@ sub _stands ( $c, $run, %opt ) {
                     %answer,
                     text => $piece->{text},
                     $piece->{parts} > 1 ? ( text_left_out => "The page goes on. The rest of it is in Registry: $link" ) : (),
-                    $is_finished        ? ( follow_ups => _that_may_start( $c, $page->{follow_ups} ) ) : _asked( $page, $link ),
+                    $is_finished        ? ( follow_ups => _that_may_start( $c, $page->{follow_ups} ) )
+                    : $piece->{parts} > 1 ? ( browser_only => _too_long($link) ) : _asked( $page, $link ),
                 );
             }
             else { push @errors, "The page of this step cannot be read here. It can be opened in Registry: $link" }
@@ -688,6 +691,9 @@ sub _that_may_start ( $c, $follow_ups ) {
     my %is_task = map { $_->{slug} => $_->{is_task} } _workflows($c)->@*;
     return [ grep { $is_task{ $_->{workflow} } } @$follow_ups ];
 }
+
+# Why a step is not answered from here when a part of its page was left out: what is agreed to may stand in that part.
+sub _too_long ($link) { return "This page is too long to be shown here whole, so the person answers this step in Registry: $link" }
 
 # What a page asks, which Registry::MCP::PageText has read: fields, and the words of the button, when there is one form to
 # answer, else options, which have a name each.

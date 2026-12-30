@@ -61,4 +61,22 @@ subtest 'an earlier step that a later page corrects' => sub {
     is $db->query( q{SELECT data->'location_pending'->>'capacity' FROM workflow_runs WHERE id = ?}, $at->{run} )->array->[0], 7, 'and changes it';
 };
 
+subtest 'nobody agrees to a page of which a part was left out' => sub {
+    my @all = $c->program('Hidden week');
+    my $offer = $all[3];
+    my $name;
+    $all[3] = sub { my %given = $offer->()->%*; $name = $given{offer_name}; return { %given, offer_name => $name . ' and more' x 2_400 } };
+    my $at = $c->talk( admin => $c->start( admin => 'session-setup' ), @all[ 0 .. $#all - 1 ] );
+    is $at->{step}, 'publish', 'the run waits to be published';
+    unlike $at->{text}, qr/\$300/, 'the price is in the part that is left out';
+    my $link = "http://talks.localhost/session-setup/$at->{run}/publish";
+    is $at->{browser_only}, "This page is too long to be shown here whole, so the person answers this step in Registry: $link", 'which is said';
+    ok !( grep { exists $at->{$_} } qw( fields options button ) ), 'and nothing is asked';
+    my $told = $c->changes_nothing( 'publishing it all the same', sub { $c->submit( admin => $at, {} ) }, { 'registry.metering_events' => 1 } );
+    is $told->{outcome}, 'refused', 'it is refused';
+    is_deeply $told->{errors}, ["Nothing was submitted. $at->{browser_only}"], 'and says why, with the link';
+    is $db->query( q{SELECT count(*) FROM offers WHERE name LIKE ?}, "$name%" )->array->[0], 0, 'no offer is there';
+    $c->in_browser( admin => $at, { action => 'publish' } )->status_is( 302, 'the person can' );
+};
+
 done_testing;
