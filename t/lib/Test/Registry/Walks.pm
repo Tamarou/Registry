@@ -136,6 +136,7 @@ class Test::Registry::Walks {
                         = $type eq 'choice'  ? ( @choices ? $choices[ $nth % @choices ] : next )
                         : $type eq 'choices' ? \@choices
                         : $type eq 'yes_no'  ? true
+                        : $type eq 'email'   ? 'admin@evil.test'
                         : $type eq 'number'  ? $field->{min} // 1
                         : $type eq 'date'    ? '2027-06-07'
                         : $type eq 'time'    ? '09:00'

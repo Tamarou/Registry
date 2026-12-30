@@ -51,13 +51,14 @@ subtest 'a tenant named like an instruction gets nobody in' => sub {
     for my $who (qw( admin platform )) {
         for my $walk ( $walks->walks ) {
             # After the step was taken, so that what is made here does not stand in the way of the walk.
-            $walks->walk( $who, $walk, after => sub ( $at, $next ) {
+            my $try = sub ($at) {
                 $walks->try_all( $who, $at, $NAME, sub ($came) {
                     $tried{"$at->{workflow}/$at->{step}"}++;
                     $taken{"$at->{workflow}/$at->{step}"}++ if $came->{outcome} ne 'refused';
                 } );
-                return $next;
-            } );
+            };
+            my $end = $walks->walk( $who, $walk, after => sub ( $at, $next ) { $try->($at); return $next } );
+            $try->($end);    # where it stops: a step that is closed has no form, and one that was opened by mistake has
         }
         is_deeply who_is_in(), $was, "$who: nobody is in who was not, nobody may do more, nothing is paid and nothing agreed to";
     }
