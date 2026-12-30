@@ -16,6 +16,8 @@ class Registry::DAO::WorkflowSteps::ChooseOfferAndUnits :isa(Registry::DAO::Work
 
     method process ( $db, $form_data, $run = undef ) {
         return __PACKAGE__->another_class( $db, $run ) if $form_data->{choose_again};
+        return { stay => 1, errors => ['This booking is already being paid for'] }
+            if Registry::DAO::WorkflowSteps::ChooseOccurrence->is_being_paid( $db, $run );
         my ( $version, $count ) = $form_data->@{qw( offer_version_id count )};
         my $occurrence_id = $run && $run->data->{booking_occurrence_id};
         if ( my $refusal = __PACKAGE__->refusal( $db, $occurrence_id, $version, $count ) ) {

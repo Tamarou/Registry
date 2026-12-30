@@ -45,9 +45,14 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
     }
 
     method process ( $db, $form_data, $run = undef ) {
-        my $data   = $run->data // {};
-        my $lines  = ref $data->{cart_lines} eq 'ARRAY' ? $data->{cart_lines} : [];
         my $action = $form_data->{action} // '';
+        # Every action reads the run under its lock, and changes it in one transaction: a payment
+        # may have begun in another tab since the request read it. The run is locked first, then
+        # the session (join_and_tell), the order HoldSessionSeats takes them in.
+        my $tx    = $db->dbh->{AutoCommit} ? $db->begin : undef;
+        my $data  = $db->query( 'SELECT data FROM workflow_runs WHERE id = ? FOR UPDATE', $run->id )->expand->hash->{data} // {};
+        my $lines = ref $data->{cart_lines} eq 'ARRAY' ? $data->{cart_lines} : [];
+        return { stay => 1, errors => ['This cart is already being paid for'] } if defined $data->{owed_payment_id};
         if ( $action eq 'add_line' ) {
             my $choice = $form_data->{choice};
             my ( $version, $plan ) = !ref $choice && ( $choice // '' ) =~ m{\A([^/]+)/(.+)\z};
@@ -57,39 +62,33 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
             } ];
             # The new line alone: one that is off sale by now keeps no other out of the cart.
             my $why = ( __PACKAGE__->refusals( $db, $data, $added, $run->id ) )[-1];
-            return $why ? { stay => 1, errors => [$why] } : { stay => 1, cart_lines => $added };
+            return { stay => 1, errors => [$why] } if $why;
+            $run->update_data( $db, { cart_lines => $added } );
+            $tx->commit if $tx;
+            return { stay => 1 };
         }
         if ( $action eq 'join_waitlist' ) {
             my $child = $form_data->{family_member_id};
             my $in    = $form_data->{resource_id};
-            # One transaction: the join, the held seat given back and the cart's
-            # new state stand or fall together. The run is locked first, then the
-            # session (join_and_tell), the order HoldSessionSeats takes them in.
-            my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
-            my $now = $db->query( 'SELECT data FROM workflow_runs WHERE id = ? FOR UPDATE', $run->id )->expand->hash->{data} // {};
-            my $why = __PACKAGE__->join_waitlist( $db, $now, $child, $in );
+            my $why = __PACKAGE__->join_waitlist( $db, $data, $child, $in );
             return { stay => 1, errors => [$why] } if $why;
             # The child waits instead of buying: its line for that session goes,
             # and its held seat with it, so the seat stays closed to the public
             # while anyone waits (it is not left held for a cart that no longer wants it).
-            drop_line( $db, $run, $now, $child, $in );
+            drop_line( $db, $run, $data, $child, $in );
             $tx->commit if $tx;
             return { stay => 1 };
         }
         if ( $action eq 'remove_line' ) {
             my ( $child, $in ) = map { ref $_ ? '' : $_ // '' } $form_data->@{qw( family_member_id resource_id )};
-            my $tx  = $db->dbh->{AutoCommit} ? $db->begin : undef;
-            my $now = $db->query( 'SELECT data FROM workflow_runs WHERE id = ? FOR UPDATE', $run->id )->expand->hash->{data} // {};
-            return { stay => 1, errors => ['This cart is already being paid for'] } if defined $now->{owed_payment_id};
-            my $kept = ref $now->{cart_lines} eq 'ARRAY' ? $now->{cart_lines} : [];
-            my @why  = __PACKAGE__->refusals( $db, $now, $kept, $run->id );
-            my ($at) = grep { $kept->[$_]{family_member_id} eq $child && $kept->[$_]{resource_id} eq $in } keys @$kept;
+            my @why  = __PACKAGE__->refusals( $db, $data, $lines, $run->id );
+            my ($at) = grep { $lines->[$_]{family_member_id} eq $child && $lines->[$_]{resource_id} eq $in } keys @$lines;
             return { stay => 1 } unless defined $at;
             # Its price may be off sale, so it could not be put back.
             return { stay => 1, errors => ['This place is held for you at the price you were offered'] }
-                if !$why[$at] && __PACKAGE__->is_offered_line( $db, $now, $run->id, $kept->[$at] );
+                if !$why[$at] && __PACKAGE__->is_offered_line( $db, $data, $run->id, $lines->[$at] );
             my $offered = Registry::DAO::WaitlistEntry->offered_to_run( $db, $run->id );
-            drop_line( $db, $run, $now, $child, $in, $offered && $offered->hold_id );
+            drop_line( $db, $run, $data, $child, $in, $offered && $offered->hold_id );
             $tx->commit if $tx;
             return { stay => 1 };
         }
@@ -99,7 +98,9 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
         my @gone = grep { defined } map { $_->{problem} } __PACKAGE__->judged( $db, $data, $lines, $run->id )->@*;
         return { stay => 1, errors => \@gone } if @gone;
         my $why = Registry::Terms::record_agreement( $db, $run, $form_data );
-        return $why ? { stay => 1, errors => [$why] } : {};
+        return { stay => 1, errors => [$why] } if $why;
+        $tx->commit if $tx;
+        return {};
     }
 
     sub now_instant ($class) { strftime '%Y-%m-%dT%H:%M:%SZ', gmtime }

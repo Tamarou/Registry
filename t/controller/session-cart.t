@@ -339,16 +339,32 @@ subtest 'a sibling price ends with the line it came from, and instalments are of
     is_deeply [ $owed->{amount_cents}, scalar $owed->{lines}->@*, map { $_->{amount_cents} } $owed->{lines}[0]{parts}->@* ], [ 20000, 1, 20000, 20000 ], 'the first of its two parts is owed now';
 };
 
+# Each is sent by a request that read the run while it waited at the cart, before its payment began in another tab.
 subtest 'a cart that is being paid for loses no line' => sub {
-    my $p = priced_session();
+    my $p     = priced_session( capacity => 1, waitlist => { kind => 'queue', offer_hold_hours => 48 } );
+    my $other = priced_session();
     my ( $parent, $kid ) = family('Quin');
-    my ( $t, $cart ) = at_cart( $parent, $kid );
-    add_line( $t, $cart, $kid, $p->{session}, $p->{regular} );
-    my $run = run_of($cart);
-    $run->update_data( $db, { owed_payment_id => 'started' } );
-    $t->post_ok( $cart => form => { action => 'remove_line', family_member_id => $kid->id, resource_id => $p->{session}->id } );
-    refused_with( $t, $cart, qr/already being paid for/ );
-    is_deeply versions_in($cart), [ $p->{regular}->id ], 'it stays';
+    my %line = ( family_member_id => $kid->id, resource_id => $p->{session}->id );
+    my %sent = (
+        'a removal'         => { action => 'remove_line', %line },
+        'a waitlist joined' => { action => 'join_waitlist', %line },
+        'another line'      => { action => 'add_line', family_member_id => $kid->id, resource_id => $other->{session}->id, choice => $other->{regular}->id . '/pay' },
+        'Continue'          => { action => 'checkout', agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION },
+    );
+    for my $what ( sort keys %sent ) {
+        my ( $t, $cart ) = at_cart( $parent, $kid );
+        add_line( $t, $cart, $kid, $p->{session}, $p->{regular} );
+        my $early = run_of($cart);
+        my $hold  = continue_ok( $t, $cart, 'hold' );
+        $t->post_ok( $hold => form => {} )->status_is(302)->header_like( Location => qr{/payment\z} );
+        run_of($cart)->update_data( $db, { owed_payment_id => 'started' } );
+        my sub now () { my $run = run_of($cart); return [ $run->next_step($db)->slug, $run->data->@{qw( cart_lines cart_holds owed_payment )}, $p->{session}->free_units($db) ] }
+        my $before = now();
+        is_deeply $early->process( $db, $early->next_step($db), $sent{$what} )->{errors}, ['This cart is already being paid for'], "$what is refused";
+        is_deeply now(), $before, '... and the run, its lines, its seats and what it owes stay';
+        $db->query( q{UPDATE holds SET state = 'released' WHERE workflow_run_id = ?}, run_of($cart)->id );    # for the next
+    }
+    is $db->query( 'SELECT count(*) FROM waitlist_entries WHERE resource_id = ?', $p->{session}->id )->array->[0], 0, 'and nobody joined the waitlist';
 };
 
 done_testing;
