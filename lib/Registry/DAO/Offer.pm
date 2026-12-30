@@ -35,6 +35,17 @@ class Registry::DAO::Offer :isa(Registry::DAO::Object) {
             { offer_id => $id, published_at => { '!=' => undef } }, { -desc => [qw( published_at version )] } );
     }
 
+    # This schema's offers that a new version of an offer may name in its policies, by name: those on sale, and those of
+    # @$kept, which the version before names, also off sale. None that was removed.
+    sub nameable ( $class, $db, $kept = [] ) {
+        my %kept = map { $_ => 1 } @$kept;
+        return grep { $_->current_version($db) || $kept{ $_->id } && $_->newest_published($db) }
+            $class->find( $db, { removed_at => undef }, { -asc => 'name' } );
+    }
+
+    # Its name for a list to choose from, which says when it is off sale.
+    method listed_as ($db) { return $name . ( $self->state($db) eq 'off_sale' ? ' (off sale)' : '' ) }
+
     # draft, on_sale or off_sale.
     method state ($db) {
         return $self->current_version($db) ? 'on_sale' : $self->newest_published($db) ? 'off_sale' : 'draft';

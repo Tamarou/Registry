@@ -275,6 +275,10 @@ edited; the database refuses it.
   an absence still earns the class. It cannot be removed while a version that is
   on sale, or that somebody holds now or later, promises it. The refusal names
   the offer that does.
+- **A new version can repeat what the one before says.** The offers that its use policy
+  or change policy names stay in the lists while they are off sale, marked
+  "(off sale)". To name another offer, it must be on sale. One that was removed is in
+  no list.
 - **A special arrangement is its own version, never an override.** There is no
   field that changes one customer's terms. Because a new version of an offer
   supersedes it for everyone, publish a special arrangement as a new offer,

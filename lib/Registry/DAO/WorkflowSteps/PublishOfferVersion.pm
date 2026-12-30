@@ -142,6 +142,10 @@ class Registry::DAO::WorkflowSteps::PublishOfferVersion :isa(Registry::DAO::Work
         }, $basic->@{qw( resource_id class_project_id )}, $basic->{resource_ids} // [] );
         $why = Registry::DAO::WorkflowSteps::OfferPrice->refusal( $db, $data, $price->{units_per_acceptance} );
         return $release->( { stay => 1, errors => [$why] } ) if $why;
+        # The make-up offer too, under the lock that its removal takes: whoever removes it waits, and finds the promise.
+        $db->query( 'SELECT 1 FROM offers WHERE id::text = ? FOR NO KEY UPDATE', $use{offer_id} );
+        $why = Registry::DAO::WorkflowSteps::UsePolicy->refusal( $db, $data, \%use );
+        return $release->( { stay => 1, errors => [$why] } ) if $why;
         # The sessions asked again under their locks too, so one gone since the
         # check above is seen. Not raced in a test: nothing can run between the
         # two checks from one connection, and a second would block on the lock.

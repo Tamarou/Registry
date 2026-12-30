@@ -37,6 +37,14 @@ class Registry::DAO::WorkflowSteps::OfferBasics :isa(Registry::DAO::WorkflowStep
             ref $basic->{resource_ids} eq 'ARRAY' ? $basic->{resource_ids}->@* : () );
     }
 
+    # The policies of the version published last of the offer that the run $data makes a new version of, {} for a new offer.
+    sub policies_before ( $class, $db, $data ) {
+        my $id    = ( ref $data->{offer_basics} eq 'HASH' ? $data->{offer_basics} : {} )->{offer_id};
+        my $offer = defined $id && !ref $id && $id =~ $UUID && Registry::DAO::Offer->find( $db, { id => $id } );
+        my $last  = $offer && $offer->newest_published($db);
+        return $last ? $last->policies : {};
+    }
+
     method process ( $db, $form_data, $run = undef ) {
         my ( $resource_id, $name ) = $form_data->@{qw( resource_id offer_name )};
         $name = ref $name ? '' : trim( $name // '' );

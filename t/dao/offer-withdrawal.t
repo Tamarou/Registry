@@ -768,6 +768,77 @@ subtest 'a run whose offer was removed meanwhile is refused' => sub {
     refused_ok( $run, $publish, $offer, 'the run' );
 };
 
+# A promise that the version before made stays while the offer it names is off sale, and no new one is made of it.
+subtest 'a new version keeps a promise of an offer off sale' => sub {
+    my ( undef, $target ) = sold();
+    my $use    = makeup_use($db);
+    my %named  = ( credit => Registry::DAO::Offer->find( $db, { id => $use->{offer_id} } ), target => offer_of($target) );
+    my %policy = (
+        'use-policy'    => { use => 'makeup', makeup_offer_id => $named{credit}->id, credit_days => 30, on_refund => 'end' },
+        'change-policy' => { change => 'window', window_hours => 48, fee_cents => 0, targets => 'offer_ids', offer_ids => [ $named{target}->id ] },
+    );
+    # A resource with days, which a change window needs: the class of a seat.
+    my ( $seat, $first ) = class_sold();
+    my $class = $first->class_project_id;
+    my sub publishes ( $offer, %more ) {
+        return publish_offer( $dao, $SLUG, $admin, { answers( $seat, 2500, $offer ? ( offer_id => $offer->id ) : ( offer_name => 'Promising ' . ++$made ) ),
+            resource => { resource_mode => 'class', class_project_id => $class }, 'expiry-policy' => { expiry => 'end_of_occurrence' }, %more } );
+    }
+    my sub refused ($do) { return eval { $do->(); 1 } ? '' : $@ }
+    my sub choices ( $offer, $slug, $list ) {
+        my $run = $tdao->find( Workflow => { slug => 'offer-publishing' } )->new_run($db);
+        $run->update_data( $db, { offer_basics => { class_project_id => $class, offer_id => $offer->id } } );
+        return { map { $_->{id} => $_->{name} } step( $run, $slug )->prepare_template_data( $db, $run )->{$list}->@* };
+    }
+    my %page = ( credit => [qw( use-policy makeup_offers )], target => [qw( change-policy target_offers )] );
+    my %says = ( credit => qr/use-policy refused: Choose one of your current class offers for make-ups/, target => qr/change-policy refused: Choose the offers a change may move to from your offers/ );
+
+    for my $what (qw( credit target )) {
+        my ( $slug, $list ) = $page{$what}->@*;
+        my $promising = offer_of( publishes( undef, $slug => $policy{$slug} ) );
+        my $before    = $promising->current_version($db)->policies;
+        my $plain     = offer_of( publishes(undef) );
+        is off_sale( $named{$what} ), '', "$what: the offer that is named is taken off sale";
+
+        is choices( $promising, $slug, $list )->{ $named{$what}->id }, $named{$what}->name . ' (off sale)', '... the page of a new version lists it still';
+        my $again = eval { publishes( $promising, $slug => $policy{$slug} ) };
+        ok $again, '... and the same terms are published' or diag $@;
+        is_deeply $again && $again->policies, $before, '... unchanged';
+
+        ok !exists choices( $plain, $slug, $list )->{ $named{$what}->id }, '... another offer has it not in its list';
+        like refused( sub { publishes( $plain, $slug => $policy{$slug} ) } ), $says{$what}, '... and cannot choose it';
+        like refused( sub { publishes( undef,  $slug => $policy{$slug} ) } ), $says{$what}, '... nor can a new one';
+
+        # Off sale with nobody holding it, the promise binds nobody, and what it names can be removed.
+        off_sale($promising);
+        if ( $what eq 'credit' ) {
+            # It is removed while the last page of a new version is sent, which waits and is refused.
+            my ( $run, $publish ) = publishing( answers( $seat, 2500, offer_id => $promising->id ), resource => { resource_mode => 'class', class_project_id => $class },
+                'expiry-policy' => { expiry => 'end_of_occurrence' }, $slug => $policy{$slug} );
+            my $tx  = $db->begin;
+            is removed( $named{$what} ), '', '... another removes it';
+            my $pid = fork // die "fork: $!";
+            unless ($pid) {
+                forget_inherited_handles();
+                my $on   = Registry::DAO->new( url => $test_db->uri, schema => $SLUG )->db;
+                my $said = $run->process( $on, $publish, { action => 'publish' } );
+                POSIX::_exit( ( $said->{errors}[0] // '' ) =~ /current class offers for make-ups/ ? 7 : 1 );
+            }
+            my $end = time + 30;
+            my $waits;
+            until ( $waits = $rdb->query('SELECT count(*) FROM pg_locks WHERE NOT granted')->array->[0] or time > $end ) { select undef, undef, undef, 0.02 }
+            ok $waits, '... and whoever publishes the promise waits';
+            $tx->commit;
+            reap($pid);
+            is $? >> 8, 7, '... and is refused';
+            is $promising->state($db), 'off_sale', '... so nothing was published';
+        }
+        is removed( $named{$what} ), '', '... once it is removed';
+        ok !exists choices( $promising, $slug, $list )->{ $named{$what}->id }, '... it is in no list';
+        like refused( sub { publishes( $promising, $slug => $policy{$slug} ) } ), $says{$what}, '... and is not promised again';
+    }
+};
+
 subtest 'one accepts while another takes it off sale' => sub {
     # Who goes first with an open transaction, or nobody: then both begin at once.
     my %ended;
