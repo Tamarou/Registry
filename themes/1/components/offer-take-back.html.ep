@@ -8,9 +8,9 @@
   % if (defined $name) {
   %= tag "h$level" => $name
   % }
-  % if (@$details) {
+  % if ($details->@*) {
   <dl class="record-grid">
-    % for my $detail (@$details) {
+    % for my $detail ($details->@*) {
     <div>
       <dt><%= $detail->{term} %></dt>
       <dd><%= $detail->{text} %></dd>

@@ -14,7 +14,7 @@ class Registry::DAO::WorkflowSteps::ChooseOfferToTakeBack :isa(Registry::DAO::Wo
     my %STATE     = ( on_sale => 'on sale', off_sale => 'off sale', draft => 'not published yet' );
 
     # Each choice begins a run of its own, so that two pages that are open keep the offer each was opened for.
-    method is_list () { 1 }
+    method is_list () { true }
 
     # Why the person of $run may take back no offer, or undef for an admin of the tenant whose schema this is. The
     # per-slug role gate does not cover a workflow that staff composed around these steps, so they ask for themselves.
@@ -26,12 +26,12 @@ class Registry::DAO::WorkflowSteps::ChooseOfferToTakeBack :isa(Registry::DAO::Wo
     }
 
     method process ( $db, $form_data, $run = undef ) {
-        if ( my $why = __PACKAGE__->refusal( $db, $run ) ) { return { stay => 1, errors => [$why] } }
+        if ( my $why = __PACKAGE__->refusal( $db, $run ) ) { return { stay => true, errors => [$why] } }
 
         # A run begins with nothing chosen, and then the page only shows the list.
         my ( $action, $id ) = map { ref $_ ? '' : $_ // '' } $form_data->@{qw( action offer )};
-        return { stay => 1 } unless $action eq 'choose';
-        return { stay => 1, errors => [$NOT_YOURS], field_errors => { offer => $NOT_YOURS } }
+        return { stay => true } unless $action eq 'choose';
+        return { stay => true, errors => [$NOT_YOURS], field_errors => { offer => $NOT_YOURS } }
             unless grep { $_->id eq $id } Registry::DAO::Offer->for_admin($db)->@*;
         return { offer_to_take_back => $id };
     }

@@ -1,6 +1,7 @@
 # ABOUTME: The platform web component offer-take-back: one offer, what taking it back means, and the button that does it.
 # ABOUTME: Its HTML is in themes/1/components/offer-take-back.html.ep. The step TakeBackOffer gives it the offer.
 use 5.42.0;
+use utf8;
 use Object::Pad;
 
 use Registry::Theme::Component;
@@ -39,7 +40,7 @@ class Registry::Theme::V1::OfferTakeBack :isa(Registry::Theme::Component) {
     method example ( $db, $options, $request ) {
         return shown( {
             name => 'Sample offer', state => 'on_sale', price => '$120', sells => 'Sample class', refund => 'Full refund up to 48 hours before.',
-            holders => { now => 8, ever => 11 }, action => 'off_sale', can_be_version => 1,
+            holders => { now => 8, ever => 11 }, action => 'off_sale', can_be_version => true,
         }, $request->{action} );
     }
 }

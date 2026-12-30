@@ -20,7 +20,7 @@ class Registry::DAO::WorkflowSteps::TakeBackOffer :isa(Registry::DAO::WorkflowSt
     }
 
     method process ( $db, $form_data, $run = undef ) {
-        my sub refused ($why) { return { stay => 1, errors => [$why] } }
+        my sub refused ($why) { return { stay => true, errors => [$why] } }
         if ( my $why = $CHOOSE->refusal( $db, $run ) ) { return refused($why) }
         my $offer  = chosen( $db, $run ) or return refused('Choose one of your offers');
         my $action = $form_data->{action} // '';
@@ -47,15 +47,13 @@ class Registry::DAO::WorkflowSteps::TakeBackOffer :isa(Registry::DAO::WorkflowSt
 
         my $state  = $offer->state($db);
         my $newest = $offer->newest_published($db);
-        my $never  = $offer->why_not_taken_back($db);
-        my $why    = $never // ( $state eq 'on_sale' ? undef : $offer->why_not_removed($db) );
+        my $why    = $offer->why_not_taken_back($db) // ( $state eq 'on_sale' ? undef : $offer->why_not_removed($db) );
         return {
             name    => $offer->name,
             state   => $state,
             holders => $offer->holders($db),
             $newest ? ( price => $newest->price_words($db), sells => $newest->sells_words($db), refund => join( ' ', $newest->refund_words ) ) : (),
             defined $why ? ( why => $why ) : ( action => $state eq 'on_sale' ? 'off_sale' : 'remove' ),
-            stays          => defined $never ? 1 : 0,
             can_be_version => $offer->can_have_new_version($db),
         };
     }

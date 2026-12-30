@@ -4,6 +4,7 @@
 BEGIN { @ENV{qw( EMAIL_SENDER_TRANSPORT REGISTRY_RATE_LIMIT_DISABLED )} = ( 'Test', 1 ) }
 
 use 5.42.0;
+use utf8;
 use warnings;
 use lib qw(lib t/lib);
 use Test::More;
@@ -252,7 +253,7 @@ subtest 'an offer of another tenant cannot be chosen' => sub {
 
     for ( [ $theirs->id, 'that of another tenant' ], [ $SOLO_OFFER_ID, q{the platform's} ], [ $gone->id, 'one that was removed' ], [ 'no-uuid', 'what is no id' ], [ '', 'none' ],
         $bookkeeping ? [ $bookkeeping->id, 'one to the tenant itself' ] : () ) {
-        my ( $id, $what ) = @$_;
+        my ( $id, $what ) = $_->@*;
         to_list( $t, $host );
         unlike said($t), qr/Theirs alone/, 'the list has no offer of another tenant';
         press( $t, $host, offer => $id )->status_is( 200, "$what is refused on the page itself" );
@@ -373,7 +374,7 @@ subtest 'a tenant on Solo has the workflow after the sweep' => sub {
 
     Registry::DAO::Tenant->reconcile_granted_workflows($rdb);
     my $copy = $copies->('before');
-    is scalar @$copy, 1, 'after the sweep it has one';
+    is scalar $copy->@*, 1, 'after the sweep it has one';
     is_deeply [ $copy->[0]->@{qw( authored_by disabled_at steps )} ], [ 'registry', undef, [qw( choose complete confirm )] ], q{... which is Registry's, is enabled and has its three steps};
     to_list( $t, 'before.localhost' );
     like said($t), qr/You have no offers yet/, 'its admin gets from Payments to the list';
@@ -403,7 +404,7 @@ subtest 'publishing says that an offer is off sale' => sub {
             'change-policy' => { change => 'none' }, 'use-policy' => { use => 'none' }, 'expiry-policy' => { expiry => 'never' } );
         while ( my $sent = $answer{ $t->tx->req->url->path->parts->[-1] } ) {
             $list = main_of($t)->find('input[name=offer_id] + label')->map( sub { words_of($_) } )->to_array if exists $sent->{offer_id};
-            press( $t, $host, %$sent );
+            press( $t, $host, $sent->%* );
             follow( $t, $host, 'the next page' );
         }
         return $list;
@@ -411,9 +412,9 @@ subtest 'publishing says that an offer is off sale' => sub {
     my $PUTS_BACK = qr/This offer is off sale now\. Publishing puts it back on sale\./;
 
     my $list = review( $offer{Resting} );
-    ok +( grep { $_ eq 'A new version of Resting (off sale)' } @$list ), 'the list marks the one off sale' or diag explain $list;
-    ok +( grep { $_ eq 'A new version of Shown' } @$list ), '... and not the one on sale';
-    ok !( grep {/Removed/} @$list ), '... and has not the one that was removed';
+    ok +( grep { $_ eq 'A new version of Resting (off sale)' } $list->@* ), 'the list marks the one off sale' or diag explain $list;
+    ok +( grep { $_ eq 'A new version of Shown' } $list->@* ), '... and not the one on sale';
+    ok !( grep {/Removed/} $list->@* ), '... and has not the one that was removed';
     like said($t), $PUTS_BACK, 'the page before publishing says that it goes back on sale';
     is $offer{Resting}->state($db), 'off_sale', '... which it is not yet';
     press( $t, $host );
