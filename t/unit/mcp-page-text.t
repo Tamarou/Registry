@@ -236,6 +236,11 @@ subtest 'each kind of field' => sub {
         name => 'n', label => 'Days', type => 'choices', required => 0, value => [ 1, 3 ], choices => [ map { { value => $_, label => $_ } } 1 .. 3 ],
     }, 'one that takes several';
 
+    for my $html ( '<strong>Clay</strong><br><small>For an hour</small>', '<span class="choice-body"><strong>Clay</strong> <span class="item-meta">For an hour</span> <span class="item-meta"> </span></span>' ) {
+        is field_of( qq{<fieldset><legend>Which?</legend><label><input type="radio" name="n" value="a"> $html</label><label><input type="radio" name="n" value="b"> <small>Other</small></label></fieldset>} )->{choices}[$_]{label},
+            ( 'Clay - For an hour', 'Other' )[$_], 'a name and what it says of itself stay apart' for 0, 1;
+    }
+
     my $radios = '<label><input type="radio" name="n" value="a"> First</label><input type="radio" id="b" name="n" value="b" checked required><label for="b">Second</label>';
     my %radios = ( name => 'n', type => 'choice', required => 1, value => 'b', choices => [ { value => 'a', label => 'First' }, { value => 'b', label => 'Second' } ] );
     is_deeply field_of("<h2>No</h2><fieldset><legend>Which?</legend><h3>No</h3>$radios</fieldset>"), { %radios, label => 'Which?' }, 'radios take their legend';
