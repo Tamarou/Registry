@@ -1,0 +1,32 @@
+%# ABOUTME: The HTML of the platform web component offer-choice: a radio button for each offer, and "Continue".
+%# ABOUTME: Registry::Theme::V1::OfferChoice gives it the offers, and why there are none.
+% my $id = 'offer-choice' . ( $number > 1 ? "-$number" : '' );
+% if (defined $heading) {
+%= tag "h$heading_level" => $heading
+% }
+% if ($offers->@*) {
+<form method="POST" action="<%= $action %>">
+  <input type="hidden" name="action" value="choose">
+  <div class="form-group">
+    %= tag fieldset => id => $id, $error ? ( 'aria-describedby' => "$id-error", 'aria-invalid' => 'true' ) : (), begin
+      <legend class="form-label required">Offer</legend>
+      % for my $offer ($offers->@*) {
+      <div>
+        <input type="radio" id="<%= "$id-$offer->{id}" %>" name="offer" value="<%= $offer->{id} %>" required<%= $offer->{id} eq $chosen ? ' checked' : '' %>>
+        <label class="form-label" for="<%= "$id-$offer->{id}" %>"><%= join ', ', grep { length } $offer->@{qw( name price state )} %></label>
+      </div>
+      % }
+    % end
+    % if ($error) {
+    <small id="<%= $id %>-error" class="error"><%= $error %></small>
+    % }
+  </div>
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">Continue</button>
+  </div>
+</form>
+% } elsif (defined $why) {
+<p><%= $why %></p>
+% } else {
+<p>You have no offers yet. Publish one from <a href="/offer-publishing">Payments</a>.</p>
+% }

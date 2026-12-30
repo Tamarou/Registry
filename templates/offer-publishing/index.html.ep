@@ -85,5 +85,12 @@
                 </tbody>
             </table>
         % }
+        % if (may_start_workflow 'offer-withdrawal') {
+        <form method="post" action="<%= url_for 'workflow_start', workflow => 'offer-withdrawal' %>">
+            <div class="form-actions">
+                <button type="submit" class="btn btn-secondary">Take back an offer</button>
+            </div>
+        </form>
+        % }
     </section>
 </article>

@@ -1,0 +1,22 @@
+# ABOUTME: An admin takes one of the tenant's offers off sale, or removes one that nobody ever held.
+# ABOUTME: Any tenant runs it the same way, the platform tenant included. It is started from Payments.
+
+name: Take back an offer
+description: Take an offer off sale, or remove one that nobody holds.
+slug: offer-withdrawal
+roles: [admin]
+steps:
+  - slug: choose
+    label: Offer
+    description: Choose an offer
+    class: Registry::DAO::WorkflowSteps::ChooseOfferToTakeBack
+
+  - slug: confirm
+    label: Take back
+    description: Take it back
+    class: Registry::DAO::WorkflowSteps::TakeBackOffer
+
+  - slug: complete
+    label: Done
+    description: Done
+    class: Registry::DAO::WorkflowStep

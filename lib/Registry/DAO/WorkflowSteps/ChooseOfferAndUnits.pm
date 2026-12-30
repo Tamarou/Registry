@@ -53,10 +53,7 @@ class Registry::DAO::WorkflowSteps::ChooseOfferAndUnits :isa(Registry::DAO::Work
         return;
     }
 
-    my %REVIEWED = (
-        refund => 'Refunds are reviewed by the tenant before they are made.',
-        change => 'Changes are reviewed by the tenant.',
-    );
+    my %REVIEWED = ( change => 'Changes are reviewed by the tenant.' );
     my %PRICE_DIFFERENCE = (
         charge_and_refund => 'Moving to a different price charges or refunds the difference.',
         charge_only       => 'Moving to a different price charges the difference.',
@@ -67,15 +64,6 @@ class Registry::DAO::WorkflowSteps::ChooseOfferAndUnits :isa(Registry::DAO::Work
     sub policy_words ( $class, $version ) {
         my $p = $version->policies;
         my sub money ($cents) { $cents ? sprintf( 'for $%.2f', $cents / 100 ) : 'free of charge' }
-        my %refund = (
-            none              => sub { 'Sales are final.' },
-            full_until_cutoff => sub ($r) {
-                defined $r->{cutoff_hours}
-                    ? "Full refund up to $r->{cutoff_hours} hours before."
-                    : "Full refund until $r->{cutoff_at}.";
-            },
-            keep_fee_with_admin_exception => sub { 'Refunds keep the fee unless the tenant makes an exception.' },
-        );
         my %change = (
             none   => sub { 'Bookings cannot be rescheduled.' },
             window => sub ($c) { "Reschedule up to $c->{window_hours} hours before, " . money( $c->{fee_cents} ) . '.' },
@@ -88,8 +76,8 @@ class Registry::DAO::WorkflowSteps::ChooseOfferAndUnits :isa(Registry::DAO::Work
             },
         );
         my %expiry = ( end_of_occurrence   => sub { 'The booking ends when the class does.' } );
-        my @words;
-        for ( [ refund => \%refund ], [ change => \%change ], [ use => \%use ], [ expiry => \%expiry ] ) {
+        my @words = $version->refund_words;
+        for ( [ change => \%change ], [ use => \%use ], [ expiry => \%expiry ] ) {
             my ( $name, $words ) = @$_;
             my $policy = $p->{$name} or next;
             my $say    = $words->{ $policy->{kind} } or next;

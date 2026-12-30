@@ -181,7 +181,7 @@ subtest 'every page says what it may use' => sub {
         push $of_name{ $contract->{describe}{page} }->@*, $name if $theme == $NEWEST;
     }
     is_deeply [ grep { @$_ > 1 } values %of_name ], [], 'no two pages have the same name';
-    is_deeply [ sort keys %of_name ], [ 'Adding or changing a location', 'Front page: programs' ], 'which is what people call them';
+    is_deeply [ sort keys %of_name ], [ 'Adding or changing a location', 'Front page: programs', map {"Taking back an offer: $_"} 'before the button', 'done', 'the list' ], 'which is what people call them';
 
     is by_name( help( $NEWEST, $DETAILS )->{values} )->{'tenant.name'}{describe}, 'The name of your business.', 'the theme describes what it adds';
     is by_name( help( $made, 'made/page' )->{components} )->{'made-all'}{describe}, 'All there is.', 'a component says what its class says';

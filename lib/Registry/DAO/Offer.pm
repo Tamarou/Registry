@@ -58,18 +58,18 @@ class Registry::DAO::Offer :isa(Registry::DAO::Object) {
 
     my sub refuse ($why) { Registry::DAO::Offer::Refused->throw($why) }
 
-    # Neither can be taken back. Solo is known by its id, whatever its name.
-    method _refuse_for_good ($db) {
-        refuse('Every new tenant accepts this offer, so it stays on sale.') if $id eq $SOLO_OFFER_ID;
-        refuse(q{This offer is Registry's own bookkeeping and is not for sale.})
+    # Why it cannot be taken back at all, or undef when it can. Solo is known by its id, whatever its name.
+    method why_not_taken_back ($db) {
+        return 'Every new tenant accepts this offer, so it stays on sale.' if $id eq $SOLO_OFFER_ID;
+        return q{This offer is Registry's own bookkeeping and is not for sale.}
             if $db->query( "SELECT $IS_OWN FROM offers o WHERE o.id = ?", $id )->array->[0];
-        return;
+        return undef;
     }
 
     # Takes it off sale: nobody new gets it, and whoever holds it keeps what they have. Done already is done.
     # Publishing a new version puts it back. Throws a Refused.
     method take_off_sale ($db) {
-        $self->_refuse_for_good($db);
+        if ( my $why = $self->why_not_taken_back($db) ) { refuse($why) }
         Registry::DAO::OfferVersion::with_offer_locked( $db, $id, sub {
             my $current = $self->current_version($db) or return;
             # In a savepoint, so that a refusal leaves a caller's transaction as it was. The database guards the last
@@ -91,27 +91,41 @@ class Registry::DAO::Offer :isa(Registry::DAO::Object) {
     # Removes it: no list shows it any more, and it cannot be put back on sale. Only one off sale that nobody ever
     # held, or can still come to hold. Done already is done. Throws a Refused.
     method remove ($db) {
-        $self->_refuse_for_good($db);
+        if ( my $why = $self->why_not_taken_back($db) ) { refuse($why) }
         Registry::DAO::OfferVersion::with_offer_locked( $db, $id, sub {
             return if defined __PACKAGE__->find( $db, { id => $id } )->removed_at;
-            refuse('Take it off sale first.') if $self->current_version($db);
-
-            # Read in the order in which a purchase goes on, held, then paid, then booked. So one that goes on
-            # meanwhile is seen at one of them. What lasts longest is what is told.
-            my $until   = $self->_held_until($db);
-            my $is_paid = $self->_may_still_be_paid($db);
-            refuse('Somebody holds or held this offer, and their record points at its terms. It stays, off sale.')
-                if $self->holders($db)->{ever};
-            my $promises = $self->_promised_by($db);
-            refuse(qq{The offer "$promises" promises a make-up class from this one. It stays, off sale, until nobody is promised one any more.})
-                if defined $promises;
-            refuse('Somebody began to pay this price and may still finish. The offer stays, off sale, until that is settled.')
-                if $is_paid;
-            refuse("Somebody has a place held at this price until $until. You can remove the offer after that, if they have not bought it.")
-                if defined $until;
+            if ( my $why = $self->why_not_removed($db) ) { refuse($why) }
             $db->query( 'UPDATE offers SET removed_at = now() WHERE id = ?', $id );
         } );
         return;
+    }
+
+    # Why an offer that can be taken back is not removed now, or undef when it may be. A page asks it too, without the
+    # lock under which remove asks.
+    method why_not_removed ($db) {
+        return 'Take it off sale first.' if $self->current_version($db);
+
+        # Read in the order in which a purchase goes on, held, then paid, then booked. So one that goes on
+        # meanwhile is seen at one of them. What lasts longest is what is told.
+        my $until   = $self->_held_until($db);
+        my $is_paid = $self->_may_still_be_paid($db);
+        return 'Somebody holds or held this offer, and their record points at its terms. It stays, off sale.'
+            if $self->holders($db)->{ever};
+        my $promises = $self->_promised_by($db);
+        return qq{The offer "$promises" promises a make-up class from this one. It stays, off sale, until nobody is promised one any more.}
+            if defined $promises;
+        return 'Somebody began to pay this price and may still finish. The offer stays, off sale, until that is settled.'
+            if $is_paid;
+        return "Somebody has a place held at this price until $until. You can remove the offer after that, if they have not bought it."
+            if defined $until;
+        return undef;
+    }
+
+    # Whether the screens of offer-publishing can publish a new version of it, which puts it back on sale: it sells one
+    # resource or a class, and nothing that they do not ask for.
+    method can_have_new_version ($db) {
+        my $newest = $self->newest_published($db) or return 0;
+        return ( $newest->resource_id // $newest->class_project_id ) && !$newest->has_more_than_screens($db) ? 1 : 0;
     }
 
     # The name of an offer that promises this one as a make-up, in a version that is on sale or that somebody holds now

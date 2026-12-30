@@ -309,13 +309,14 @@ class Registry::WorkflowRunner :strict(params) {
         # subscription, setup_intent_id and payment_method_id: signup takes no card and runs no subscription.
         # payment_attempts counts a signup's presses of the commit button; only TenantPayment writes it.
         # payment_user_id is who a payment is made for when that is not the one acting (a change staff run); only PayChangeDifference writes it.
+        # taken_back says which offer was taken back, and offer_to_take_back which is; only the steps of offer-withdrawal write them.
         # redirect, stay, next_step, errors, field_errors, _validation_errors and template_data are what a step
         # returns to say where the run goes and what is shown, and step_outcome how it ended (WorkflowRun->process).
         # The base step returns what it was sent, so a posted one would speak for it. _page_note is the signed note in the form of a page (see note_sent).
         # _must_wait says that a form was sent too often; only what counts the sending sets it.
         for my $key ( keys %$data ) {
             delete $data->{$key}
-                if $key =~ /\A(?:user|user_id|payment_user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_resettle|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|change_approved|change_declined|change_refused|decision_state|decision_run_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome|waitlist_entry_id|offered_line|checkout_requeued|subscription|setup_intent_id|payment_method_id|payment_attempts|redirect|stay|next_step|errors|field_errors|_validation_errors|template_data|step_outcome|_page_note|_must_wait)(?:\[|\z)/;
+                if $key =~ /\A(?:user|user_id|payment_user_id|__tenant_slug|selected_offer_version|__remote_address|stripe_account_id|tenant|change_hold|change_outcome|change_refund|change_resettle|change_entitlement_id|change_destination_id|change_targets|change_needs_admin|owed_payment|owed_payment_id|__driver|retry|stripe_event_id|refund_entitlement_id|refund_outcome|refund_approved|refund_declined|refund_refused|change_approved|change_declined|change_refused|decision_state|decision_run_id|booking_hold|agreed_terms_version|booking_refund|cart_lines|cart_holds|checkout_outcome|waitlist_entry_id|offered_line|checkout_requeued|subscription|setup_intent_id|payment_method_id|payment_attempts|taken_back|offer_to_take_back|redirect|stay|next_step|errors|field_errors|_validation_errors|template_data|step_outcome|_page_note|_must_wait)(?:\[|\z)/;
         }
 
         # Mojolicious fills remote_address from X-Forwarded-For only in

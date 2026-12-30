@@ -334,6 +334,8 @@ own options. A platform web component cannot go inside a form.
 | Name | What it shows | Who sees it | Its options |
 |---|---|---|---|
 | `family-home` | The family's own panels: bookings, events, attendance, waitlist and messages. A student has only bookings and messages | Parents and students who are signed in | None |
+| `offer-choice` | The tenant's offers, each with its price and whether it is on sale, to choose the one to take back | Admins | None |
+| `offer-take-back` | The offer that was chosen: its price, what it sells, who holds it, and what it means to take it back. It has the one button that is possible, or says why there is none | Admins | None |
 | `program-list` | The programs on sale, with lists to filter them and a button to register | Everyone | `location` and `program-type`, each a short name |
 
 Each page takes only some of them. **How to write, and what this page may use**, beside the text box of the

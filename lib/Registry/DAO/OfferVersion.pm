@@ -11,6 +11,7 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
     use Mojo::JSON qw( to_json );
     use DateTime;
     use Registry::DAO::Resource;
+    use Registry::Utility::PriceFormat qw( format_price );
 
     field $id :param :reader;
     field $offer_id :param :reader;
@@ -411,6 +412,56 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
 
     # Its holder allowances, from its policies.
     method allowances { $policies->{allowances} // [] }
+
+    # Whether it has allowances or meters, for which offer-publishing has no screen.
+    method has_more_than_screens ($db) { return $self->allowances->@* || $self->meters($db)->@* ? 1 : 0 }
+
+    # What a payer pays, by each of its plans: "$40, or 2.5% of each sale".
+    method price_words ($db) {
+        require Registry::PriceOps::RevenueShare;    # it loads this class
+        my $price = format_price( $price_cents, $currency );
+        my %says  = (
+            one_time            => sub ($plan) { $price },
+            instalments         => sub ($plan) { "$price in $plan->{count} $plan->{cadence} payments" },
+            percentage_of_sales => sub ($plan) { Registry::PriceOps::RevenueShare::fraction_percent( $plan->{fraction} ) . '% of each sale' },
+        );
+        my %of = map { $_->{kind} => $_ } $self->payment_plans($db)->@*;
+        return CORE::join ', or ', map { $of{$_} ? $says{$_}->( $of{$_} ) : () } qw( one_time instalments percentage_of_sales );
+    }
+
+    # How many names a list of what it sells has at most.
+    my $MOST_NAMES = 5;
+
+    # What it sells, by name: every date of a class, a resource or a session with its days. The rights to run
+    # workflows, which the platform sells by the dozen, are only counted.
+    method sells_words ($db) {
+        $db = $db->db if $db isa Registry::DAO;
+        return 'Every date of ' . $db->select( 'projects', 'name', { id => $class_project_id } )->array->[0] if $class_project_id;
+        my ( @named, $rights );
+        for my $resource ( $self->covered_resources($db)->@* ) { $resource->name =~ /\Arun:/ ? $rights++ : push @named, $resource }
+        my $more  = @named > $MOST_NAMES ? @named - $MOST_NAMES : 0;
+        my @names = map { $_->name_with_days($db) } @named[ 0 .. $#named - $more ];
+        push @names, "$more more" if $more;
+        push @names, $rights == 1 ? '1 page of Registry' : "$rights pages of Registry" if $rights;
+        my $last = pop @names;
+        return @names ? CORE::join( '; ', @names ) . " and $last" : $last;
+    }
+
+    # When a payer gets their money back.
+    method refund_words {
+        my $refund = $policies->{refund} or return ();
+        my %says   = (
+            none              => sub { 'Sales are final.' },
+            full_until_cutoff => sub {
+                defined $refund->{cutoff_hours}
+                    ? "Full refund up to $refund->{cutoff_hours} hours before."
+                    : "Full refund until $refund->{cutoff_at}.";
+            },
+            keep_fee_with_admin_exception => sub { 'Refunds keep the fee unless the tenant makes an exception.' },
+        );
+        my $say = $says{ $refund->{kind} } or return ();
+        return ( $say->(), __PACKAGE__->approval_for($refund) eq 'required' ? 'Refunds are reviewed by the tenant before they are made.' : () );
+    }
 
     # Whether a condition is met for $ctx at instant $at, by kind; and the
     # sentence saying it is not. Instants are compared in Postgres, never as

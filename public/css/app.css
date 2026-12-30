@@ -755,6 +755,8 @@ legend {
 
 /* Platform web components that hold sections: an unknown element is inline */
 family-home,
+offer-choice,
+offer-take-back,
 program-list {
   display: block;
 }

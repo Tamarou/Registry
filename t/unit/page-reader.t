@@ -139,7 +139,7 @@ subtest 'the tree of a page comes back when it is asked for' => sub {
 
         $guide
         PAGE
-    my %seen = ( values => { 'tenant.name' => 'Ann & Co', 'location.heading' => 'New' }, lists => { time_zones => [ { value => 'x', label => 'X' } ] },
+    my %seen = ( values => { 'tenant.name' => 'Ann & Co', 'location.heading' => 'New', 'offer.outcome' => 'Done' }, lists => { time_zones => [ { value => 'x', label => 'X' } ] },
         form => sub ($) { return { action => '/sent' } }, component => sub ( $node, @more ) { return Mojo::ByteStream->new( Mojo::Util::xml_escape( Mojo::JSON::encode_json( [ $node, map { $_ // 'undef' } @more ] ) ) ) } );
     for my $name ( sort keys %source ) {
         my $text = { version => $shipped->number, name => $name, source => $source{$name} };
