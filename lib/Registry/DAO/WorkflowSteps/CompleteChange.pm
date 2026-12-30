@@ -112,6 +112,11 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         unless ( ( $db->query( "SELECT $live FROM holds WHERE id = ?", $hold->id )->array // [] )->[0] ) {
             # Paid after the hold lapsed. Registry never refunds a change fee,
             # so the seats are taken again, under the target's lock, if free.
+            # Where nothing was paid nothing was agreed for good either: another
+            # price is granted only while it is on sale, and the person chooses again.
+            my $to = $change->{transfer};
+            return $self->_stay('The price of that place has changed: choose where to move this booking again')
+                if $to && !ref $payment && !Registry::DAO::OfferVersion->lock_on_sale( $db, $to->{offer_version_id} );
             $hold->release($db);
             my $again = eval {
                 Registry::PriceOps::Hold->place( $db, {

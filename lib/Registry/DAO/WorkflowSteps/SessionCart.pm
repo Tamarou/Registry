@@ -116,16 +116,19 @@ class Registry::DAO::WorkflowSteps::SessionCart :isa(Registry::DAO::WorkflowStep
     }
 
     # Whether $line is, field for field, the line the offer made for run
-    # $run_id (offered_line, server-owned) and its entry is still offered to
-    # this resource, child and run. No other line gets the exemption.
+    # $run_id (offered_line, server-owned), its entry is still offered to
+    # this resource, child and run, and its offer was not removed, which it can
+    # be once the held seat has lapsed. No other line gets the exemption.
     sub is_offered_line ( $class, $db, $data, $run_id, $line ) {
         my ( $offered, $entry ) = ( $data->{offered_line}, $data->{waitlist_entry_id} );
         return 0 unless defined $run_id && ref $offered eq 'HASH' && defined $entry && !ref $entry && $entry =~ $UUID;
         # The version offered, not its plan: the family may pay by any plan of it that fits.
         return 0 if grep { !defined $offered->{$_} || !defined $line->{$_} || $offered->{$_} ne $line->{$_} }
             qw( family_member_id resource_id offer_version_id );
-        return Registry::DAO::WaitlistEntry->find( $db, { id => $entry, resource_id => $line->{resource_id},
-            family_member_id => $line->{family_member_id}, workflow_run_id => $run_id, state => 'offered' }, 'id' ) ? 1 : 0;
+        return 0 unless Registry::DAO::WaitlistEntry->find( $db, { id => $entry, resource_id => $line->{resource_id},
+            family_member_id => $line->{family_member_id}, workflow_run_id => $run_id, state => 'offered' }, 'id' );
+        my $version = Registry::DAO::OfferVersion->find( $db, { id => $line->{offer_version_id} } );
+        return $version && Registry::DAO::Offer->find( $db, { id => $version->offer_id, removed_at => undef } ) ? 1 : 0;
     }
 
     # Session $id when a line may take a seat in it now: a session, on sale.

@@ -112,10 +112,10 @@ class Registry::DAO::WorkflowSteps::PublishOfferVersion :isa(Registry::DAO::Work
         return { stay => 1, errors => ['Offer at least one payment plan'] } unless @plans;
 
         # This workflow has no screen for allowances or meters, so a new version
-        # would silently drop the current one's: refused, never dropped.
+        # would silently drop the newest one's: refused, never dropped.
         if ( my $offer_id = $basic->{offer_id} ) {
             my $offer  = Registry::DAO::Offer->find( $db, { id => $offer_id } );
-            my $latest = $offer && $offer->current_version($db);
+            my $latest = $offer && $offer->newest_published($db);
             return { stay => 1, errors => ['This offer carries allowances or meters that this workflow cannot edit, so it cannot publish a new version of it'] }
                 if $latest && ( $latest->allowances->@* || $latest->meters($db)->@* );
         }
@@ -155,13 +155,17 @@ class Registry::DAO::WorkflowSteps::PublishOfferVersion :isa(Registry::DAO::Work
             # A new version of an existing offer is published only over the
             # version the run started from, read under the offer's lock: a
             # concurrent or earlier publish of it leaves this run with an error,
-            # never two current versions or a newer one replaced unseen.
-            my ( $offer, $current );
+            # never two current versions or a newer one replaced unseen. So does
+            # an offer that was removed, or taken off sale, since: only a run that
+            # chose it off sale puts it back. A run without based_on_state is of
+            # a release that listed offers on sale alone.
+            my ( $offer, $newest );
             if ( my $offer_id = $basic->{offer_id} ) {
                 $db->query( 'SELECT 1 FROM offers WHERE id = ? FOR UPDATE', $offer_id );
-                $offer   = Registry::DAO::Offer->find( $db, { id => $offer_id } );
-                $current = $offer && $offer->current_version($db);
-                unless ( $current && $current->id eq ( $basic->{based_on_version_id} // '' ) ) {
+                $offer  = Registry::DAO::Offer->find( $db, { id => $offer_id, removed_at => undef } );
+                $newest = $offer && $offer->newest_published($db);
+                unless ( $newest && $newest->id eq ( $basic->{based_on_version_id} // '' )
+                    && $offer->state($db) eq ( $basic->{based_on_state} // 'on_sale' ) ) {
                     $stale = 1;
                     die "stale run\n";
                 }
@@ -169,7 +173,7 @@ class Registry::DAO::WorkflowSteps::PublishOfferVersion :isa(Registry::DAO::Work
             my $published = ( $offer // Registry::DAO::Offer->create( $db, { name => $basic->{offer_name} } ) )->draft( $db, {
                 $basic->%{qw( resource_id class_project_id resource_ids )},    # one of them
                 # Who may hold it carries over to a new version; a session run says.
-                conditions => $current ? $current->conditions : $data->{conditions} // [],
+                conditions => $newest ? $newest->conditions : $data->{conditions} // [],
                 $price->%{qw( price_cents currency units_per_acceptance per_booking_cap )},
                 payment_plans => \@plans,
                 policies => { refund => $refund, change => $change, use => { kind => delete $use{use}, %use }, expiry => { kind => $expiry },
@@ -190,7 +194,7 @@ class Registry::DAO::WorkflowSteps::PublishOfferVersion :isa(Registry::DAO::Work
             my $guard_refused = $at_guard && ( $db->dbh->state // '' ) eq 'P0001';
             $db->query('ROLLBACK TO SAVEPOINT publish_offer_version') unless $tx;
             # A refusal the admin can act on, not an internal error.
-            return { stay => 1, errors => ['A newer version of this offer was published since this run began; start again'] }
+            return { stay => 1, errors => ['This offer changed since this run began; start again'] }
                 if $stale;
             warn 'offer publish failed for run ' . $run->id . ": $@";
             return { stay => 1, errors => ['Publishing this would leave signup with no platform offer to tenants, so nothing was saved'] }

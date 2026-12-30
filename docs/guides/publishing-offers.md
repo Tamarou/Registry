@@ -104,6 +104,8 @@ If the tenant already has published offers, an **Offer** choice appears:
   are already chosen and filled in. Change only what differs; submitting each
   screen unchanged publishes a version with the same terms. A screen you have
   already answered in this run shows your answer.
+  An offer that was taken off sale is in the list too. Publishing puts it back on
+  sale.
 
 When **Name your offer** is answered again later in the run, the terms are
 reset:
@@ -184,7 +186,7 @@ Publish can also refuse with:
 
 | Message | Cause | What to do |
 |---|---|---|
-| "A newer version of this offer was published since this run began; start again" | Someone published a version of the same offer after this run read its current one | Start a new run |
+| "This offer changed since this run began; start again" | After this run chose the offer, someone published a version of it, took it off sale or removed it | Start a new run |
 | "Publishing this would leave signup with no platform offer to tenants, so nothing was saved" | The [platform-offer guard](#the-platform-offer-guard) refused it | Keep the version on "payment processing" with a percentage-of-sales plan |
 | "The offer could not be published, and nothing was saved. Please try again." | Any other failure | See the server log for the cause |
 
@@ -268,6 +270,11 @@ edited; the database refuses it.
 - **Entitlements already sold keep their terms.** Each entitlement names the
   version it was sold under, and keeps that version's price and policies after
   a new version is published.
+- **A make-up class that was promised stays.** A use policy can promise a
+  make-up class from another offer. That other offer can be taken off sale, and
+  an absence still earns the class. It cannot be removed while a version that is
+  on sale, or that somebody holds now or later, promises it. The refusal names
+  the offer that does.
 - **A special arrangement is its own version, never an override.** There is no
   field that changes one customer's terms. Because a new version of an offer
   supersedes it for everyone, publish a special arrangement as a new offer,
