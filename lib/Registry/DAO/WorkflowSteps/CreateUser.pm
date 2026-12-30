@@ -28,7 +28,9 @@ class Registry::DAO::WorkflowSteps::CreateUser :isa(Registry::DAO::WorkflowStep)
             : $email !~ /\A[^\s\@]+\@[^\s\@]+\.[^\s\@]+\z/ ? 'Give an email address they can sign in with.'
             : Registry::DAO::User->email_taken( $db, $email, schema => $data->{__tenant_slug} ) ? "Someone here already has the address $email."
             :                                                  undef;
-        return { stay => 1, errors => [$why] } if $why;
+        # What the review page shows again. An invitation that was unticked stays so.
+        my %typed = ( typed => { $form_data->%{qw( name email )}, send_invitation => $form_data->{send_invitation} ? 1 : 0 } );
+        return { stay => 1, errors => [$why], %typed } if $why;
 
         my %user_data = (
             __tenant_slug  => $data->{__tenant_slug},
@@ -63,6 +65,7 @@ class Registry::DAO::WorkflowSteps::CreateUser :isa(Registry::DAO::WorkflowStep)
                 return {
                     next_step => $self->id,
                     errors    => ['Only an administrator can create an administrator account.'],
+                    %typed,
                 };
             }
 

@@ -9,7 +9,7 @@ use Test::More;
 use Mojo::File qw( path );
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
-use Test::Registry::Helpers qw( authenticate_as import_all_workflows );
+use Test::Registry::Helpers qw( authenticate_as import_all_workflows publish_offer );
 use Test::Registry::Mojo;
 use Registry;
 use Registry::DAO::ProgramType;
@@ -127,6 +127,61 @@ subtest 'program-creation says what is wrong, at the top and by the field' => su
     ($top) = refused( $review, { confirm => 1 } );
     $db->query('ALTER TABLE projects DROP CONSTRAINT no_clay');
     is_deeply $top, ['Failed to create program. Please try again.'], 'a program that cannot be made';
+};
+
+# What the fields of the page have now, by name: the value, or those that are ticked or chosen.
+sub shown () {
+    my %shown;
+    for my $field ( $t->tx->res->dom->find('main form [name]')->each ) {
+        my ( $name, $type ) = ( $field->attr('name'), $field->attr('type') // '' );
+        next if $type eq 'hidden' || $type eq 'submit';
+        if ( $type eq 'radio' || $type eq 'checkbox' ) { push $shown{$name}->@*, $field->attr('value') if exists $field->attr->{checked} }
+        else                                           { $shown{$name} = $field->val }
+    }
+    return \%shown;
+}
+
+# That a refused $form comes back as it was typed, and is gone when the page is opened again, because nothing of it is kept.
+sub keeps ( $address, $form, $what ) {
+    my $data   = sub { $db->query( q{SELECT data::text FROM workflow_runs WHERE id = ?}, $address =~ m{/([0-9a-f-]{36})/} )->array->[0] };
+    my $stored = $data->();
+    $t->get_ok($address);
+    my $fresh = shown();
+    refused( $address, $form );
+    my $shown = shown();
+    is_deeply { map { $_ => $shown->{$_} } keys %$form }, $form, "$what: what was typed is there still";
+    ok !$t->tx->res->dom->at('main b.typed'), 'as text';
+    is $data->(), $stored, 'and it is not stored';
+    $t->get_ok($address);
+    is_deeply shown(), $fresh, 'opened again the page is as it was';
+}
+
+subtest 'what was typed stays in a form that is refused' => sub {
+    my $typed      = qq{"><b class="typed">Clay</b> & 'co'};
+    my %curriculum = ( name => 'Clay', description => 'We build.' );
+    my @program    = ( 'program-creation', { program_type_slug => 'summer-camp' } );
+    keeps( at_step(@program), { name => $typed, description => '', learning_objectives => $typed, materials_needed => '0', skills_developed => $typed }, 'the curriculum' );
+    keeps( at_step( @program, \%curriculum ), { min_age => 'five', max_age => '0', min_grade => $typed, max_grade => '0', staff_ratio => $typed, pattern_type => 'daily',
+        duration_weeks => '0', sessions_per_week => '', session_duration_minutes => '7', default_start_time => $typed }, 'the requirements' );
+    keeps( at_step( 'program-type-management', { action => 'new' } ), { name => $typed, description => $typed, session_pattern => 'daily', default_capacity => '0' }, 'a program type' );
+
+    my $hall     = Test::Registry::Fixtures::create_location( $db, { name => 'Kiln Hall', slug => 'kiln-hall' } );
+    my $resource = Test::Registry::Fixtures::create_resource( $db, { name => 'Seats', kind => 'finite', capacity => 5 } );
+    publish_offer( $dao, 'registry', $owner, { offer_name => 'Older child', resource_id => $resource->id, price_cents => 100, currency => 'USD', units_per_acceptance => 1, per_booking_cap => 1 } );
+    my %week = ( action => 'add', name => 'Typed week', first_day => '2027-06-07', last_day => '2027-06-07', weekdays => 1, start => '09:00', minutes => 60, capacity => 5,
+        waitlist => 'none', teacher_id => $owner->id );
+    my $price = at_step( 'session-setup', { program_mode => 'create', program_name => 'Typed', location_id => $hall->id }, \%week, { action => 'continue' } );
+    my $id    = $db->query(q{SELECT id FROM resources WHERE name = 'Typed week'})->array->[0];
+    $t->post_ok( $t->tx->req->url->path->to_string => form => $_ ) for { offer_name => 'Typed', resource_ids => $id }, { price_cents => 100, currency => 'USD', units_per_acceptance => 1, per_booking_cap => 1 };
+    my ($offer) = $db->query(q{SELECT id FROM offers WHERE name = 'Older child'})->array->@*;
+    keeps( $t->tx->req->url->path->to_string, { sibling => ['offers'], sibling_offer_ids => [$offer], early_bird_until => 'noon' }, 'who may choose a price, with a radio button and a checkbox' );
+
+    my $person = at_step( 'user-creation', { name => 'Bo', email => 'bo@typed.test', user_type => 'staff' } );
+    keeps( $person, { name => $typed, email => 'admin@registry.platform' }, 'a person whose address is taken' );
+    refused( $person, { name => 'Bo', email => 'none' } );
+    ok !shown()->{send_invitation}, 'an invitation that was not wanted is not ticked again';
+    refused( $person, { name => 'Bo', email => 'none', send_invitation => 1 } );
+    is_deeply shown()->{send_invitation}, [1], 'and one that was is';
 };
 
 subtest 'the lists say that a record is gone or was never there' => sub {

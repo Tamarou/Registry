@@ -15,6 +15,7 @@ method process ($db, $form_data, $run = undef) {
     # No form submission yet -- stay on the page to show the form.
     return { stay => 1 } unless exists $form_data->{name};
 
+    my %typed = ( typed => { $form_data->%{qw( name description session_pattern default_capacity )} } );
     my @errors;
     push @errors, 'Program type name is required'
         unless defined $form_data->{name} && length $form_data->{name};
@@ -35,7 +36,7 @@ method process ($db, $form_data, $run = undef) {
         }
     }
 
-    return { errors => \@errors } if @errors;
+    return { errors => \@errors, %typed } if @errors;
 
     my %config;
     $config{description}     = $form_data->{description}     if defined $form_data->{description};
@@ -70,9 +71,9 @@ method process ($db, $form_data, $run = undef) {
     }
     catch ($e) {
         my $state = ( $db isa Registry::DAO ? $db->db : $db )->dbh->state;
-        return { errors => ['Another program type has this name. Give this one its own.'] } if $state eq '23505';
+        return { errors => ['Another program type has this name. Give this one its own.'], %typed } if $state eq '23505';
         warn 'a program type of run ' . $run->id . " could not be saved: $e";
-        return { errors => ['This program type could not be saved.'] };
+        return { errors => ['This program type could not be saved.'], %typed };
     }
 
     return {

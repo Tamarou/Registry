@@ -40,7 +40,8 @@ method process ($db, $form_data, $run = undef) {
         push @errors, { field => 'min_age', message => 'Minimum age cannot be greater than maximum age' };
     }
 
-    return { errors => \@errors } if @errors;
+    return { errors => \@errors, typed => { $form_data->%{ ( map { $_->[0] } @NUMBERS ), qw( min_grade max_grade staff_ratio pattern_type default_start_time ) } } }
+        if @errors;
 
     return {
         requirements => {
