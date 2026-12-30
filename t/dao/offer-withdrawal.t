@@ -94,14 +94,18 @@ my %SAYS = (
     own     => q{This offer is Registry's own bookkeeping and is not for sale.},
     last    => 'Signup needs an offer to tenants. Publish another one first.',
     on_sale => 'Take it off sale first.',
-    held    => 'Somebody holds or held this offer, and their record points at its terms. It stays, off sale.',
-    paying  => 'Somebody began to pay this price and may still finish. The offer stays, off sale, until that is settled.',
-    changed => 'This offer changed since this run began; start again',
+    held    => 'Somebody has this offer or had it before. It stays in your lists, off sale, so that you can still see what they got.',
 );
-sub promised_by ($version) {
-    return sprintf q{The offer "%s" promises a make-up class from this one. It stays, off sale, until nobody is promised one any more.}, offer_of($version)->name;
+# What is said while $payment may still be paid, or is and nothing was made of it. The places are in New York.
+sub paying ($payment) {
+    my ( $day, $is_paid ) = $db->query( q{SELECT to_char(created_at AT TIME ZONE 'America/New_York', 'FMMonth FMDD, YYYY'), status = 'completed' FROM payments WHERE id = ?}, $payment->id )->array->@*;
+    return "Somebody began to pay for it on $day" . ( $is_paid ? '. The money is there, and their booking is not made yet.' : ' and could still finish.' );
 }
-sub placed_until ($when) { return "Somebody has a place held at this price until $when. You can remove the offer after that, if they have not bought it." }
+sub until_paid ($payment) { return paying($payment) . ' Removing it has to wait until that payment is finished or cancelled.' }
+sub promised_by ($version) {
+    return sprintf q{It is promised as a make-up class by "%s". It stays in your lists, off sale, until nobody is promised one any more.}, offer_of($version)->name;
+}
+sub placed_until ($when) { return "Somebody has a place held at this price$when. You can remove the offer after that, if they have not bought it." }
 
 # A session next month and the price of a place in it. $terms{session} are the session's own.
 sub sold (%terms) {
@@ -186,9 +190,9 @@ sub moving ( $held, $to ) {
     return ( reread($run), step( $run, 'pay' ) );
 }
 
-# Where the live holds of $run end, as the page says it for the zone $zone.
+# Where the live holds of $run end, as the page says it where the time zone is $zone.
 sub end_in ( $run, $zone ) {
-    return $db->query( q{SELECT to_char(max(expires_at) AT TIME ZONE $1, 'Mon DD HH12:MI AM') || ' (' || $1 || ')' FROM holds WHERE workflow_run_id = $2}, $zone, $run->id )->array->[0];
+    return $db->query( q{SELECT to_char(max(expires_at) AT TIME ZONE $1, '" until "FMDay, FMMonth FMDD "at" FMHH12:MI AM') FROM holds WHERE workflow_run_id = $2}, $zone, $run->id )->array->[0];
 }
 
 subtest 'an offer that may not be taken off sale or removed says why' => sub {
@@ -629,11 +633,14 @@ subtest 'a payment that may still come stops the removal' => sub {
         my $offer = offer_of($version);
         is off_sale($offer), '', "$what: the offer is taken off sale";
         my $payment = card_form( $run, $pay );
-        is removed($offer), $SAYS{paying}, '... and while its place is held the payment is what is told';
+        is removed($offer), until_paid($payment), '... and while its place is held the payment is what is told';
+        is $offer->being_bought($db)->{now}, 1, '... and somebody is buying it now';
         holds_end($run);
-        is removed($offer), $SAYS{paying}, '... it is not removed after that, while the card form is open';
+        is removed($offer), until_paid($payment), '... it is not removed after that, while the card form is open';
         reread($payment)->record_decline( $db, 'Card declined' );
-        is removed($offer), $SAYS{paying}, '... nor after a card was declined on it';
+        $db->query( q{UPDATE payments SET created_at = now() - interval '3 days' WHERE id = ?}, $payment->id );
+        is_deeply $offer->being_bought($db), { now => 0, says => paying($payment) }, '... which was three days ago, and nobody is buying it now';
+        is removed($offer), until_paid($payment), '... nor after a card was declined on it';
         reread($payment)->record_cancelled($db);
         is removed($offer), '', '... but once the intent is cancelled';
 
@@ -644,7 +651,7 @@ subtest 'a payment that may still come stops the removal' => sub {
         $payment = $pay->owed_payment( $db, $run )->{payment};
         holds_end($run);
         my $mark = $payment->mark_starting($db);
-        is removed($offer), $SAYS{paying}, "$what: not removed while the card form is being made";
+        is removed($offer), until_paid($payment), "$what: not removed while the card form is being made";
         $payment->unmark_starting( $db, $mark );
         is removed($offer), '', '... but when that came to nothing';
 
@@ -655,7 +662,7 @@ subtest 'a payment that may still come stops the removal' => sub {
         $payment = card_form( $run, $pay );
         holds_end($run);
         reread($payment)->mark_completed( $db, $payment->stripe_payment_intent_id );
-        is removed($offer), $SAYS{paying}, "$what: paid late, and nothing made of it yet";
+        is removed($offer), until_paid($payment), "$what: paid late, and nothing made of it yet";
         ok !finished( $run, $complete )->{errors}, '... then it is made';
         is $offer->holders($db)->{now}, 1, '... so the offer has a holder';
         is removed($offer), $SAYS{held}, '... and is not removed';
@@ -690,19 +697,19 @@ subtest 'a payment that may still come stops the removal' => sub {
 
 subtest 'the end of a hold is in the time of its place' => sub {
     my $END = q{'2031-03-02 22:30:00+00'};
-    for my $case ( [ $NY, 'Mar 02 05:30 PM' ], [ 'Pacific/Auckland', 'Mar 03 11:30 AM' ] ) {
+    for my $case ( [ $NY, 'Sunday, March 2 at 5:30 PM' ], [ 'Pacific/Auckland', 'Monday, March 3 at 11:30 AM' ] ) {
         my ( $zone, $when ) = @$case;
         my ( $session, $version ) = sold( session => { time_zone => $zone } );
         my ($run) = cart( person(), [ $session, $version ] );
         holds_end( $run, $END );
         off_sale( offer_of($version) );
-        is removed( offer_of($version) ), placed_until("$when ($zone)"), "a session in $zone";
+        is removed( offer_of($version) ), placed_until(" until $when"), "a session in $zone";
     }
     my ( $occurrence, $seat ) = class_sold();
     my ($run) = booking( $occurrence, $seat );
     holds_end( $run, $END );
     off_sale( offer_of($seat) );
-    is removed( offer_of($seat) ), placed_until("Mar 02 05:30 PM ($NY)"), 'the occurrence of a class';
+    is removed( offer_of($seat) ), placed_until(' until Sunday, March 2 at 5:30 PM'), 'the occurrence of a class';
 
     my $room    = Test::Registry::Fixtures::create_resource( $db, { name => 'Kiln', kind => 'finite', capacity => 2 } );
     my $version = Registry::DAO::Offer->create( $db, { name => 'Kiln share' } )->draft( $db, offer_terms( $room->id ) )->publish($db);
@@ -710,7 +717,7 @@ subtest 'the end of a hold is in the time of its place' => sub {
     $holding->update_data( $db, { booking_offer_version_id => $version->id } );
     Registry::PriceOps::Hold->place( $db, { resource_id => $room->id, units => 1, workflow_run_id => $holding->id, expires_at => \$END } );
     off_sale( offer_of($version) );
-    is removed( offer_of($version) ), placed_until('Mar 02 10:30 PM (UTC)'), 'a resource without an event';
+    is removed( offer_of($version) ), placed_until(' for now'), 'a resource without an event is nowhere, so no time is said';
 };
 
 # What the admin answers at each step of offer-publishing for the resource $resource; %basics are the answers at offer-basics.
@@ -738,11 +745,11 @@ sub published () {
 }
 
 # Publishing with $run is refused because the offer changed, and leaves everything as it was.
-sub refused_ok ( $run, $publish, $offer, $what ) {
+sub refused_ok ( $run, $publish, $offer, $what, $became = 'was taken off sale' ) {
     my $all    = sub { return $db->query( 'SELECT to_jsonb(v)::text FROM offer_versions v WHERE offer_id = ? ORDER BY 1', $offer->id )->arrays->flatten->to_array };
     my $before = $all->();
     my $state  = $offer->state($db);
-    is_deeply $run->process( $db, $publish, { action => 'publish' } )->{errors}, [ $SAYS{changed} ], "$what is refused";
+    is_deeply $run->process( $db, $publish, { action => 'publish' } )->{errors}, [ '"' . $offer->name . "\" $became while you were working on this page. Nothing was published." ], "$what is refused, and says what became of the offer";
     is_deeply $all->(), $before, '... with no version made or changed';
     is $offer->state($db), $state, "... and the offer is $state as it was";
     ok !defined reread($run)->data->{published_offer_version_id}, '... and the run has published nothing';
@@ -781,7 +788,7 @@ subtest 'an offer comes back by a new version' => sub {
             resource_id => $resource->id, payment_plans => $plain->payment_plans($db), %$more, $what eq 'allowances' ? ( policies => { $plain->policies->%*, allowances => [ { resource => $resource->name, units => 5 } ] } ) : () } )->publish($db);
         is off_sale( offer_of($rich) ), '', "one with $what is taken off sale";
         my ( $again, $publish ) = publishing( answers( $resource, 2500, offer_id => $rich->offer_id ) );
-        like $again->process( $db, $publish, { action => 'publish' } )->{errors}[0], qr/carries allowances or meters/, '... and does not come back without them';
+        like $again->process( $db, $publish, { action => 'publish' } )->{errors}[0], qr/has terms that these pages do not have/, '... and does not come back without them';
         is offer_of($rich)->state($db), 'off_sale', '... so it is off sale';
     }
 
@@ -825,11 +832,11 @@ subtest 'a run from before somebody else put it back is refused' => sub {
     off_sale($offer);
     my ( $run, $publish ) = publishing( answers( $resource, 2500, offer_id => $offer->id ) );
     publish_offer( $dao, $SLUG, $admin, { answers( $resource, 2900, offer_id => $offer->id ) } );
-    refused_ok( $run, $publish, $offer, 'a run that chose it off sale, after another published it,' );
+    refused_ok( $run, $publish, $offer, 'a run that chose it off sale, after another published it,', 'got a new version' );
 
     # And when that was taken off sale again, so that the state alone does not tell.
     off_sale($offer);
-    refused_ok( $run, $publish, $offer, 'the same after it was taken off sale again' );
+    refused_ok( $run, $publish, $offer, 'the same after it was taken off sale again', 'got a new version' );
 };
 
 subtest 'a run whose offer was removed meanwhile is refused' => sub {
@@ -838,7 +845,7 @@ subtest 'a run whose offer was removed meanwhile is refused' => sub {
     off_sale($offer);
     my ( $run, $publish ) = publishing( answers( $resource, 2500, offer_id => $offer->id ) );
     is removed($offer), '', 'a run chose the offer off sale, and it was removed';
-    refused_ok( $run, $publish, $offer, 'the run' );
+    refused_ok( $run, $publish, $offer, 'the run', 'was removed' );
 };
 
 # A promise that the version before made stays while the offer it names is off sale, and no new one is made of it.

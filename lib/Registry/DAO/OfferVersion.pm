@@ -35,7 +35,7 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
 
     # The resources accepting this version buys units of: its one resource,
     # each resource of its set, or every occurrence-resource of its class,
-    # including ones made after it was published, in occurrence order. The one
+    # including ones made after it was published, in order of their days. The one
     # coverage rule.
     method covered_resources ($db) {
         $db = $db->db if $db isa Registry::DAO;
@@ -43,7 +43,7 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
             SELECT r.* FROM resources r LEFT JOIN events e ON e.id = r.event_id
              WHERE r.id = ? OR e.project_id = ?
                 OR r.id IN (SELECT resource_id FROM offer_version_resources WHERE offer_version_id = ?)
-             ORDER BY e.time, r.id
+             ORDER BY coalesce( e.time, (SELECT min(d.time) FROM events d WHERE d.session_resource_id = r.id) ), r.id
         }, $resource_id, $class_project_id, $id )->expand->hashes
             ->map( sub { Registry::DAO::Resource->new(%$_) } )->to_array;
     }
@@ -414,8 +414,54 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
     # Its holder allowances, from its policies.
     method allowances { $policies->{allowances} // [] }
 
-    # Whether it has allowances or meters, for which offer-publishing has no screen.
-    method has_more_than_screens ($db) { return $self->allowances->@* || $self->meters($db)->@* ? 1 : 0 }
+    # The policies, and what each may say, that the pages of offer-publishing show and publish again.
+    my %ON_PAGES = (
+        refund         => [qw( kind cutoff_hours approval )],
+        change         => [qw( kind window_hours fee_cents targets price_difference approval )],
+        use            => [qw( kind offer_id credit_days max_per_term on_refund )],
+        missed_payment => [qw( kind days )],
+        expiry         => [qw( kind )],
+    );
+
+    # Whether it says something that those pages do not have, so that a new version made there would lose it: a meter, a
+    # second plan of a kind, or a policy or part of one that is not in the list above, as an allowance or a run_audience.
+    method has_more_than_screens ($db) {
+        my %plans;
+        return 1 if $self->meters($db)->@* || grep { $plans{ $_->{kind} }++ } $self->payment_plans($db)->@*;
+        for my $name ( keys %$policies ) {
+            my $on_pages = $ON_PAGES{$name} or return 1;
+            my %known    = map { $_ => 1 } @$on_pages;
+            return 1 if grep { !$known{$_} } keys $policies->{$name}->%*;
+        }
+        return 0;
+    }
+
+    # The time zone where the first of what it sells takes place, or undef when that is nowhere.
+    method time_zone ($db) {
+        my ($first) = $self->covered_resources($db)->@* or return undef;
+        my $zone = $db->query( q{
+            SELECT l.time_zone FROM events e JOIN locations l ON l.id = e.location_id
+             WHERE e.session_resource_id = $1 OR e.id = $2 ORDER BY e.time LIMIT 1 }, $first->id, $first->event_id )->array;
+        return $zone && $zone->[0];
+    }
+
+    # Who may choose it, a sentence for each of its conditions, for whoever publishes it. None is anyone.
+    method condition_words ($db) {
+        my $zone = $self->time_zone($db);
+        my %says = (
+            family_holds_entitlement => sub ($c) { 'Only for a child whose brother or sister already has a place here' },
+            before                   => sub ($c) {
+                my ( $until, $is_over ) = $db->query( q{
+                    SELECT to_char(?::timestamptz AT TIME ZONE ?, 'FMDay, FMMonth FMDD, YYYY "at" FMHH12:MI AM'), ?::timestamptz <= now()
+                }, $c->{at}, $zone // 'UTC', $c->{at} )->array->@*;
+                $until .= ' (UTC)' unless $zone;
+                return $is_over ? "Only until $until. That is over, so nobody can choose it now" : "Only until $until";
+            },
+            holder_is_offerer          => sub ($c) { 'Only for the one who offers it' },
+            holder_has_verified_domain => sub ($c) { 'Only for a tenant with a verified domain' },
+        );
+        return map { $says{ $_->{kind} }->($_) } @$conditions;
+    }
 
     # What a payer pays, by each of its plans: "$40, or 2.5% of each sale".
     method price_words ($db) {
@@ -433,19 +479,24 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
     # How many names a list of what it sells has at most.
     my $MOST_NAMES = 5;
 
-    # What it sells, by name: every date of a class, a resource or a session with its days. The rights to run
+    # What it sells, by name: every date of a class, a resource or a session with its days, and how many of it one buys
+    # when that is more than one: uses of what has no days, and places in what has. The rights to run
     # workflows, which the platform sells by the dozen, are only counted.
     method sells_words ($db) {
         $db = $db->db if $db isa Registry::DAO;
-        return 'Every date of ' . $db->select( 'projects', 'name', { id => $class_project_id } )->array->[0] if $class_project_id;
+        my $places = $units_per_acceptance > 1 ? ", $units_per_acceptance places in each" : '';
+        return 'Every date of ' . $db->select( 'projects', 'name', { id => $class_project_id } )->array->[0] . $places if $class_project_id;
         my ( @named, $rights );
         for my $resource ( $self->covered_resources($db)->@* ) { $resource->name =~ /\Arun:/ ? $rights++ : push @named, $resource }
         my $more  = @named > $MOST_NAMES ? @named - $MOST_NAMES : 0;
         my @names = map { $_->name_with_days($db) } @named[ 0 .. $#named - $more ];
         push @names, "$more more" if $more;
         push @names, $rights == 1 ? '1 page of Registry' : "$rights pages of Registry" if $rights;
-        my $last = pop @names;
-        return @names ? CORE::join( '; ', @names ) . " and $last" : $last;
+        my $last  = pop @names;
+        my $words = @names ? CORE::join( '; ', @names ) . " and $last" : $last;
+        return $words if $units_per_acceptance == 1;
+        return Registry::DAO::Resource->all_have_days( $db, map { $_->id } @named ) ? $words . ( @named > 1 ? $places : ", $units_per_acceptance places" )
+            : "$units_per_acceptance uses of $words";
     }
 
     # When a payer gets their money back.

@@ -16,6 +16,7 @@ class Registry::Theme::V1::OfferChoice :isa(Registry::Theme::Component) {
         return {
             offers => $request->{step_data}{offers} // [],
             why    => $request->{step_data}{why},
+            stays  => $request->{step_data}{stays} // [],
             action => $request->{action},
             chosen => defined $typed && !ref $typed ? $typed : '',
             error  => $request->{errors}{offer},

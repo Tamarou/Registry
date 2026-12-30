@@ -70,7 +70,7 @@
         % if (!@offers) {
             <p class="form-help">No offers yet. Publish an offer to sell a resource or a class.</p>
         % } else {
-            <table class="admin-table" data-offers>
+            <table class="admin-table offers-table" data-offers>
                 <thead>
                     <tr><th>Offer</th><th>Version</th><th>Price</th></tr>
                 </thead>
@@ -81,11 +81,22 @@
                             <td><%= $offer->{version} %></td>
                             <td><%= sprintf '%.2f %s', $offer->{price_cents} / 100, uc $offer->{currency} %></td>
                         </tr>
+                        % if ($offer->{puts_back}) {
+                        %# A row of its own, because on a phone the button would push the price out of sight.
+                        <tr>
+                            <td colspan="3">
+                                <form method="post" action="<%= $action %>">
+                                    <input type="hidden" name="offer_id" value="<%= $offer->{id} %>">
+                                    <button type="submit" class="btn btn-secondary btn-sm" aria-label="Put it back on sale: <%= $offer->{name} =~ s/ \(off sale\)\z//r %>">Put it back on sale</button>
+                                </form>
+                            </td>
+                        </tr>
+                        % }
                     % }
                 </tbody>
             </table>
         % }
-        % if (may_start_workflow 'offer-withdrawal') {
+        % if (stash('has_to_take_back') && may_start_workflow 'offer-withdrawal') {
         <form method="post" action="<%= url_for 'workflow_start', workflow => 'offer-withdrawal' %>">
             <div class="form-actions">
                 <button type="submit" class="btn btn-secondary">Take back an offer</button>

@@ -47,6 +47,8 @@ test('an admin takes back an offer', { tag: ['@journey:offer-withdrawal', '@jour
       const toOffer = async (says, what) => {
         await page.goto('/offer-publishing');
         await looksRight('payments');
+        const prices = await page.locator('[data-offers] tr > :nth-child(3)').evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().right - cell.closest('section').getBoundingClientRect().right));
+        expect(prices.filter((past) => past > 0), 'the price of each offer is in sight').toEqual([]);
         await page.getByRole('button', { name: 'Take back an offer' }).click();
         await expect(page.getByRole('heading', { level: 1 })).toHaveText('Take back an offer');
         await content.getByLabel(`${name}, $45, ${says}`).check();
@@ -56,7 +58,7 @@ test('an admin takes back an offer', { tag: ['@journey:offer-withdrawal', '@jour
       };
 
       await toOffer('on sale', 'the-list');
-      await expect(content).toContainText('Whoever holds it keeps what they have.');
+      await expect(content).toContainText('Whoever has it keeps what they have.');
       await looksRight('before-off-sale');
       is(version.offer_id, false, true);
       await page.getByRole('button', { name: 'Take it off sale' }).click();

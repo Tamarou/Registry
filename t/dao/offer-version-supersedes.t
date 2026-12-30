@@ -139,7 +139,7 @@ subtest 'stale run never edits the newer version' => sub {
     my $before = row_of( $newer->id );
 
     my $result = $stale->process( $tdb, $publish, { action => 'publish' } );
-    like join( ';', ( $result->{errors} // [] )->@* ), qr/changed since this run began/, 'the stale run stays with an error';
+    like join( ';', ( $result->{errors} // [] )->@* ), qr/got a new version while you were working on this page\. Nothing was published\./, 'the stale run stays with an error';
     is_deeply row_of( $newer->id ), $before, 'the newer version is not touched';
     is_deeply current_versions($offer_id), [ $newer->version ], 'and it is the one current version';
 };

@@ -31,11 +31,12 @@ class Registry::DAO::WorkflowSteps::TakeBackOffer :isa(Registry::DAO::WorkflowSt
             die $e unless ref $e && $e isa Registry::DAO::Offer::Refused;
             return refused( $e->message );
         }
-        return { taken_back => { name => $offer->name, action => $action } };
+        return { taken_back => { name => $offer->name, action => $action, can_be_version => $offer->can_have_new_version($db) } };
     }
 
-    # What the page shows of the offer: { name, price, sells, refund, holders }, the one action that is possible now, or
-    # why there is none, and whether a new version can be published to sell it again.
+    # What the page shows of the offer: { id, name, price, sells, refund, holders }, who is buying it now, what promises it as
+    # a make-up class, the one action that is possible now, or why there is none, and whether a new version can be
+    # published to sell it again.
     method prepare_template_data ( $db, $run, $params = {} ) {
         if ( my $why = $CHOOSE->refusal( $db, $run ) ) { return { why => $why } }
         my $offer = chosen( $db, $run ) or return { why => 'Choose one of your offers first.' };
@@ -49,11 +50,14 @@ class Registry::DAO::WorkflowSteps::TakeBackOffer :isa(Registry::DAO::WorkflowSt
         my $newest = $offer->newest_published($db);
         my $why    = $offer->why_not_taken_back($db) // ( $state eq 'on_sale' ? undef : $offer->why_not_removed($db) );
         return {
+            id      => $offer->id,
             name    => $offer->name,
             state   => $state,
             holders => $offer->holders($db),
             $newest ? ( price => $newest->price_words($db), sells => $newest->sells_words($db), refund => join( ' ', $newest->refund_words ) ) : (),
             defined $why ? ( why => $why ) : ( action => $state eq 'on_sale' ? 'off_sale' : 'remove' ),
+            buying         => $offer->being_bought($db),
+            promised_by    => $offer->promised_by($db),
             can_be_version => $offer->can_have_new_version($db),
         };
     }

@@ -14,24 +14,29 @@ class Registry::Theme::V1::OfferTakeBack :isa(Registry::Theme::Component) {
     # What a page shows of $offer, as TakeBackOffer prepares it. A page without the step's data has a sentence.
     my sub shown ( $offer, $action ) {
         my $held  = $offer->{holders} // { now => 0, ever => 0 };
-        my $again = $offer->{can_be_version} && ( $offer->{action} // '' ) ne 'remove'
-            ? 'To sell it again, publish a new version of it.' : 'To sell it again, publish it as a new offer.';
+        my $does  = $offer->{action} // '';
+        my $state = $offer->{state}  // '';
+        my $again = $offer->{can_be_version} ? 'You can put it back on sale from Payments.' : 'To sell it again, publish it as a new offer.';
         my %means = (
-            off_sale => "Nobody new can accept it. Whoever holds it keeps what they have. $again",
-            remove   => "Nobody new can accept it. Removing it takes it out of your lists for good. $again",
+            off_sale => join( ' ', 'Nobody new can get it. Whoever has it keeps what they have.',
+                $offer->{buying} && $offer->{buying}{now} ? 'Somebody who is buying it now can still finish.' : (),
+                $offer->{promised_by} ? "It is promised as a make-up class by $offer->{promised_by}, and a missed class there still earns one." : (), $again ),
+            remove => 'It goes out of your lists for good.' . ( $state eq 'draft' ? ' It was never on sale.' : ' To sell it after that, publish it as a new offer.' ),
         );
         return {
-            name    => $offer->{name},
-            action  => $action,
-            does    => $offer->{action},
-            why     => $offer->{action} ? undef : $offer->{why} // 'There is nothing to show here.',
-            means   => $offer->{action} ? $means{ $offer->{action} } : ( $offer->{state} // '' ) eq 'off_sale' ? $again : undef,
-            details => [ map { { term => $_->[0], text => $_->[1] } } grep { length $_->[1] }
+            name      => $offer->{name},
+            action    => $action,
+            does      => $offer->{action},
+            why       => $offer->{action} ? undef : $offer->{why} // 'There is nothing to show here.',
+            means     => $does ? $means{$does} : $state eq 'off_sale' && !$offer->{can_be_version} ? $again : undef,
+            puts_back => $state eq 'off_sale' && $offer->{can_be_version} ? $offer->{id} : undef,
+            details   => [ map { { term => $_->[0], text => $_->[1] } } grep { length $_->[1] }
                 [ Price          => $offer->{price} ],
                 [ 'What is sold' => $offer->{sells} ],
                 [ Refunds        => $offer->{refund} ],
                 [ 'Who holds it' => !$offer->{holders} ? '' : !$held->{ever} ? 'Nobody, now or before'
-                    : $held->{now} == $held->{ever} ? "$held->{now} now" : "$held->{now} now, and $held->{ever} in all" ] ],
+                    : $held->{now} == $held->{ever} ? "$held->{now} now" : "$held->{now} now, and $held->{ever} in all" ],
+                [ $offer->{buying} && !$offer->{buying}{now} ? 'Not finished' : 'Being bought' => ( $offer->{buying} // {} )->{says} ] ],
         };
     }
 

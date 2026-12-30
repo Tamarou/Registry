@@ -14,9 +14,10 @@ use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( authenticate_as import_all_workflows publish_offer );
 use Test::Registry::Mojo;
 use Test::Registry::Offers qw( instalment_plan offer_terms );
-use Test::Registry::Sessions qw( make_session makeup_use session_offer );
+use Test::Registry::Sessions qw( held_cart make_session makeup_use session_offer );
 use Test::Registry::SoloVersion qw( accept_solo );
 use Registry::DAO::Entitlement;
+use Registry::DAO::FamilyMember;
 use Registry::DAO::Offer;
 use Registry::DAO::OfferVersion;
 use Registry::DAO::Tenant;
@@ -124,7 +125,7 @@ subtest 'an admin takes an offer off sale and then removes it' => sub {
         press( $t, $host );
         follow( $t, $host, 'it is pressed' );
         is words_of( $t->tx->res->dom->at('h1') ), 'Done', 'the last page';
-        like said($t), qr/"Wheel nights" is off sale\. Nobody new can accept it, and whoever holds it keeps what they have\./, '... says what was done';
+        like said($t), qr/"Wheel nights" is off sale\. Nobody new can get it, and whoever has it keeps what they have\. To put it back on sale, go to Payments and press "Put it back on sale" below it\./, '... says what was done';
         is main_of($t)->at('a[href="/offer-publishing"]')->text, 'Go to Payments', '... and leads back';
         is $offer->state($db), 'off_sale', '... and it is so';
 
@@ -132,12 +133,12 @@ subtest 'an admin takes an offer off sale and then removes it' => sub {
         ok +( grep { $_ eq 'Wheel nights, $20, off sale' } labels($t)->@* ), 'the second time begins at the list, which says so';
         press( $t, $host, offer => $offer->id );
         follow( $t, $host, 'it is chosen again' );
-        is_deeply button_of($t), ['Remove this offer'], 'the other button';
+        is_deeply button_of($t), [ 'Remove this offer', 'Put it back on sale' ], 'the other button, and the way back';
         press( $t, $host );
         follow( $t, $host, 'it is pressed' );
         like said($t), qr/"Wheel nights" was removed\./, 'the last page says so';
         ok is_removed( $db, $offer ), '... and it is so';
-        to_list( $t, $host );
+        $t->get_ok( '/offer-withdrawal' => { Host => $host } );
         ok !( grep {/Wheel nights/} labels($t)->@* ), '... and the list has it no more';
 
         # A link to the workflow begins at the list too.
@@ -150,16 +151,18 @@ subtest 'an admin takes an offer off sale and then removes it' => sub {
 subtest 'the page says what it means before the button' => sub {
     my ( $slug, $db ) = ( 'kilnyard', $in{kilnyard} );
     my ( $t, $host ) = ( client( $admin{$slug} ), $host{$slug} );
-    to_list( $t, $host );
-    like said($t), qr/You have no offers yet\. Publish one from Payments\./, 'without an offer the list says so';
+    $t->get_ok( '/offer-publishing' => { Host => $host } )->status_is(200);
+    unlike said($t), qr/Take back an offer/, 'Payments has no button while there is nothing to take back';
+    $t->get_ok( '/offer-withdrawal' => { Host => $host } );
+    like said($t), qr/You have no offers to take back\. You can publish one from Payments\./, 'without an offer the list says so';
     is_deeply button_of($t), [], '... and has no button';
     like said($t), qr/You see what it means before anything changes\./, '... under what can be done here';
 
     # Each detail by its name.
     my sub details () { return { main_of($t)->find('dt')->map( sub { words_of($_) => words_of( $_->next ) } )->each } }
-    my $AGAIN = 'To sell it again, publish a new version of it.';
+    my $AGAIN = 'You can put it back on sale from Payments.';
     my $ANEW  = 'To sell it again, publish it as a new offer.';
-    my $KEEPS = 'Nobody new can accept it. Whoever holds it keeps what they have.';
+    my $KEEPS = 'Nobody new can get it. Whoever has it keeps what they have.';
 
     my $room  = resource($db);
     my $offer = offer_for( $db, 'Kiln <b>hours</b>', $room->id, price_cents => 4550, payment_plans => [ { id => 'pay', kind => 'one_time' }, { id => 'share', kind => 'percentage_of_sales', fraction => '0.025' } ],
@@ -178,18 +181,20 @@ subtest 'the page says what it means before the button' => sub {
     $held->end( $db, 'refunded', 're_1' );
     to_confirm( $t, $host, $offer );
     is details()->{'Who holds it'}, '1 now, and 2 in all', 'one of the two has ended';
-    like said($t), qr/Somebody holds or held this offer, and their record points at its terms\. It stays, off sale\. \Q$AGAIN\E/, 'why it cannot be removed, and how to sell it again';
-    is_deeply button_of($t), [], '... without a button';
+    like said($t), qr/Somebody has this offer or had it before\. It stays in your lists, off sale, so that you can still see what they got\./, 'why it cannot be removed';
+    is_deeply button_of($t), ['Put it back on sale'], '... with the way back alone';
 
     # Several sessions, which offer-publishing cannot make a version of.
-    my @sessions = map { scalar make_session( $db, name => "Week $_" ) } 1 .. 7;
+    # Made in another order than that of their days.
+    my %week     = map { $_ => scalar make_session( $db, name => "Week $_", days => [ sprintf '2027-06-%02d', 7 + $_ ] ) } 4, 7, 1, 6, 3, 2, 5;
+    my @sessions = @week{ 4, 1, 7, 2, 5, 3, 6 };
     my $set      = offer_for( $db, 'Summer', undef, resource_ids => [ map { $_->id } @sessions ], payment_plans => [ instalment_plan() ],
         price_cents => 30000, policies => { refund => { kind => 'full_until_cutoff', cutoff_hours => 48 }, missed_payment => { kind => 'end' } } );
     to_confirm( $t, $host, $set );
     is details()->{Price}, '$300 in 3 monthly payments', 'a price in parts';
     is details()->{Refunds}, 'Full refund up to 48 hours before.', 'the refund rule in words';
     is details()->{'Who holds it'}, 'Nobody, now or before', 'that nobody holds it';
-    like details()->{'What is sold'}, qr/\A(?:Week \d, 2027-06-07 to 2027-06-09(?:; )?){5} and 2 more\z/, 'five of the sessions, and how many more';
+    like details()->{'What is sold'}, qr/\AWeek 1, 2027-06-08; Week 2, 2027-06-09; Week 3, \S+; Week 4, \S+; Week 5, 2027-06-12 and 2 more\z/, 'five of the sessions in the order of their days, and how many more';
     like said($t), qr/\Q$KEEPS $ANEW\E Take it off sale/, 'it can be sold again as a new offer only';
 
     # A class, on sale and then off, when it can be removed: after that there is no version to make.
@@ -198,12 +203,80 @@ subtest 'the page says what it means before the button' => sub {
     $nights->take_off_sale($db);
     to_confirm( $t, $host, $nights );
     is details()->{'What is sold'}, 'Every date of Hand building', 'a class by its name';
-    like said($t), qr/Nobody new can accept it\. Removing it takes it out of your lists for good\. \Q$ANEW\E Remove this offer/, 'what removing means';
+    like said($t), qr/It goes out of your lists for good\. To sell it after that, publish it as a new offer\. Remove this offer/, 'what removing means';
 
     # One with allowances.
     my $rich = offer_for( $db, 'Rich', $room->id, policies => { refund => { kind => 'none' }, allowances => [ { resource => $room->name, units => 5 } ] } );
     to_confirm( $t, $host, $rich );
     like said($t), qr/\Q$KEEPS $ANEW\E/, 'nor can one with allowances have a new version';
+};
+
+subtest 'the page is true of who is buying, what promises it, packs and drafts' => sub {
+    my ( $t, $host, $db ) = ( client( $admin{clayhouse} ), $host{clayhouse}, $in{clayhouse} );
+    my sub detail ($term) { my $dt = main_of($t)->find('dt')->first( sub { words_of($_) eq $term } ); return $dt && words_of( $dt->next ) }
+
+    # Somebody has a place held, and nobody holds the offer.
+    my $day    = make_session( $db, name => 'Raku day', days => ['2031-03-02'], time_zone => 'America/New_York' );
+    my $raku   = offer_for( $db, 'Raku day', $day->id );
+    my $parent = Registry::DAO::User->create( $db, { username => 'raku_parent', name => 'Raku Parent', email => 'raku@holders.test', user_type => 'parent' } );
+    my $child  = Registry::DAO::FamilyMember->create( $db, { family_id => $parent->id, child_name => 'Kim', birth_date => '2018-01-01' } );
+    my ( $run, $pay ) = held_cart( $dao->connect_schema('clayhouse'), $parent->id, [ $child->id, $day->id, $raku->newest_published($db)->id, 'pay' ] );
+    $db->query( q{UPDATE holds SET expires_at = '2031-03-01 22:30:00+00' WHERE workflow_run_id = ?}, $run->id );
+    my $HELD = 'Somebody has a place held at this price until Saturday, March 1 at 5:30 PM.';
+    to_confirm( $t, $host, $raku );
+    is detail('Who holds it'), 'Nobody, now or before', 'nobody holds it';
+    is detail('Being bought'), $HELD, '... but somebody has a place held, and the page says until when';
+    like said($t), qr/Somebody who is buying it now can still finish\..* Take it off sale/, '... and what that means, before the button';
+    press( $t, $host );
+    follow( $t, $host, 'it is taken off sale' );
+    to_confirm( $t, $host, $raku );
+    is detail('Being bought'), $HELD, 'before a removal it says so too';
+    like said($t), qr/You can remove the offer after that, if they have not bought it\./, '... and when it can be removed';
+    is_deeply button_of($t), ['Put it back on sale'], '... which is not now';
+    $db->query( q{UPDATE holds SET expires_at = now() - interval '1 minute' WHERE workflow_run_id = ?}, $run->id );
+    $t->get_ok( $t->tx->req->url->path->to_string => { Host => $host } );
+    is detail('Being bought'), undef, 'once the hold has ended nobody is buying it';
+
+    # A card was declined three days ago, and the form left open. It can still be paid, but nobody is buying it now.
+    $rdb->query( q{UPDATE registry.tenants SET stripe_connect_account_id = 'acct_clay', stripe_charges_enabled = true, stripe_details_submitted = true WHERE slug = 'clayhouse'} );
+    my $evening = offer_for( $db, 'Open evening', $day->id );
+    ( $run, $pay ) = held_cart( $dao->connect_schema('clayhouse'), $parent->id, [ $child->id, $day->id, $evening->newest_published($db)->id, 'pay' ] );
+    my $owed = do { local $ENV{STRIPE_SECRET_KEY} = 'sk_test_placeholder'; $pay->owed_payment( $db, $run ) };
+    die $owed->{errors}[0] if $owed->{errors};
+    $owed->{payment}->_record_intent( $db, { id => 'pi_left_open', client_secret => 'x' } );
+    $owed->{payment}->record_decline( $db, 'Card declined' );
+    $db->query( q{UPDATE holds SET expires_at = now() - interval '3 days' WHERE workflow_run_id = ?}, $run->id );
+    $db->query( q{UPDATE payments SET created_at = '2031-02-26 03:00:00+00' WHERE id = ?}, $owed->{payment}->id );
+    to_confirm( $t, $host, $evening );
+    is detail('Not finished'), 'Somebody began to pay for it on February 25, 2031 and could still finish.', 'a payment that was left: when it was, and that it could still come';
+    unlike said($t), qr/buying it now|Being bought/, '... and nobody is said to buy it now';
+    $evening->take_off_sale($db);
+    to_confirm( $t, $host, $evening );
+    like said($t), qr/could still finish\. Removing it has to wait until that payment is finished or cancelled\./, '... and what a removal waits for';
+
+    # Two offers promise it as a make-up class.
+    my $use    = makeup_use($db);
+    my $credit = Registry::DAO::Offer->find( $db, { id => $use->{offer_id} } );
+    offer_for( $db, $_, resource($db)->id, policies => { refund => { kind => 'none' }, use => $use } ) for 'Zebra club', 'Clay club';
+    to_confirm( $t, $host, $credit );
+    like said($t), qr/Nobody new can get it\. Whoever has it keeps what they have\. It is promised as a make-up class by "Clay club" and "Zebra club", and a missed class there still earns one\./, 'what promises it, and that a missed class still earns it';
+
+    # A pack, and places in what has days.
+    my $kiln = Test::Registry::Fixtures::create_resource( $db, { name => 'Kiln shelf', kind => 'finite', capacity => 10 } );
+    my $pair = Test::Registry::Fixtures::create_project( $db, { name => 'Date night', slug => 'date-night' } );
+    for ( [ offer_for( $db, 'Pack', $kiln->id, units_per_acceptance => 5 ), '5 uses of Kiln shelf' ], [ offer_for( $db, 'Single', $kiln->id ), 'Kiln shelf' ],
+        [ offer_for( $db, 'Couple', $day->id, units_per_acceptance => 2 ), 'Raku day, 2031-03-02, 2 places' ],
+        [ offer_for( $db, 'Couples', undef, class_project_id => $pair->id, units_per_acceptance => 2 ), 'Every date of Date night, 2 places in each' ] ) {
+        to_confirm( $t, $host, $_->[0] );
+        is detail('What is sold'), $_->[1], $_->[0]->name . ': how many it gives';
+    }
+
+    # A draft was never sold.
+    my $draft = Registry::DAO::Offer->create( $db, { name => 'Unfinished' } );
+    $draft->draft( $db, offer_terms( $kiln->id ) );
+    to_confirm( $t, $host, $draft );
+    like said($t), qr/It goes out of your lists for good\. It was never on sale\. Remove this offer/, 'a draft: what removing means';
+    unlike said($t), qr/sell it|back on sale/, '... and nothing of selling it again';
 };
 
 subtest 'only an admin of this tenant gets in' => sub {
@@ -275,10 +348,20 @@ subtest 'Solo has no button and a posted one is refused' => sub {
     my ( $t, $host ) = ( client( $admin{registry} ), $host{registry} );
     my $solo = Registry::DAO::Offer->find( $rdb, { id => $SOLO_OFFER_ID } );
     my $why  = 'Every new tenant accepts this offer, so it stays on sale.';
-    to_confirm( $t, $host, $solo );
+    offer( $rdb, 'Another plan' );
+    to_list( $t, $host );
+    ok !( grep {/Solo/} labels($t)->@* ), 'the list has not Solo to choose';
+    like said($t), qr/Solo is not in this list\. It stays on sale, because every new tenant gets it at signup\./, '... and says why';
+
+    # A run that chose it before this release.
+    press( $t, $host, offer => Registry::DAO::Offer->to_take_back($rdb)->[0]->id );
+    follow( $t, $host, 'another offer is chosen' );
+    my ($id) = $t->tx->req->url->path =~ m{/([0-9a-f-]{36})/};
+    Registry::DAO::WorkflowRun->find( $rdb, { id => $id } )->update_data( $rdb, { offer_to_take_back => $solo->id } );
+    $t->get_ok( $t->tx->req->url->path->to_string => { Host => $host } )->status_is(200);
     is words_of( main_of($t)->at('h2') ), $solo->name, 'the page of Solo';
     like said($t), qr/\Q$why\E/, '... says why it stays';
-    unlike said($t), qr/To sell it again|run:/, '... and nothing of selling it again, or in the words of a program';
+    unlike said($t), qr/sell it again|on sale from Payments|run:/, '... and nothing of selling it again, or in the words of a program';
     like said($t), qr/payment processing.* pages of Registry/, '... with what it sells';
     ok !main_of($t)->at('offer-take-back form'), '... without a button';
     my $page = $t->tx->req->url->path->to_string;
@@ -318,7 +401,7 @@ subtest 'a second press changes nothing more' => sub {
     is_deeply $row->($offer), $after, '... and changes nothing more';
 
     to_confirm( $t, $host, $offer );
-    is_deeply button_of($t), ['Remove this offer'], 'a page with the button to remove it';
+    is button_of($t)->[0], 'Remove this offer', 'a page with the button to remove it';
     $offer->draft( $db, offer_terms( $offer->newest_published($db)->resource_id ) )->publish($db);
     press( $t, $host )->status_is( 200, 'somebody put it back on sale' );
     like words_of( main_of($t)->at('[role=alert]') ), qr/Take it off sale first\./, '... so it is not removed';
@@ -328,7 +411,7 @@ subtest 'a second press changes nothing more' => sub {
     held_by( $db, $offer, 1 );
     $offer->take_off_sale($db);
     $t->get_ok( $t->tx->req->url->path->to_string => { Host => $host } );
-    is_deeply button_of($t), [], 'read again, it has none once somebody holds it';
+    is_deeply button_of($t), ['Put it back on sale'], 'read again, it cannot be removed once somebody holds it';
 
     # Two pages that are open keep the offer each was opened for.
     my ( $first, $second ) = map { offer( $db, $_ ) } qw( First Second );
@@ -376,8 +459,9 @@ subtest 'a tenant on Solo has the workflow after the sweep' => sub {
     my $copy = $copies->('before');
     is scalar $copy->@*, 1, 'after the sweep it has one';
     is_deeply [ $copy->[0]->@{qw( authored_by disabled_at steps )} ], [ 'registry', undef, [qw( choose complete confirm )] ], q{... which is Registry's, is enabled and has its three steps};
+    offer( $dao->connect_schema('before')->db, 'Swept in' );
     to_list( $t, 'before.localhost' );
-    like said($t), qr/You have no offers yet/, 'its admin gets from Payments to the list';
+    is_deeply labels($t), ['Swept in, $20, on sale'], 'its admin gets from Payments to the list';
     is_deeply $copies->('lapsed'), [], 'a tenant whose right has ended gets none';
 
     Registry::DAO::Tenant->reconcile_granted_workflows($rdb);
@@ -423,6 +507,90 @@ subtest 'publishing says that an offer is off sale' => sub {
     review( $offer{Shown} );
     like said($t), qr/Shown/, 'the same page of one on sale';
     unlike said($t), qr/off sale|back on sale/, '... says nothing of it';
+};
+
+subtest 'an offer off sale is put back with what it sells chosen already' => sub {
+    my ( $t, $host, $db ) = ( client( $admin{clayhouse} ), $host{clayhouse}, $in{clayhouse} );
+    my $room  = resource($db);
+    my $class = Test::Registry::Fixtures::create_project( $db, { name => 'Back again class', slug => 'back-again-class' } );
+    my %offer = ( Back => offer_for( $db, 'Back', $room->id ), 'Class back' => offer_for( $db, 'Class back', undef, class_project_id => $class->id ),
+        Rich => offer_for( $db, 'Rich', $room->id, policies => { refund => { kind => 'none' }, allowances => [ { resource => $room->name, units => 5 } ] } ), Gone => offer_for( $db, 'Gone too', $room->id ) );
+    $_->take_off_sale($db) for values %offer;
+    $offer{Gone}->remove($db);
+
+    # The row of $name on Payments.
+    my sub row ($name) { $t->get_ok( '/offer-publishing' => { Host => $host } )->status_is(200); return $t->tx->res->dom->find('[data-offers] tbody tr')->first( sub { ( words_of( $_->at('strong') ) // '' ) eq $name } ) }
+    is words_of( row('Rich (off sale)') ), 'Rich (off sale) 1 20.00 USD', 'Payments marks one off sale';
+    ok !grep( { $_->{value} eq $offer{Rich}->id } $t->tx->res->dom->find('[data-offers] input[name=offer_id]')->each ), '... and one that the pages cannot make again has no button';
+    ok !row('Gone too (off sale)'), '... and one that was removed is not there';
+
+    # From Payments, and from the page of taking back.
+    my sub from_payments ($name) { my $form = row("$name (off sale)")->next->at('form'); is words_of( $form->at('button') ), 'Put it back on sale', "$name has the button"; is $form->at('button')->{'aria-label'}, "Put it back on sale: $name", '... whose name for a screen reader begins with those words'; return $form }
+    my sub from_taking_back ($name) { to_confirm( $t, $host, $offer{$name} ); return main_of($t)->find('form')->first( sub { words_of( $_->at('button') ) eq 'Put it back on sale' } ) }
+    for my $way ( \&from_payments, \&from_taking_back ) {
+        for my $name ( 'Back', 'Class back' ) {
+            my $form = $way->($name);
+            $t->post_ok( $form->{action} => { Host => $host } => form => { map { $_->{name} => $_->{value} } $form->find('input')->each } );
+            follow( $t, $host, 'it is pressed' );
+            like $t->tx->req->url->path, qr{/offer-basics\z}, '... and what is sold is not asked';
+            is main_of($t)->at('input[name=offer_id][checked]')->{value}, $offer{$name}->id, '... the offer is chosen';
+            $name eq 'Back' ? is( main_of($t)->at('input[name=resource_id][checked]')->{value}, $room->id, '... with its resource' )
+                : like( said($t), qr/every occurrence of Back again class/, '... with its class' );
+        }
+    }
+
+    # What cannot come back that way begins with the first question.
+    for ( [ $offer{Gone}->id, 'one removed' ], [ offer( $in{kilnyard}, 'Not here' )->id, 'one of another tenant' ], [ 'x', 'no id' ] ) {
+        $t->post_ok( '/offer-publishing' => { Host => $host } => form => { offer_id => $_->[0] } );
+        follow( $t, $host, $_->[1] );
+        like $t->tx->req->url->path, qr{/resource\z}, '... begins with the first question';
+    }
+};
+
+subtest 'an offer that changed meanwhile has one button, which starts again' => sub {
+    my ( $t, $host, $db ) = ( client( $admin{clayhouse} ), $host{clayhouse}, $in{clayhouse} );
+    my %do = (
+        'got a new version'  => sub ($offer) { $offer->draft( $db, offer_terms( $offer->newest_published($db)->resource_id ) )->publish($db) },
+        'was taken off sale' => sub ($offer) { $offer->take_off_sale($db) },
+        'was removed'        => sub ($offer) { $offer->take_off_sale($db); $offer->remove($db) },
+    );
+    my %answer = ( 'offer-price' => { price_cents => 2000, currency => 'usd', units_per_acceptance => 1, per_booking_cap => 1 }, 'one-time-payment' => { one_time => 'offered' },
+        'percentage-of-sales-payment' => { percentage_of_sales => 'declined' }, 'refund-policy' => { refund => 'none' }, 'change-policy' => { change => 'none' },
+        'use-policy' => { use => 'none' }, 'expiry-policy' => { expiry => 'never' } );
+    for my $what ( sort keys %do ) {
+        my $offer = offer( $db, "Busy $made" );
+        $t->post_ok( '/offer-publishing' => { Host => $host } => form => { offer_id => $offer->id } );
+        follow( $t, $host, "one that $what" );
+        press( $t, $host, offer_id => $offer->id, resource_id => $offer->newest_published($db)->resource_id );
+        follow( $t, $host, 'it is chosen' );
+        while ( my $sent = $answer{ $t->tx->req->url->path->parts->[-1] } ) { press( $t, $host, $sent->%* ); follow( $t, $host, 'the next page' ) }
+        is_deeply button_of($t), ['Publish'], 'the last page has its button';
+        $do{$what}->($offer);
+        my $versions = $offer->versions($db)->@*;
+        press( $t, $host );
+        follow( $t, $host, 'it is pressed after that' );
+        is words_of( main_of($t)->at('[role=alert]') ), '"' . $offer->name . qq{" $what while you were working on this page. Nothing was published.}, '... and says what happened';
+        is main_of($t)->find('[role=alert]')->size, 1, '... once';
+        is_deeply button_of($t), ['Start again'], '... with one button';
+        is scalar $offer->versions($db)->@*, $versions, '... and nothing was published';
+        press( $t, $host );
+        follow( $t, $host, 'it is pressed' );
+        like $t->tx->req->url->path, $what eq 'was removed' ? qr{/resource\z} : qr{/offer-basics\z}, '... and a new run begins, with the offer chosen when it is still there';
+    }
+
+    # Whoever published, and looks back, is not told that somebody else did.
+    my $offer = offer( $db, 'Mine' );
+    $t->post_ok( '/offer-publishing' => { Host => $host } => form => { offer_id => $offer->id } );
+    follow( $t, $host, 'a new version' );
+    press( $t, $host, offer_id => $offer->id, resource_id => $offer->newest_published($db)->resource_id );
+    follow( $t, $host, 'it is chosen' );
+    while ( my $sent = $answer{ $t->tx->req->url->path->parts->[-1] } ) { press( $t, $host, $sent->%* ); follow( $t, $host, 'the next page' ) }
+    my $page = $t->tx->req->url->path->to_string;
+    press( $t, $host );
+    follow( $t, $host, 'it is published' );
+    is main_of($t)->at('a[href="/offer-publishing"]')->text, 'Go to Payments', 'the last page leads on to Payments';
+    $t->get_ok( $page => { Host => $host } );
+    unlike said($t), qr/while you were working/, 'the page before it says nothing of a change';
 };
 
 $_->disconnect for values %in;

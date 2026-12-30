@@ -156,6 +156,7 @@ class Registry::DAO::WorkflowSteps::OfferBasics :isa(Registry::DAO::WorkflowStep
             offers               => \@offers,
             is_off_sale          => { map { $_->id => 1 } grep { $_->state($db) eq 'off_sale' } @offers },
             selected_resource_id => $choice->{resource_id},
+            selected_offer_id    => $choice->{offer_id},
             class                => $choice->{class_project_id}
                 && Registry::DAO::Project->find( $db, { id => $choice->{class_project_id} } ),
         };

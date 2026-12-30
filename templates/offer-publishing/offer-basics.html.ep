@@ -40,12 +40,12 @@
   <fieldset>
     <legend>Offer</legend>
     <div>
-      <input type="radio" id="offer-new" name="offer_id" value="" checked>
+      <input type="radio" id="offer-new" name="offer_id" value=""<%= stash('selected_offer_id') ? '' : ' checked' %>>
       <label for="offer-new">A new offer, named below</label>
     </div>
     % for my $offer (@offers) {
     <div>
-      <input type="radio" id="offer-<%= $offer->id %>" name="offer_id" value="<%= $offer->id %>">
+      <input type="radio" id="offer-<%= $offer->id %>" name="offer_id" value="<%= $offer->id %>"<%= $offer->id eq ( stash('selected_offer_id') // '' ) ? ' checked' : '' %>>
       <label for="offer-<%= $offer->id %>">A new version of <%= $offer->name %><%= stash('is_off_sale')->{ $offer->id } ? ' (off sale)' : '' %></label>
     </div>
     % }

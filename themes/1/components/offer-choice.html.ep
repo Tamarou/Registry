@@ -28,5 +28,8 @@
 % } elsif (defined $why) {
 <p><%= $why %></p>
 % } else {
-<p>You have no offers yet. Publish one from <a href="/offer-publishing">Payments</a>.</p>
+<p>You have no offers to take back. You can publish one from <a href="/offer-publishing">Payments</a>.</p>
+% }
+% for my $name ($stays->@*) {
+<p><%= $name %> is not in this list. It stays on sale, because every new tenant gets it at signup.</p>
 % }
