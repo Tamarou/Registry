@@ -47,9 +47,6 @@ our %PAGE = map { $_ => 1 } qw(
     platform-runbook platform-settings
 );
 
-# The reasons at which a run may stand, for the person to go on in the browser.
-my %MAY_ENTER = map { $_ => 1 } qw( money access agreement );
-
 # The slugs of the workflows Registry ships, read once at load from the
 # application's own folder, which is found from this file and not from the
 # working directory. A folder without any would close everything without a word.
@@ -75,9 +72,6 @@ sub reason ( $class, $db, $workflow, $step, $run = undef ) {
 
 # Whether $slug is a page to read. It says nothing of who wrote the workflow: reason does.
 sub is_page ( $class, $slug ) { return exists $PAGE{ $slug // '' } }
-
-# Whether a run may be brought to a step that is closed for $reason, though not through it.
-sub may_enter ( $class, $reason ) { return exists $MAY_ENTER{ $reason // '' } }
 
 # The first step of $workflow that is closed, as { step => its slug, reason },
 # or undef when the connector can take it to its end. $walk, a Registry::DAO::WorkflowWalk, has the

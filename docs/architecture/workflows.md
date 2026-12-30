@@ -534,14 +534,25 @@ allowed it, goes through the same runner as the browser, and may do less than th
 - The run stops before a step that is closed, for one of the five reasons [below](#what-the-claude-connector-may-do-with-a-step):
   `money`, `access`, `agreement`, `people` and `not yet`. The app gets the reason and a link. The person goes on in the
   browser, and the app from there.
+- A step whose page is longer than an answer holds (`Registry::MCP::PageText->part`) is left to the person too: nobody
+  can agree here to what the app was not shown. No class is excepted.
 - The app names fields, never hidden values. What it leaves out keeps the value that the page has.
 
-**Nothing is done twice.** Each step comes with its `state`, which is how often a step of this run was processed.
+**An answer is taken once.** Each step comes with its `state`, which is how often a step of this run was processed.
 `submit_step` sends it back, and answers to another step or an older state are not submitted: the app is told where the run
-stands now. So a call that is sent again, because its answer was lost, changes nothing. For the time of one call the run is
-locked too (`WorkflowRun->alone`), and a second call at that moment is told to ask `run_status` first.
+stands now. So answers that are sent again, because the answer to them was lost, change nothing once the row of the step is
+saved. For the time of one call the run is locked too (`WorkflowRun->alone`), and a second call of `submit_step` at that
+moment is told to ask `run_status` first.
 
-**What this does not shut out.** The lock is between apps. A browser and a job do not take it:
+**What can still be done twice:**
+
+- *A start.* `start_run` sent twice makes two runs. Its description says to ask `run_status` first.
+- *An option that starts a task.* Sent again, it gives the run that it started, but only while nobody has answered that one.
+  Afterwards it starts another.
+- *A step whose work was stored, when the connection was lost before the row was saved.* `WorkflowRun->process` saves the row
+  after the step has done its work, so the run still waits at the step. This is so in the browser too.
+
+**What the lock does not shut out.** It is between calls of `submit_step`. A browser and a job do not take it:
 
 - *A browser and an app.* The app looks at `state` once more just before it submits. What is left is the time of the step
   itself: both may then be processed, but only the first moves the run on. The data of both is merged.
@@ -873,15 +884,16 @@ class Registry::DAO::WorkflowSteps::OfferPrice :isa(Registry::DAO::WorkflowStep)
 
 It is `'open'` or the reason why the step is closed:
 
-| Reason | The step | May a run be brought to it? |
-|---|---|---|
-| `money` | charges or refunds, or decides or asks for it | yes, and the person goes on in the browser |
-| `access` | gives somebody an account | yes, and the person goes on in the browser |
-| `agreement` | takes agreement to terms | yes, and the person goes on in the browser |
-| `people` | shows or takes details of children, families or account holders | no |
-| `not yet` | nobody has judged, or its part of the connector is not built | no |
+| Reason | The step |
+|---|---|
+| `money` | charges or refunds, or decides or asks for it |
+| `access` | gives somebody an account |
+| `agreement` | takes agreement to terms |
+| `people` | shows or takes details of children, families or account holders |
+| `not yet` | nobody has judged, or its part of the connector is not built |
 
-- **Where two reasons apply, the stricter one counts**: `people` before `money`, `access` and `agreement`, because no run may be brought there.
+- A run stops before a closed step in the same way for each reason: the app gets the reason and a link, and nothing of the page.
+- **Where two reasons apply**, state `people` before `money`, `access` and `agreement`, so that the app says that families are shown there.
 - Judge what the class does, and what the engine or a job runs after it. When in doubt, leave it closed.
 - A page that shows children, parents or payers is `people` until its templates hold them in `private_details` (below).
 - `user-creation/info` is open although the new person may be a parent or student: whoever asks gives the name and address themselves, the page shows only what this run was given, and the step that makes the account is closed.
