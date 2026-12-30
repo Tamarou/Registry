@@ -24,11 +24,16 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
         }
         return {
             change_entitlement_id => $entitlement->id,
-            change_targets        => [ map { {
-                id => $_->{resource}->id, name => $_->{resource}->name, price_cents => $_->{version}->price_cents,
-                offer_name => Registry::DAO::Offer->find( $db, { id => $_->{version}->offer_id } )->name,
-            } } __PACKAGE__->targets( $db, $entitlement )->@* ],
+            change_targets        => __PACKAGE__->listed( $db, $entitlement ),
         };
+    }
+
+    # Its targets as choose-destination's page lists them.
+    sub listed ( $class, $db, $entitlement ) {
+        return [ map { {
+            id => $_->{resource}->id, name => $_->{resource}->name, price_cents => $_->{version}->price_cents,
+            offer_name => Registry::DAO::Offer->find( $db, { id => $_->{version}->offer_id } )->name,
+        } } $class->targets( $db, $entitlement )->@* ];
     }
 
     # A link that names a booking shows that booking's change: $run if it is about it, else the change of it

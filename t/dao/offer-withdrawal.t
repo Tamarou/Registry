@@ -21,6 +21,7 @@ use Test::Registry::Sessions qw( make_session session_offer cart_at_hold held_ca
 
 use Registry::DAO;
 use Registry::DAO::Entitlement;
+use Registry::DAO::EntitlementRequest;
 use Registry::DAO::FamilyMember;
 use Registry::DAO::Offer;
 use Registry::DAO::OfferVersion;
@@ -164,9 +165,9 @@ $change->add_step( $db, { slug => $_->[0], class => "Registry::DAO::WorkflowStep
 
 # A run that holds a place in $to at $price for a booking of another offer: the run, its payment step, and the booking.
 # The change costs a fee, and what $price is dearer.
-sub changing ( $to, $price, $fee_cents = 1000 ) {
+sub changing ( $to, $price, $fee_cents = 1000, %policy ) {
     my ( $from, $old ) = sold( price_cents => 3000, policies => { refund => { kind => 'none' },
-        change => { kind => 'window', window_hours => 48, fee_cents => $fee_cents, targets => { offer_ids => [ $price->offer_id ] }, price_difference => 'charge_and_refund' } } );
+        change => { kind => 'window', window_hours => 48, fee_cents => $fee_cents, targets => { offer_ids => [ $price->offer_id ] }, price_difference => 'charge_and_refund', %policy } } );
     my $who  = person();
     my $held = Registry::DAO::Entitlement->grant( $db, { holder_user_id => $who->id, offer_version_id => $old->id, payment_plan_id => 'pay',
         starts_at => '2020-01-01T00:00:00Z', resource_id => $from->id, units => 1, paid_for( $db, $SLUG, $who->id, 3000 ) } );
@@ -450,9 +451,9 @@ subtest 'a free change that comes late takes only a price that is on sale' => su
         'was removed'    => sub ($version) { off_sale( offer_of($version) ); removed( offer_of($version) ) },
         'has a new version' => sub ($version) { publish_again($version); '' },
     );
-    my sub free_change () {
+    my sub free_change (%policy) {
         my ( $to, $price ) = sold( price_cents => 3000 );
-        my ( $run, undef, $held ) = changing( $to, $price, 0 );
+        my ( $run, undef, $held ) = changing( $to, $price, 0, %policy );
         is reread($run)->data->{change_hold}{charge_cents}, 0, 'a change that costs nothing';
         return ( $price, $run, $held );
     }
@@ -460,12 +461,27 @@ subtest 'a free change that comes late takes only a price that is on sale' => su
         my ( $price, $run, $held ) = free_change();
         holds_end($run);
         is $then{$what}->($price), '', "... whose hold has ended and whose price $what";
-        is_deeply finished( $run, 'complete' ), { stay => 1, errors => ['The price of that place has changed: choose where to move this booking again'] }, '... is not made, and says why';
+        is_deeply finished( $run, 'complete' ), { stay => 1, redirect => '/change-for-test/' . $run->id . '/choose-destination' }, '... is not made, and leads back to the choice';
+        $run = reread($run);
+        is $run->next_step($db)->slug, 'choose-destination', '... where the run waits';
+        is $run->data->{change_again}, 'The price of that place has changed: choose where to move this booking again', '... and says why';
+        is_deeply [ $run->data->@{qw( change_hold change_outcome change_destination_id )} ], [ (undef) x 3 ], '... with nothing left of the choice before';
+        like finished( $run, 'complete' )->{errors}[0], qr/Choose an occurrence to change to/, '... so sent once more, it moves nothing';
         is offer_of($price)->holders($db)->{ever}, 0, '... so nobody holds the new price';
         is_deeply [ reread($held)->state, reread($held)->is_in_effect($db) ], [ 'active', 1 ], '... and the booking is where it was';
     }
 
-    my ( $price, $run ) = free_change();
+    # What an admin approved was this place, so another one is a new change.
+    my ( $price, $run, $held ) = free_change( approval => 'required' );
+    Registry::DAO::EntitlementRequest->for_run( $db, $run->id )->decide( $db, 'approved', $admin->id );
+    holds_end($run);
+    off_sale( offer_of($price) );
+    ok !finished( $run, 'complete' )->{errors}, 'one that an admin approved, whose price is off sale, ends';
+    is reread($run)->data->{change_refused}, 'The price of that place has changed: choose where to move this booking again', '... and its last page says why';
+    ok reread($run)->completed($db), '... as it is over';
+    is reread($held)->is_in_effect($db), 1, '... and the booking is where it was';
+
+    ( $price, $run ) = free_change();
     holds_end($run);
     ok !finished( $run, 'complete' )->{errors}, 'one whose price is still on sale is made late';
     is offer_of($price)->holders($db)->{now}, 1, '... at that price';

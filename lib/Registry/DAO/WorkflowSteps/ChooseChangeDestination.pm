@@ -22,7 +22,7 @@ class Registry::DAO::WorkflowSteps::ChooseChangeDestination :isa(Registry::DAO::
         return { stay => 1, errors => ['Choose one of the listed occurrences'] }
             unless defined $want && !ref $want
             && grep { $_->{resource}->id eq $want } $choose->targets( $db, $entitlement )->@*;
-        return { change_destination_id => $want };
+        return { change_destination_id => $want, change_again => undef };
     }
 }
 
