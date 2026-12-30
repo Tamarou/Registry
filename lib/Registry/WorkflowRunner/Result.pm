@@ -49,7 +49,11 @@ class Registry::WorkflowRunner::Result :strict(params) {
     # What is wrong, in words.
     method errors () { return map { ref $_ eq 'HASH' ? $_->{message} : $_ } refusals($given) }
 
-    # The same for the fields that it is known of: { field => text }, the first text of each.
+    # What the step says about answers that it took, in sentences of Registry's own, such as a time that the clocks skip. They
+    # hold nothing that was typed but dates and times, so they may be passed on.
+    method says () { return ( $given->{registry_says} // [] )->@* }
+
+    # The same as errors, for the fields that it is known of: { field => text }, the first text of each.
     method field_errors () {
         my %of = ( $given->{field_errors} // {} )->%*;
         $of{ $_->{field} } //= $_->{message} for grep { ref $_ eq 'HASH' && defined $_->{field} } refusals($given);

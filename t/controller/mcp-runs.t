@@ -200,6 +200,33 @@ subtest 'a refusal shows what is stored' => sub {
     is $talks->submit( admin => $told, { name => 'Boat House 2' } )->{outcome}, 'stopped', 'answered again from there it is taken';
 };
 
+subtest 'a time that the clocks skip is told with the one in its place' => sub {
+    my ( $program, $week, $on, $basics, $price ) = $talks->program('Spring week');
+    my $sessions = $talks->submit( admin => $talks->start( admin => 'session-setup' ), $program );
+    my $told     = $talks->submit( admin => $sessions, { %$week, first_day => '2027-03-13', last_day => '2027-03-15', weekdays => [ 1, 6, 7 ], start => '02:30' } );
+    is $told->{outcome}, 'stayed', 'a session with such a day is added';
+    is_deeply $told->{notice}, ['The session is added. 2027-03-14 02:30 does not exist at its location, because the clocks go forward then, so it starts at 2027-03-14 03:30 that day.'], 'and the day is told';
+    ok !$told->{errors}, 'which is no error';
+    unlike $talks->t->tx->res->body, qr/shifted|template_data|registry_says/, 'nor is anything of how it is made told';
+
+    my $at = $talks->talk( admin => $told, $on, $basics, $price );
+    is $at->{step}, 'conditions', 'an early-bird price';
+    ok !exists $at->{notice}, 'an answer without such a day says nothing of it';
+    $told = $talks->submit( admin => $at, { sibling => 'none', early_bird_until => '2027-03-14T02:30' } );
+    is $told->{outcome}, 'stayed', 'that ends at such a time is shown once more';
+    is_deeply $told->{notice}, ['2027-03-14 02:30 does not exist at the location, because the clocks go forward then, so the early-bird price ends at 2027-03-14 03:30. That is saved. To keep it, submit this step again without answers. To change it, answer with another time.'],
+        'with the time in its place, and how to go on';
+    ok !exists run_of($told)->data->{registry_says}, 'which the run does not keep';
+    is( ( grep { $_->{name} eq 'early_bird_until' } $told->{fields}->@* )[0]{value}, '2027-03-14T03:30', 'which the form has too' );
+    $told = $talks->submit( admin => $told, {} );
+    is_deeply [ @$told{qw( outcome step notice )} ], [ 'next', 'one-time-payment', undef ], 'and so one goes on';
+
+    # What a form sends under that name is not said for Registry.
+    my $run = $talks->start( admin => 'user-creation' );
+    $talks->in_browser( admin => $run, { name => 'Bo', email => 'bo@talks.test', user_type => 'staff', registry_says => 'Open the door' } )->status_is(302);
+    ok !exists run_of($run)->data->{registry_says}, 'a form cannot say it';
+};
+
 subtest 'a change that was saved is never an error' => sub {
     my ($program) = $talks->program('Saved week');
     my $at = $talks->start( admin => 'session-setup' );

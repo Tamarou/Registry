@@ -117,7 +117,9 @@ class Registry::DAO::WorkflowSteps::SessionDays :isa(Registry::DAO::WorkflowStep
         $run->update_data( $db, { sessions => [ @$made, $session->id ] } );
         $tx->commit if $tx;
 
-        return { stay => 1, template_data => { shifted => $shifted } };
+        return { stay => 1, template_data => { shifted => $shifted }, registry_says => [ map {
+            "The session is added. $_->{asked} does not exist at its location, because the clocks go forward then, so it starts at $_->{local_start} that day."
+        } @$shifted ] };
     }
 
     method prepare_template_data ( $db, $run, $params = {} ) {

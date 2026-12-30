@@ -136,6 +136,7 @@ sub register ( $class, $server ) {
             . 'Each call starts another run, which counts as a use of it in the tenant\'s plan. If you got no answer, ask run_status first: the run may have started. '
             . 'submit_step answers it, and its answer is like this one, with these outcomes besides: next (the answers were taken, and this is the next step), '
             . 'stayed (they were taken, and the same step asks again, as for one more session) and refused (errors says why, and the values are those that are stored). '
+            . 'notice is what came out otherwise than it was answered, such as a time that the clocks skip: tell the person. '
             . 'goes_on is the task to go on with that a finished one was started from. '
             . $OF_A_RUN,
         input_schema => {
@@ -502,6 +503,8 @@ sub _came_of ($result) {
         my @why = map {"$_"} $next->{errors}->@*;
         $told{errors} = [ ( grep {/Your answers were saved/} @why ) ? () : 'The answers were saved. The next step says:', @why ];
     }
+    my @says = $result->says;
+    $told{notice} = \@says if @says;
     $told{errors} = ['The person has to go on with this step in Registry: open the link.'] if $kind eq 'redirected';
     return %told;
 }
@@ -572,6 +575,7 @@ sub _place ( $c, $run, $step ) {
 #   errors        what is wrong, a list of texts
 #   refusal       what the step says is wrong, a list of texts, which its page shows too
 #   field_errors  the same for the fields that it is known of, a text by the name of each
+#   notice        what Registry says about answers that were taken, a list of texts
 #   died          what to say when the page cannot be written. Without it the sentence has the link
 #   is_waited_on  that this is the run which waited for another, whose answer has it as goes_on
 sub _stands ( $c, $run, %opt ) {
@@ -622,6 +626,7 @@ sub _stands ( $c, $run, %opt ) {
             push @errors, $died unless grep { $_ eq $died } @errors;
         }
     }
+    $answer{notice}       = $opt{notice}       if $opt{notice};
     $answer{errors}       = \@errors             if @errors;
     $answer{field_errors} = $opt{field_errors} if keys( ( $opt{field_errors} // {} )->%* );
     if ( $is_finished && !$opt{is_waited_on} && ( my $goes_on = _goes_on( $c, $run ) ) ) { $answer{goes_on} = $goes_on }

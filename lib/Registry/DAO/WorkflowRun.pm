@@ -210,7 +210,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
     # the workflow state. An agreement (terms_accepted) counts for the step it was sent to and no other.
     my @TRANSIENT_KEYS = qw(
         next_step errors field_errors data template_data _validation_errors stay redirect
-        retry retry_count retry_delay retry_exceeded should_retry step_outcome terms_accepted
+        retry retry_count retry_delay retry_exceeded should_retry step_outcome terms_accepted registry_says
     );
 
     # How $step says that it ended, refused or stayed, or undef when what it gave says neither: with step_outcome, or
@@ -403,6 +403,9 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
                 if ($step_result->{template_data} || $step_result->{data});
             $stay_result{errors} = $step_result->{errors}
                 if $step_result->{errors};
+            # Sentences of Registry's own about what the page shows from template_data, for a caller that has no page.
+            $stay_result{registry_says} = $step_result->{registry_says}
+                if $step_result->{registry_says};
             # Whoever called sees to it: the driver's attempt fails, the controller queues a driver.
             $stay_result{retry} = $step_result->{retry}
                 if $step_result->{retry};
