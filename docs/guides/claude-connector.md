@@ -86,11 +86,22 @@ name and goes through its steps, one at a time.
 
 - Claude asks you what each step needs. Before it sends your answers, it should
   show them to you and wait for your yes. If it does not ask, tell it to.
-- What you do not mention stays as it is.
+- What you do not mention keeps the value it has, or takes Registry's default.
 - When Registry refuses an answer, Claude tells you why, and you can answer
   again.
+- An answer that was taken cannot be changed from the conversation. To change
+  one, ask Claude to start the task again and leave the old one unfinished.
 - Before a price is published, Claude should tell you the price, what is sold
   and the refund rule. A price that is published cannot be changed.
+
+Two things you must do yourself, in Registry:
+
+- **Publish a program.** Claude sets it up and publishes its prices, but families
+  see nothing of it until you publish the program: on your dashboard, under
+  **Program Overview**, choose **All**, then **Publish** at that program. To take
+  payments you must also have set up Stripe under **Payments**.
+- **Finish a location.** Claude goes as far as its contact person. Nothing is
+  saved until you press the button on that page.
 
 Each start counts as one use of the task in your plan, as it does when you press
 the button in Registry.
@@ -98,9 +109,11 @@ the button in Registry.
 Some steps are closed to Claude: those that take money, give somebody access or
 accept terms, and those that show families. Claude then tells you why and gives
 you a link. Open it, signed in as yourself, fill in the page and press its
-button. The earlier answers are kept in the task, but what that page does, such as
-saving a location, is not done until you press the button on it. When you are
-done, tell Claude, and it goes on from there.
+button. The earlier answers are kept in the task, but what that page does, such
+as saving a location, is not done before that. When you are done, tell Claude,
+and it goes on from there.
+
+A page that is too long for Claude to see whole is left to you in the same way.
 
 You can go on in the browser at any other step too: ask Claude for the link. Use
 one of the two at a time. If you went on in the browser, Claude sees that its
@@ -154,6 +167,8 @@ number.
    apps**.
 2. Choose **Disconnect** beside the app. If Claude is listed more than once,
    disconnect each.
+
+The list of what the app did as you stays on that page.
 
 Claude can read and change nothing more from that moment. What it has read stays in your
 conversations until you delete them in claude.ai. You can remove the connector
