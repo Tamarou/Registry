@@ -47,7 +47,9 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
     sub another_place ( $class, $db, $run ) {
         my $id = $run->data->{change_entitlement_id};
         my $entitlement = defined $id && !ref $id && Registry::DAO::Entitlement->find( $db, { id => $id } );
-        return $entitlement ? $class->choose_again( $db, $run, $entitlement ) : { stay => 1, errors => ['Choose a booking to change'] };
+        return { stay => 1, errors => ['Choose a booking to change'] } unless $entitlement;
+        if ( my $refusal = $class->stranger( $entitlement, $run->data->{user} ) ) { return { stay => 1, errors => [$refusal] } }
+        return $class->choose_again( $db, $run, $entitlement );
     }
 
     # Its targets as choose-destination's page lists them.

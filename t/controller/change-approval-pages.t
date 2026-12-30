@@ -205,6 +205,30 @@ subtest 'the pages before it lead back to the choice too' => sub {
     $c->post_ok( "/entitlement-change/$id/hold-target" => form => { choose_again => 1 } )->status_is(302)->header_like( Location => qr{/complete-change\z}, 'an old page sends one to where the run is' );
     is Registry::DAO::WorkflowRun->find( $db, { id => $id } )->data->{change_hold}{target_occurrence_id}, $second->id, '... with the place held';
 
+    # Somebody else, who has the address of the run.
+    ( $c, $held ) = begun( 'a run that a stranger knows', $first_sold, ( place("Fifth $made") )[1] );
+    sent_ok( $c, { target_occurrence_id => $c->tx->res->dom->at('input[name=target_occurrence_id]')->attr('value') }, 'decide' );
+    $id = id_of($c);
+    my sub of_run () { return [ $db->query( 'SELECT latest_step_id::text, data::text FROM workflow_runs WHERE id = ?', $id )->array->@* ] }    # a copy, for the next query fills the same row
+    for my $slug (qw( decide hold-target )) {
+        sent_ok( $c, {}, 'hold-target' ) if $slug eq 'hold-target';
+        my $before = of_run();
+        for my $who ( [ 'another parent' => member('parent') ], [ 'a visitor' => undef ] ) {
+            my ( $what, $user ) = @$who;
+            my $s = $user ? client($user) : Test::Registry::Mojo->new('Registry');
+            $s->get_ok('/');
+            $s->post_ok( "/entitlement-change/$id/$slug" => form => { choose_again => 1 } );
+            isnt $s->tx->res->code, 200, "$what gets no page from $slug";
+            unlike $s->tx->res->headers->location // '', qr/choose-destination/, '... nor the choice';
+            is_deeply of_run(), $before, '... and the run is as it was';
+        }
+        # A step asks for itself as well, as the ones around it do, whoever let the request in.
+        my $theirs = Registry::DAO::WorkflowRun->find( $db, { id => $id } );
+        $theirs->data->{user} = { id => member('parent')->id, role => 'parent' };
+        is_deeply $theirs->process( $db, $theirs->next_step($db), { choose_again => 1 } )->{errors}, ['That booking is not yours to change'], "$slug itself refuses a stranger";
+        is_deeply of_run(), $before, '... and changes nothing';
+    }
+
     # The same when the run goes on while that is being answered: this one was read before.
     ( $c, $held ) = begun( 'two answers at once', ( place("Third $made") )[1], ( my ( $fourth, $fourth_sold ) = place("Fourth $made") )[1] );
     sent_ok( $c, { target_occurrence_id => $fourth->id }, 'decide' );
