@@ -40,9 +40,9 @@ authenticate_as( $t, $admin );
 my $ADMIN_HOME = '/platform-dashboard';
 
 # Walk the workflow the way the browser does: start it, fill the info step,
-# confirm on the last step, which redirects to $lands_on (a pattern). Returns
+# confirm on the last step, which leads home, or shows its page again with $refusal. Returns
 # nothing; the caller reads the account back out of the database.
-my sub create_user_through_workflow ( $form, $t = $t, $lands_on = qr{\A\Q$ADMIN_HOME\E\z} ) {
+my sub create_user_through_workflow ( $form, $t = $t, $refusal = undef ) {
     my $url =
       $t->get_ok('/user-creation')->status_is(200)->tx->res->dom->at('form[action]')
       ->{action};
@@ -56,7 +56,9 @@ my sub create_user_through_workflow ( $form, $t = $t, $lands_on = qr{\A\Q$ADMIN_
 
     $url = $t->get_ok($url)->status_is(200)->tx->res->dom->at('form[action]')->{action};
 
-    $t->post_ok( $url => form => {} )->status_is(302)->header_like( Location => $lands_on );
+    $t->post_ok( $url => form => {} );
+    return $t->status_is(200)->text_is( '[role="alert"] li' => $refusal ) if defined $refusal;
+    $t->status_is(302)->header_is( Location => $ADMIN_HOME );
 }
 
 subtest 'admin navigation links to user creation' => sub {
@@ -147,7 +149,7 @@ subtest 'a staff member cannot create an administrator' => sub {
             user_type => 'admin',
         },
         $st,
-        qr{/user-creation/[^/]+/complete\z},    # refused, so the run redirects back instead of creating
+        'Only an administrator can create an administrator account.',
     );
 
     my ($user) = $dao->find( User => { username => 'mallory.escalated' } );
@@ -192,7 +194,7 @@ subtest 'a forged caller identity does not satisfy the gate' => sub {
             user_id           => $staffer->id,
         },
         $st,
-        qr{/user-creation/[^/]+/complete\z},
+        'Only an administrator can create an administrator account.',
     );
 
     my ($user) = $dao->find( User => { username => 'mallory.forged' } );

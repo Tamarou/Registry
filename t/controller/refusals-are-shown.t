@@ -157,7 +157,7 @@ sub keeps ( $address, $form, $what ) {
 }
 
 subtest 'what was typed stays in a form that is refused' => sub {
-    my $typed      = qq{"><b class="typed">Clay</b> & 'co'};
+    my $typed      = qq{"></textarea><b class="typed">Clay</b> & 'co'};
     my %curriculum = ( name => 'Clay', description => 'We build.' );
     my @program    = ( 'program-creation', { program_type_slug => 'summer-camp' } );
     keeps( at_step(@program), { name => $typed, description => '', learning_objectives => $typed, materials_needed => '0', skills_developed => $typed }, 'the curriculum' );
