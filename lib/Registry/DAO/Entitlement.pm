@@ -881,10 +881,10 @@ their failures. It keeps its units and stays in effect while past due.
     }
 
     # Grants the make-up credit an absence earns under use policy $use: a $0
-    # entitlement to the current version of its offer, under that version's
+    # entitlement to the newest published version of its offer, on sale or not, under that version's
     # one-time plan, held and paid for as this one is, in effect from now for
     # credit_days, with no payment and no units. Its id, or undef when
-    # max_per_term credits already exist, or the offer has no current version
+    # max_per_term credits already exist, or the offer has no published version
     # or one-time plan (the admins are told). Call under this entitlement's lock.
     method _earn_makeup ( $db, $use ) {
         my $count = $db->select( 'entitlement_uses', 'count(credit_entitlement_id)', { entitlement_id => $id } )->array->[0];
@@ -893,11 +893,11 @@ their failures. It keeps its units and stays in effect while past due.
         require Registry::DAO::Offer;
         require Registry::DAO::Notification;
         my $offer   = Registry::DAO::Offer->find( $db, { id => $use->{offer_id} } );
-        my $version = $offer && $offer->current_version($db);
+        my $version = $offer && $offer->newest_published($db);
         my ($plan)  = $version ? grep { $_->{kind} eq 'one_time' } $version->payment_plans($db)->@* : ();
         unless ($plan) {
             __PACKAGE__->_tell_once( $db, $id, undef, 'makeup_unavailable', 'A make-up credit could not be made',
-                'An absence should have earned a make-up credit, but its offer has no current version with a one-time plan.' );
+                'An absence should have earned a make-up credit, but its offer has no published version with a one-time plan.' );
             return undef;
         }
         my ( $starts, $ends ) = $db->query( 'SELECT now(), now() + make_interval(days => ?)', $use->{credit_days} )->array->@*;

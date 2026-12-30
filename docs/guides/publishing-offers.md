@@ -184,7 +184,7 @@ Publish can also refuse with:
 
 | Message | Cause | What to do |
 |---|---|---|
-| "A newer version of this offer was published since this run began; start again" | Someone published a version of the same offer after this run read its current one | Start a new run |
+| "This offer changed since this run began; start again" | After this run chose the offer, someone published a version of it, took it off sale or removed it | Start a new run |
 | "Publishing this would leave signup with no platform offer to tenants, so nothing was saved" | The [platform-offer guard](#the-platform-offer-guard) refused it | Keep the version on "payment processing" with a percentage-of-sales plan |
 | "The offer could not be published, and nothing was saved. Please try again." | Any other failure | See the server log for the cause |
 

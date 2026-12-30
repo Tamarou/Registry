@@ -1,0 +1,655 @@
+#!/usr/bin/env perl
+# ABOUTME: An offer is taken off sale, put back by a new version, and removed when nobody ever held it or can still come to.
+# ABOUTME: Whoever holds or has begun to buy it keeps it; an old run never puts it back; two people at once end in one order or the other.
+BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
+
+use 5.42.0;
+use warnings;
+use lib qw(lib t/lib);
+use Mojo::Promise;
+use POSIX ();
+use Test::More;
+use Test::Registry::Async qw( settle );
+use Test::Registry::Change qw( paid_for );
+use Test::Registry::DB;
+use Test::Registry::Fixtures;
+use Test::Registry::Fork qw( forget_inherited_handles reap );
+use Test::Registry::Helpers qw( days_from_now import_all_workflows own_run_right publish_offer );
+use Test::Registry::Offers qw( offer_terms );
+use Test::Registry::PricingProbe qw( give_tenant_terms );
+use Test::Registry::Sessions qw( make_session session_offer cart_at_hold held_cart makeup_use );
+
+use Registry::DAO;
+use Registry::DAO::Entitlement;
+use Registry::DAO::FamilyMember;
+use Registry::DAO::Offer;
+use Registry::DAO::OfferVersion;
+use Registry::DAO::Payment;
+use Registry::DAO::ProgramCatalog;
+use Registry::DAO::Project;
+use Registry::DAO::Resource;
+use Registry::DAO::Tenant;
+use Registry::DAO::User;
+use Registry::DAO::WaitlistEntry;
+use Registry::DAO::Workflow;
+use Registry::DAO::WorkflowRun;
+use Registry::PriceOps::Hold;
+use Registry::PriceOps::PlatformTerms qw( platform_offers_to_tenants $SOLO_OFFER_ID );
+use Registry::Service::Stripe;
+use Registry::Terms;
+use Registry::Utility::WorkflowProcessor;
+
+local $ENV{STRIPE_SECRET_KEY} = 'sk_test_placeholder_offer_withdrawal';    # a priced payment is refused without one
+
+# What Stripe answers about a refund. Nothing else is asked of it here.
+my $db;
+{
+    no warnings 'redefine';
+    *Registry::Service::Stripe::create_refund_async = sub ( $s, $p ) {
+        state $n = 0;
+        return Mojo::Promise->resolve( { id => 're_ow_' . ++$n, object => 'refund', amount => $p->{amount}, status => 'succeeded' } );
+    };
+    *Registry::Service::Stripe::retrieve_payment_intent_async = sub ( $s, $id, $p = {} ) {
+        my ($cents) = $db->query( 'SELECT amount_cents FROM payments WHERE stripe_payment_intent_id = ?', $id )->array->@*;
+        return Mojo::Promise->resolve( { id => $id, object => 'payment_intent', latest_charge => { id => "ch_$id", object => 'charge', amount => $cents, amount_refunded => 0 } } );
+    };
+}
+
+my $test_db = Test::Registry::DB->new;
+my $dao     = $test_db->db;
+my $rdb     = $dao->db;
+import_all_workflows($dao);
+
+# A tenant that can charge, with an admin.
+my $SLUG  = 'selling';
+my $admin = Registry::DAO::User->create( $rdb, { username => 'ow_admin', name => 'Admin', email => 'admin@selling.test', user_type => 'admin' } );
+Registry::DAO::Tenant->provision( $rdb, { name => 'Selling', slug => $SLUG, users => [$admin],
+    stripe_connect_account_id => 'acct_ow', stripe_charges_enabled => 1, stripe_details_submitted => 1 } );
+give_tenant_terms( $rdb, $SLUG, { rate => '0.025' } );
+my $tdao = Registry::DAO->new( url => $test_db->uri, schema => $SLUG );
+$db      = $tdao->db;
+import_all_workflows($tdao);
+
+my $made = 0;
+sub person () { return Registry::DAO::User->create( $db, { username => 'ow_' . ++$made, name => "Person $made", email => "p$made\@selling.test", user_type => 'parent' } ) }
+sub child ($parent) { return Registry::DAO::FamilyMember->create( $db, { family_id => $parent->id, child_name => 'Child ' . ++$made, birth_date => '2017-01-01' } ) }
+
+sub offer_of ( $version, $in = $db ) { return Registry::DAO::Offer->find( $in, { id => $version->offer_id } ) }
+sub reread ($thing) { return ( ref $thing )->find( $db, { id => $thing->id } ) }
+
+# What $do refuses with, or '' when it did what it was asked.
+sub refusal ($do) {
+    return '' if eval { $do->(); 1 };
+    my $why = $@;
+    die $why unless ref $why && $why isa Registry::DAO::Offer::Refused;
+    return $why->message;
+}
+sub off_sale ( $offer, $in = $db ) { return refusal( sub { $offer->take_off_sale($in) } ) }
+sub removed  ( $offer, $in = $db ) { return refusal( sub { $offer->remove($in) } ) }
+
+my %SAYS = (
+    solo    => 'Every new tenant accepts this offer, so it stays on sale.',
+    own     => q{This offer is Registry's own bookkeeping and is not for sale.},
+    last    => 'Signup needs an offer to tenants. Publish another one first.',
+    on_sale => 'Take it off sale first.',
+    held    => 'Somebody holds or held this offer, and their record points at its terms. It stays, off sale.',
+    paying  => 'Somebody began to pay this price and may still finish. The offer stays, off sale, until that is settled.',
+    changed => 'This offer changed since this run began; start again',
+);
+sub placed_until ($when) { return "Somebody has a place held at this price until $when. You can remove the offer after that, if they have not bought it." }
+
+# A session next month and the price of a place in it. $terms{session} are the session's own.
+sub sold (%terms) {
+    my $session = make_session( $db, days => [ map { days_from_now($_) } 30 .. 32 ], ( delete $terms{session} // {} )->%* );
+    return ( $session, session_offer( $db, $session, price_cents => 5000, %terms ) );
+}
+
+# $payer's cart, each line [ session, version ] for a child of its own: the run and its payment step, with the seats held.
+sub cart ( $payer, @lines ) { return held_cart( $tdao, $payer->id, map { [ child($payer)->id, $_->[0]->id, $_->[1]->id, 'pay' ] } @lines ) }
+
+sub step ( $run, $slug ) { return $run->workflow($db)->get_step( $db, { slug => $slug } ) }
+
+# The payment of $run, with its intent, as when the card form is open.
+sub card_form ( $run, $pay ) {
+    my $owed = $pay->owed_payment( $db, $run );
+    die "payment refused: $owed->{errors}[0]\n" if $owed->{errors};
+    $owed->{payment}->_record_intent( $db, { id => 'pi_ow_' . $owed->{payment}->id, client_secret => 'x_secret' } );
+    return reread( $owed->{payment} );
+}
+sub holds_end ( $run, $when = q{clock_timestamp() - interval '1 second'} ) {
+    $db->query( "UPDATE holds SET expires_at = $when WHERE workflow_run_id = ?", $run->id );
+    return;
+}
+# Stripe says that $payment is paid, and $slug makes of it what it can.
+sub paid ( $run, $payment, $slug ) {
+    reread($payment)->mark_completed( $db, $payment->stripe_payment_intent_id );
+    return finished( $run, $slug );
+}
+sub finished ( $run, $slug ) { return settle( reread($run)->process( $db, step( $run, $slug ), {} ) ) }
+
+# A class with an occurrence next week, and the price of a seat in it.
+sub class_sold () {
+    my $session = make_session( $db, days => [ days_from_now(40) ] );    # for its location and teacher
+    my ( $location, $teacher ) = $db->query( 'SELECT location_id, teacher_id FROM events WHERE session_resource_id = ?', $session->id )->array->@*;
+    my $class = Registry::DAO::Project->create( $db, { name => 'Class ' . ++$made, seats_per_occurrence => 1, metadata => { location_id => $location } } );
+    my $event = $db->query( q{INSERT INTO events (project_id, location_id, teacher_id, time, duration, capacity, status)
+        VALUES (?, ?, ?, now() + interval '7 days', 90, 1, 'published') RETURNING id}, $class->id, $location, $teacher )->array->[0];
+    my $version = Registry::DAO::Offer->create( $db, { name => "Class price $made" } )
+        ->draft( $db, offer_terms( undef, class_project_id => $class->id ) )->publish($db);
+    return ( Registry::DAO::Resource->for_occurrence( $db, $event ), $version );
+}
+
+# A run that holds a seat of $occurrence at $version, and its payment step.
+sub booking ( $occurrence, $version ) {
+    my $who = person();
+    my $run = Registry::WorkflowProcessor->new( dao => $tdao )->new_run( $tdao->find( Workflow => { slug => 'in-studio-booking' } ),
+        { user => { id => $who->id, name => $who->name }, user_id => $who->id, __tenant_slug => $SLUG } );
+    for ( [ occurrence => { occurrence_id => $occurrence->id } ],
+        [ offer => { offer_version_id => $version->id, count => 1, agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION } ],
+        [ account => { action => 'continue_logged_in' } ], [ hold => {} ] ) {
+        my $said = $run->process( $db, step( $run, $_->[0] ), $_->[1] );
+        die "$_->[0] refused: $said->{errors}[0]\n" if ref $said eq 'HASH' && $said->{errors};
+    }
+    return ( reread($run), step( $run, 'payment' ) );
+}
+
+my $change = Registry::DAO::Workflow->create( $db, { slug => 'change-for-test', name => 'Change for test', description => 'x' } );
+own_run_right( $db, $change );
+$change->add_step( $db, { slug => $_->[0], class => "Registry::DAO::WorkflowSteps::$_->[1]" } ) for
+    [ 'choose-target' => 'ChooseChangeTarget' ], [ 'choose-destination' => 'ChooseChangeDestination' ], [ decide => 'DecideChange' ],
+    [ 'hold-target' => 'HoldChangeTarget' ], [ pay => 'PayChangeDifference' ], [ complete => 'CompleteChange' ];
+
+# A run that holds a place in $to at $price for a booking of another offer: the run, its payment step, and the booking.
+sub changing ( $to, $price ) {
+    my ( $from, $old ) = sold( price_cents => 3000, policies => { refund => { kind => 'none' },
+        change => { kind => 'window', window_hours => 48, fee_cents => 1000, targets => { offer_ids => [ $price->offer_id ] }, price_difference => 'charge_and_refund' } } );
+    my $who  = person();
+    my $held = Registry::DAO::Entitlement->grant( $db, { holder_user_id => $who->id, offer_version_id => $old->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', resource_id => $from->id, units => 1, paid_for( $db, $SLUG, $who->id, 3000 ) } );
+    my $run = $change->new_run($db);
+    $run->update_data( $db, { user_id => $who->id, user => { id => $who->id }, __tenant_slug => $SLUG } );
+    for ( [ 'choose-target' => { entitlement_id => $held->id } ], [ 'choose-destination' => { target_occurrence_id => $to->id } ], [ decide => {} ], [ 'hold-target' => {} ] ) {
+        my $said = $run->process( $db, step( $run, $_->[0] ), $_->[1] );
+        die "$_->[0] refused: $said->{errors}[0]\n" if $said->{errors};
+    }
+    return ( reread($run), step( $run, 'pay' ), $held );
+}
+
+# Where the live holds of $run end, as the page says it for the zone $zone.
+sub end_in ( $run, $zone ) {
+    return $db->query( q{SELECT to_char(max(expires_at) AT TIME ZONE $1, 'Mon DD HH12:MI AM') || ' (' || $1 || ')' FROM holds WHERE workflow_run_id = $2}, $zone, $run->id )->array->[0];
+}
+
+subtest 'an offer that may not be taken off sale or removed says why' => sub {
+    my $solo = Registry::DAO::Offer->find( $rdb, { id => $SOLO_OFFER_ID } );
+    $rdb->query( q{UPDATE registry.offers SET name = 'By another name' WHERE id = ?}, $SOLO_OFFER_ID );
+    is off_sale( $solo, $rdb ), $SAYS{solo}, 'Solo, by whatever name, stays on sale';
+    is removed( $solo, $rdb ),  $SAYS{solo}, '... and is not removed';
+    is $solo->state($rdb), 'on_sale', '... and is on sale';
+    $rdb->query( 'UPDATE registry.offers SET name = ? WHERE id = ?', $solo->name, $SOLO_OFFER_ID );
+
+    # One of the platform's to itself, and one of a tenant.
+    for ( [ $rdb, Registry::DAO::Offer->find( $rdb, { id => '00000000-0000-0000-0002-000000000002' } ), q{the platform's own} ],
+        [ $db, Registry::DAO::Offer->find( $db, { name => $change->name . ', internal use' } ), q{a tenant's own} ] ) {
+        my ( $in, $own, $what ) = @$_;
+        is off_sale( $own, $in ), $SAYS{own}, "$what offer to itself: not taken off sale";
+        is removed( $own, $in ),  $SAYS{own}, '... nor removed';
+        ok !( grep { $_->id eq $own->id } Registry::DAO::Offer->for_admin($in)->@* ), '... nor in the list';
+    }
+
+    # The guard for the last offer to tenants, in a database of its own: Solo is out of the way there.
+    subtest 'the last offer to tenants' => sub {
+        my $other = Test::Registry::DB->new;
+        my $odb   = $other->db->db;
+        my $terms = offer_terms( '00000000-0000-0000-0001-000000000001', price_cents => 0, payment_plans => [ { id => 'share', kind => 'percentage_of_sales', fraction => '0.03' } ] );
+        my ( $first, $second ) = map { offer_of( Registry::DAO::Offer->create( $odb, { name => $_ } )->draft( $odb, $terms )->publish($odb), $odb ) } qw( First Second );
+        $odb->query( 'UPDATE registry.offer_versions SET superseded_at = now() WHERE offer_id = ? AND superseded_at IS NULL AND published_at IS NOT NULL', $SOLO_OFFER_ID );
+        is off_sale( $first, $odb ),  '', 'one of two is taken off sale';
+        is off_sale( $second, $odb ), $SAYS{last}, 'the last one is not';
+        is $second->state($odb), 'on_sale', '... and is on sale';
+
+        my $tx = $odb->begin;
+        my $third = Registry::DAO::Offer->create( $odb, { name => 'Third' } );
+        is off_sale( $second, $odb ), $SAYS{last}, 'the same in a transaction of the caller';
+        $tx->commit;
+        ok( Registry::DAO::Offer->find( $odb, { id => $third->id } ), '... which goes on' );
+        is scalar platform_offers_to_tenants($odb)->@*, 1, 'signup has its offer';
+        $odb->disconnect;
+    };
+
+    my ( $session, $version ) = sold();
+    my $offer = offer_of($version);
+    is removed($offer), $SAYS{on_sale}, 'an offer on sale is not removed';
+    is_deeply [ $offer->state($db), $offer->holders($db) ], [ 'on_sale', { now => 0, ever => 0 } ], '... and stays as it was';
+    is off_sale($offer), '', 'it is taken off sale';
+    is $offer->state($db), 'off_sale', '... and is';
+    is $offer->newest_published($db)->id, $version->id, '... with the version published last';
+    is removed($offer), '', 'then it is removed';
+    ok defined reread($offer)->removed_at, '... and is';
+    my $when = reread($offer)->removed_at;
+    is_deeply [ off_sale($offer), removed($offer), reread($offer)->removed_at ], [ '', '', $when ], 'both take a removed offer as done';
+
+    ( $session, $version ) = sold();
+    $offer = offer_of($version);
+    my $held = Registry::DAO::Entitlement->grant( $db, { holder_user_id => person()->id, offer_version_id => $version->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', resource_id => $session->id, units => 1 } );
+    publish_again($version);
+    is off_sale($offer), '', 'one that is held is taken off sale';
+    is removed($offer), $SAYS{held}, '... and not removed, though the holder has an earlier version';
+    is_deeply $offer->holders($db), { now => 1, ever => 1 }, '... with one holder';
+    $held->end( $db, 'refunded', 're_x' );
+    is_deeply $offer->holders($db), { now => 0, ever => 1 }, 'whose booking has ended';
+    is removed($offer), $SAYS{held}, '... and still it is not removed';
+
+    my $draft = Registry::DAO::Offer->create( $db, { name => 'Aardvark' } );
+    is $draft->state($db), 'draft', 'one never published is a draft';
+    is $draft->newest_published($db), undef, '... with no version';
+    my @names = map { $_->name } Registry::DAO::Offer->for_admin($db)->@*;
+    is $names[0], 'Aardvark', 'the list has it';
+    is_deeply \@names, [ sort @names ], '... by name';
+    ok +( grep { $_->id eq $offer->id } Registry::DAO::Offer->for_admin($db)->@* ), '... and one off sale';
+    ok !( grep { defined $_->removed_at } Registry::DAO::Offer->for_admin($db)->@* ), '... and none that was removed';
+    is_deeply [ off_sale($draft), removed($draft) ], [ '', '' ], 'a draft is off sale as it is, and can be removed';
+};
+
+# A further version of $version's offer, on the same terms.
+sub publish_again ($version) {
+    return Registry::DAO::OfferVersion->draft( $db, $version->offer_id, {
+        ( map { $_ => $version->$_ } qw( resource_id class_project_id price_cents currency units_per_acceptance per_booking_cap policies conditions ) ),
+        payment_plans => $version->payment_plans($db),
+    } )->publish($db);
+}
+
+subtest 'whoever holds the offer keeps everything' => sub {
+    # The credit's own offer is taken off sale too.
+    my $use = makeup_use($db);
+    my ( $session, $version ) = sold( policies => { refund => { kind => 'full_until_cutoff', cutoff_hours => 48 }, use => $use } );
+    # An absence is marked for a day that has begun.
+    my $past    = make_session( $db, days => [qw( 2020-06-01 2020-06-02 )] );
+    my $old     = session_offer( $db, $past, policies => { refund => { kind => 'none' }, use => $use } );
+    my $parent  = person();
+    my ( $booked, $before ) = map { Registry::DAO::Entitlement->grant( $db, { holder_family_member_id => child($parent)->id, payer_user_id => $parent->id,
+        offer_version_id => $_->[1]->id, payment_plan_id => 'pay', starts_at => '2020-01-01T00:00:00Z', resource_id => $_->[0]->id, units => 1 } ) } [ $session, $version ], [ $past, $old ];
+    my @days    = map { $_->{id} } $past->session_days($db)->@*;
+    my $teacher = $db->query( 'SELECT teacher_id FROM events WHERE id = ?', $days[0] )->array->[0];
+    $before->mark_day( $db, $days[0], 'absent', $teacher );
+
+    my $all = sub { return [ $db->query( 'SELECT to_jsonb(e)::text FROM entitlements e WHERE id = ANY(?) ORDER BY 1', [ $booked->id, $before->id ] )->arrays->flatten->to_array,
+        map( { my $e = reread($_); ( $e->is_in_effect($db), $e->offer_version($db)->policies, $e->day_marks($db), $e->units( $db, $e->id eq $booked->id ? $session->id : $past->id ) ) } $booked, $before ) ] };
+    my $was    = $all->();
+    my $credit = Registry::DAO::Offer->find( $db, { id => $use->{offer_id} } );
+    my $sold   = $credit->newest_published($db);
+    is_deeply [ map { off_sale($_) } offer_of($version), offer_of($old), $credit ], [ '', '', '' ], 'the offers are taken off sale';
+    is_deeply $all->(), $was, 'each booking, its use and its policies are the same';
+
+    $before->mark_day( $db, $days[1], 'absent', $teacher );
+    my @credits = $before->makeup_credits($db)->@*;
+    is_deeply [ map { $_->offer_version_id } @credits ], [ ( $sold->id ) x 2 ], 'an absence after that earns the credit that was promised';
+
+    my $rows = sub { return $db->query( 'SELECT to_jsonb(v)::text FROM offer_versions v WHERE offer_id = ANY(?) ORDER BY 1', [ $version->offer_id, $old->offer_id, $credit->id ] )->arrays->flatten->to_array };
+    my $once = $rows->();
+    is_deeply [ map { off_sale($_) } offer_of($version), offer_of($old), $credit ], [ '', '', '' ], 'a second time';
+    is_deeply $rows->(), $once, '... changes nothing more';
+};
+
+subtest 'nobody new gets the price' => sub {
+    my ( $session, $version ) = sold();
+    my $payer = person();
+    my ( $pays, $pay ) = cart( $payer, [ $session, $version ] );
+    my ( $late, $hold ) = cart_at_hold( $tdao, $payer->id, [ child($payer)->id, $session->id, $version->id, 'pay' ] );
+    ok shown( $session->id ), 'the storefront has the session';
+
+    is off_sale( offer_of($version) ), '', 'the offer is taken off sale';
+    ok !shown( $session->id ), 'the storefront no longer has it';
+    is_deeply( ( $late->process( $db, $hold, {} ) )->{errors}, ['A price in your cart is no longer offered. Go back to your cart and choose again.'], 'a cart that is about to be held is refused' );
+    my $payment = card_form( $pays, $pay );
+    ok !paid( $pays, $payment, 'complete' )->{errors}, 'one that is being paid goes on';
+    is_deeply [ map { $_->offer_version_id } Registry::DAO::Entitlement->created_by_payment( $db, $payment->id ) ], [ $version->id ], '... and is booked at the price agreed to';
+
+    my $refused = eval { Registry::DAO::Entitlement->accept( $db, { offer_version_id => $version->id, payment_plan_id => 'pay', holder_user_id => person()->id } ); 0 } // $@;
+    isa_ok $refused, 'Registry::DAO::Entitlement::Refused', 'what an accept of it gives';
+    like "$refused", qr/is not on offer/, '... says so';
+};
+
+# Whether the storefront sells a place in session $id.
+sub shown ($id) {
+    return scalar grep { $_->{resource_id} eq $id } map { $_->{sessions}->@* } Registry::DAO::ProgramCatalog->on_sale($db)->for_public->{programs}->@*;
+}
+
+my $NY = 'America/New_York';    # where make_session's places are
+
+subtest 'a place that is held stops the removal and says until when' => sub {
+    my ( $occurrence, $seat ) = class_sold();
+    my ($books) = booking( $occurrence, $seat );
+
+    my ( $session, $place ) = sold();
+    my ($cart) = cart( person(), [ $session, $place ] );
+
+    my ( $to, $price ) = sold( price_cents => 4000 );
+    my ($changes) = changing( $to, $price );
+
+    # One place, which somebody holds at another price and gives back to the queue.
+    my ( $full, $other ) = sold( session => { capacity => 1, waitlist => { kind => 'queue', offer_hold_hours => 48 } } );
+    my $queued = session_offer( $db, $full, price_cents => 4500 );
+    my $taken  = Registry::DAO::Entitlement->grant( $db, { holder_user_id => person()->id, offer_version_id => $other->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', resource_id => $full->id, units => 1 } );
+    my $parent = person();
+    Registry::DAO::WaitlistEntry->join_and_tell( $db, { resource_id => $full->id, family_member_id => child($parent)->id, payer_user_id => $parent->id } );
+    is off_sale( offer_of($other) ), '', 'the other price is off sale';
+    $taken->end( $db, 'refunded', 're_queue' );
+    my $offered = Registry::DAO::WorkflowRun->find( $db, { id => Registry::DAO::WaitlistEntry->offer_next( $db, $full->id )->workflow_run_id } );
+
+    for ( [ 'a booking', $seat, $books ], [ 'a cart', $place, $cart ], [ 'a change of booking', $price, $changes ], [ 'a waitlist place', $queued, $offered ] ) {
+        my ( $what, $version, $run ) = @$_;
+        my $offer = offer_of($version);
+        is off_sale($offer), '', "$what: the offer is taken off sale";
+        is removed($offer), placed_until( end_in( $run, $NY ) ), '... and not removed while the place is held';
+        is reread($offer)->removed_at, undef, '... so it is there';
+        holds_end($run);
+        is removed($offer), '', '... but it is once that has ended';
+    }
+
+    ( $session, my $version ) = sold();
+    my @runs = map { ( cart( person(), [ $session, $version ] ) )[0] } 1 .. 3;
+    holds_end( $runs[$_], ( q{clock_timestamp() + interval '1 hour'}, q{clock_timestamp() + interval '3 days'}, q{clock_timestamp() + interval '2 hours'} )[$_] ) for 0 .. 2;
+    is off_sale( offer_of($version) ), '', 'an offer that three hold';
+    is removed( offer_of($version) ), placed_until( end_in( $runs[1], $NY ) ), 'the last end counts';
+    holds_end( $runs[1] );
+    is removed( offer_of($version) ), placed_until( end_in( $runs[2], $NY ) ), '... of those that still hold it';
+};
+
+subtest 'a payment that may still come stops the removal' => sub {
+    # Each gives ( the version bought, the run, its payment step, the step that completes it, the place ), a place of one seat.
+    my %buys = (
+        'a booking' => sub {
+            my ( $occurrence, $version ) = class_sold();
+            return ( $version, booking( $occurrence, $version ), 'complete', $occurrence );
+        },
+        'a line of a cart' => sub {
+            my ( $session, $version ) = sold( session => { capacity => 1 } );
+            return ( $version, cart( person(), [ sold() ], [ $session, $version ] ), 'complete', $session );
+        },
+        'a change of booking' => sub {
+            my ( $to, $version ) = sold( price_cents => 4000, session => { capacity => 1 } );
+            my ( $run, $pay )    = changing( $to, $version );
+            return ( $version, $run, $pay, 'complete', $to );
+        },
+    );
+    for my $what ( sort keys %buys ) {
+        my ( $version, $run, $pay ) = $buys{$what}->();
+        my $offer = offer_of($version);
+        is off_sale($offer), '', "$what: the offer is taken off sale";
+        my $payment = card_form( $run, $pay );
+        is removed($offer), $SAYS{paying}, '... and while its place is held the payment is what is told';
+        holds_end($run);
+        is removed($offer), $SAYS{paying}, '... it is not removed after that, while the card form is open';
+        reread($payment)->record_decline( $db, 'Card declined' );
+        is removed($offer), $SAYS{paying}, '... nor after a card was declined on it';
+        reread($payment)->record_cancelled($db);
+        is removed($offer), '', '... but once the intent is cancelled';
+
+        # Stripe is being asked for the intent.
+        ( $version, $run, $pay ) = $buys{$what}->();
+        $offer = offer_of($version);
+        off_sale($offer);
+        $payment = $pay->owed_payment( $db, $run )->{payment};
+        holds_end($run);
+        my $mark = $payment->mark_starting($db);
+        is removed($offer), $SAYS{paying}, "$what: not removed while the card form is being made";
+        $payment->unmark_starting( $db, $mark );
+        is removed($offer), '', '... but when that came to nothing';
+
+        # Paid late, with the place still free.
+        ( $version, $run, $pay, my $complete ) = $buys{$what}->();
+        $offer = offer_of($version);
+        off_sale($offer);
+        $payment = card_form( $run, $pay );
+        holds_end($run);
+        reread($payment)->mark_completed( $db, $payment->stripe_payment_intent_id );
+        is removed($offer), $SAYS{paying}, "$what: paid late, and nothing made of it yet";
+        ok !finished( $run, $complete )->{errors}, '... then it is made';
+        is $offer->holders($db)->{now}, 1, '... so the offer has a holder';
+        is removed($offer), $SAYS{held}, '... and is not removed';
+
+        # Paid late, when the place cannot be had.
+        ( $version, $run, $pay, $complete, my $place ) = $buys{$what}->();
+        $offer = offer_of($version);
+        off_sale($offer);
+        $payment = card_form( $run, $pay );
+        holds_end($run);
+        $db->query( q{UPDATE events SET time = time - interval '90 days' WHERE $1 IN (session_resource_id, id) OR id = (SELECT event_id FROM resources WHERE id = $1)}, $place->id );
+        paid( $run, $payment, $complete );
+        is $offer->holders($db)->{ever}, 0, "$what: paid late, for a place that has begun, and nobody holds the offer";
+        like reread($payment)->status, qr/\A(?:partially_)?refunded\z/, '... because it is refunded';
+        # Decided, and Stripe has yet to do it.
+        $db->query( q{UPDATE payments SET status = 'completed' WHERE id = ?}, $payment->id );
+        is removed($offer), '', '... so the offer can be removed';
+    }
+
+    # Its place is full: the admins are told, and nobody makes the change after that.
+    my ( $version, $run, $pay, $complete, $place ) = $buys{'a change of booking'}->();
+    my $offer = offer_of($version);
+    off_sale($offer);
+    my $payment = card_form( $run, $pay );
+    holds_end($run);
+    Registry::PriceOps::Hold->place( $db, { resource_id => $place->id, units => 1, workflow_run_id => $change->new_run($db)->id, expires_at => \q{clock_timestamp() + interval '1 hour'} } );
+    paid( $run, $payment, $complete );
+    is reread($run)->data->{change_needs_admin}{reason}, 'the target occurrence is now full', 'a change that is paid when its place is full is not made';
+    is $offer->holders($db)->{ever}, 0, '... so nobody holds the offer';
+    is removed($offer), '', '... and it can be removed';
+};
+
+subtest 'the end of a hold is in the time of its place' => sub {
+    my $END = q{'2031-03-02 22:30:00+00'};
+    for my $case ( [ $NY, 'Mar 02 05:30 PM' ], [ 'Pacific/Auckland', 'Mar 03 11:30 AM' ] ) {
+        my ( $zone, $when ) = @$case;
+        my ( $session, $version ) = sold( session => { time_zone => $zone } );
+        my ($run) = cart( person(), [ $session, $version ] );
+        holds_end( $run, $END );
+        off_sale( offer_of($version) );
+        is removed( offer_of($version) ), placed_until("$when ($zone)"), "a session in $zone";
+    }
+    my ( $occurrence, $seat ) = class_sold();
+    my ($run) = booking( $occurrence, $seat );
+    holds_end( $run, $END );
+    off_sale( offer_of($seat) );
+    is removed( offer_of($seat) ), placed_until("Mar 02 05:30 PM ($NY)"), 'the occurrence of a class';
+
+    my $room    = Test::Registry::Fixtures::create_resource( $db, { name => 'Kiln', kind => 'finite', capacity => 2 } );
+    my $version = Registry::DAO::Offer->create( $db, { name => 'Kiln share' } )->draft( $db, offer_terms( $room->id ) )->publish($db);
+    my $holding = $tdao->find( Workflow => { slug => 'in-studio-booking' } )->new_run($db);
+    $holding->update_data( $db, { booking_offer_version_id => $version->id } );
+    Registry::PriceOps::Hold->place( $db, { resource_id => $room->id, units => 1, workflow_run_id => $holding->id, expires_at => \$END } );
+    off_sale( offer_of($version) );
+    is removed( offer_of($version) ), placed_until('Mar 02 10:30 PM (UTC)'), 'a resource without an event';
+};
+
+# What the admin answers at each step of offer-publishing for the resource $resource; %basics are the answers at offer-basics.
+sub answers ( $resource, $cents, %basics ) {
+    return ( 'offer-basics' => { resource_id => $resource->id, %basics }, 'offer-price' => { price_cents => $cents, currency => 'usd', units_per_acceptance => 1, per_booking_cap => 1 } );
+}
+
+# A run of offer-publishing with these %answers up to its last step, and that step.
+sub publishing (%answers) {
+    my %default  = ( resource_mode => 'existing', one_time => 'offered', percentage_of_sales => 'declined', refund => 'none', change => 'none', use => 'none', expiry => 'never' );
+    my $workflow = $tdao->find( Workflow => { slug => 'offer-publishing' } );
+    my $run      = Registry::WorkflowProcessor->new( dao => $tdao )->new_run( $workflow, { user => { id => $admin->id, name => $admin->name } } );
+    my $step     = $workflow->first_step($db);
+    for ( ; $step->slug ne 'publish' ; $step = $step->next_step($db) ) {
+        my $said = $run->process( $db, $step, { %default, ( $answers{ $step->slug } // {} )->%* } );
+        die sprintf "%s refused: %s\n", $step->slug, $said->{errors}[0] if $said->{errors};
+    }
+    return ( $run, $step );
+}
+
+# A resource, and the version of an offer for it that the admin published.
+sub published () {
+    my $resource = Test::Registry::Fixtures::create_resource( $db, { name => 'Seats ' . ++$made, kind => 'finite', capacity => 10 } );
+    return ( $resource, publish_offer( $dao, $SLUG, $admin, { answers( $resource, 2500, offer_name => "Offer $made" ) } ) );
+}
+
+# Publishing with $run is refused because the offer changed, and leaves everything as it was.
+sub refused_ok ( $run, $publish, $offer, $what ) {
+    my $all    = sub { return $db->query( 'SELECT to_jsonb(v)::text FROM offer_versions v WHERE offer_id = ? ORDER BY 1', $offer->id )->arrays->flatten->to_array };
+    my $before = $all->();
+    my $state  = $offer->state($db);
+    is_deeply $run->process( $db, $publish, { action => 'publish' } )->{errors}, [ $SAYS{changed} ], "$what is refused";
+    is_deeply $all->(), $before, '... with no version made or changed';
+    is $offer->state($db), $state, "... and the offer is $state as it was";
+    ok !defined reread($run)->data->{published_offer_version_id}, '... and the run has published nothing';
+    return;
+}
+
+# The offers that the page lists for $resource.
+sub listed ($resource) {
+    my $run = $tdao->find( Workflow => { slug => 'offer-publishing' } )->new_run($db);
+    $run->update_data( $db, { resource_choice => { resource_id => $resource->id } } );
+    return [ map { $_->id } step( $run, 'offer-basics' )->prepare_template_data( $db, $run )->{offers}->@* ];
+}
+
+subtest 'an offer comes back by a new version' => sub {
+    my ( $resource, $v1 ) = published();
+    my $offer = offer_of($v1);
+    my $only  = [ { kind => 'before', at => days_from_now(60) . 'T00:00:00Z' } ];
+    my $v2    = Registry::DAO::OfferVersion->draft( $db, $offer->id, { ( map { $_ => $v1->$_ } qw( resource_id price_cents units_per_acceptance per_booking_cap policies ) ),
+        conditions => $only, payment_plans => $v1->payment_plans($db) } )->publish($db);
+    is off_sale($offer), '', 'an offer with a condition is taken off sale';
+    is_deeply listed($resource), [ $offer->id ], 'the page lists it';
+
+    my ($run) = publishing( answers( $resource, 2500, offer_id => $offer->id ) );
+    is $run->data->{offer_basics}{based_on_state}, 'off_sale', 'the run notes that it was off sale';
+    is $run->data->{offer_basics}{based_on_version_id}, $v2->id, '... and begins from the version published last';
+    my $v3 = publish_offer( $dao, $SLUG, $admin, { answers( $resource, 3000, offer_id => $offer->id ) } );
+    is_deeply [ $v3->offer_id, $v3->version, $v3->price_cents ], [ $offer->id, 3, 3000 ], 'the new version is of the same offer, at the new price';
+    is_deeply $v3->conditions, $only, '... with its condition';
+    is_deeply [ reread($offer)->name, $offer->state($db) ], [ $offer->name, 'on_sale' ], 'the offer has its name and is on sale';
+
+    for ( [ allowances => { policies => { $v1->policies->%*, allowances => [ { resource => $resource->name, units => 5 } ] } } ],
+        [ meters => { policies => $v1->policies, meters => [ { meter_key => 'email_sends', unit_price_cents => 0 } ] } ] ) {
+        my ( $what, $more ) = @$_;
+        ( $resource, my $plain ) = published();
+        my $rich = Registry::DAO::OfferVersion->draft( $db, $plain->offer_id, { ( map { $_ => $plain->$_ } qw( price_cents units_per_acceptance per_booking_cap ) ),
+            resource_id => $resource->id, payment_plans => $plain->payment_plans($db), %$more, $what eq 'allowances' ? ( policies => { $plain->policies->%*, allowances => [ { resource => $resource->name, units => 5 } ] } ) : () } )->publish($db);
+        is off_sale( offer_of($rich) ), '', "one with $what is taken off sale";
+        my ( $again, $publish ) = publishing( answers( $resource, 2500, offer_id => $rich->offer_id ) );
+        like $again->process( $db, $publish, { action => 'publish' } )->{errors}[0], qr/carries allowances or meters/, '... and does not come back without them';
+        is offer_of($rich)->state($db), 'off_sale', '... so it is off sale';
+    }
+
+    ( $resource, my $gone ) = published();
+    off_sale( offer_of($gone) );
+    is removed( offer_of($gone) ), '', 'one is removed';
+    is_deeply listed($resource), [], '... and not in the list';
+    ok !eval { publishing( answers( $resource, 2500, offer_id => $gone->offer_id ) ); 1 }, '... and its id';
+    like $@, qr/\Aoffer-basics refused: Choose one of your published offers/, '... is refused';
+};
+
+subtest 'a run from before the offer was taken off sale does not put it back' => sub {
+    for my $is_older ( 0, 1 ) {
+        my ( $resource, $version ) = published();
+        my $offer = offer_of($version);
+        my ( $run, $publish ) = publishing( answers( $resource, 2500, offer_id => $offer->id ) );
+        is $run->data->{offer_basics}{based_on_state}, 'on_sale', 'a run chose the offer while it was on sale';
+        if ($is_older) {
+            my %basics = $run->data->{offer_basics}->%*;
+            delete $basics{based_on_state};
+            $run->update_data( $db, { offer_basics => \%basics } );
+        }
+        is off_sale($offer), '', 'then it was taken off sale';
+        refused_ok( $run, $publish, $offer, $is_older ? 'a run of an earlier release, which did not note that,' : 'the run' );
+        is $offer->state($db), 'off_sale', 'it is still off sale';
+    }
+
+    # While nothing has changed, a run of an earlier release publishes.
+    my ( $resource, $version ) = published();
+    my ( $run, $publish ) = publishing( answers( $resource, 2700, offer_id => $version->offer_id ) );
+    my %basics = $run->data->{offer_basics}->%*;
+    delete $basics{based_on_state};
+    $run->update_data( $db, { offer_basics => \%basics } );
+    ok !$run->process( $db, $publish, { action => 'publish' } )->{errors}, 'a run of an earlier release publishes when the offer is as it was';
+    is offer_of($version)->current_version($db)->price_cents, 2700, '... at its price';
+};
+
+subtest 'a run from before somebody else put it back is refused' => sub {
+    my ( $resource, $version ) = published();
+    my $offer = offer_of($version);
+    off_sale($offer);
+    my ( $run, $publish ) = publishing( answers( $resource, 2500, offer_id => $offer->id ) );
+    publish_offer( $dao, $SLUG, $admin, { answers( $resource, 2900, offer_id => $offer->id ) } );
+    refused_ok( $run, $publish, $offer, 'a run that chose it off sale, after another published it,' );
+
+    # And when that was taken off sale again, so that the state alone does not tell.
+    off_sale($offer);
+    refused_ok( $run, $publish, $offer, 'the same after it was taken off sale again' );
+};
+
+subtest 'a run whose offer was removed meanwhile is refused' => sub {
+    my ( $resource, $version ) = published();
+    my $offer = offer_of($version);
+    off_sale($offer);
+    my ( $run, $publish ) = publishing( answers( $resource, 2500, offer_id => $offer->id ) );
+    is removed($offer), '', 'a run chose the offer off sale, and it was removed';
+    refused_ok( $run, $publish, $offer, 'the run' );
+};
+
+subtest 'one accepts while another takes it off sale' => sub {
+    # Who goes first with an open transaction, or nobody: then both begin at once.
+    my %ended;
+    for my $first ( qw( accept take ), ('nobody') x 8 ) {
+        my $resource = Test::Registry::Fixtures::create_resource( $db, { name => 'Right ' . ++$made, kind => 'unbounded' } );
+        my $version  = Registry::DAO::Offer->create( $db, { name => "Share $made" } )->draft( $db, offer_terms( $resource->id, price_cents => 0,
+            payment_plans => [ { id => 'share', kind => 'percentage_of_sales', fraction => '0.1' } ] ) )->publish($db);
+        my $who = person();
+        my %do  = (
+            accept => sub ($on) {
+                return 0 if eval { Registry::DAO::Entitlement->accept( $on, { offer_version_id => $version->id, payment_plan_id => 'share', holder_user_id => $who->id } ); 1 };
+                return ref $@ && $@ isa Registry::DAO::Entitlement::Refused ? 1 : do { print STDERR "accept: $@"; 2 };
+            },
+            take => sub ($on) {
+                return 0 if eval { offer_of( $version, $on )->take_off_sale($on); 1 };
+                print STDERR "take off sale: $@";
+                return 2;
+            },
+        );
+        my $offer = offer_of($version);
+        pipe( my $told,  my $tell )  or die "pipe: $!";
+        my $second = $first eq 'accept' ? 'take' : 'accept';
+        my $mine   = $first eq 'nobody' ? 'take' : $first;
+        my $pid    = fork // die "fork: $!";
+        unless ($pid) {
+            forget_inherited_handles();
+            close $tell;
+            my $on = Registry::DAO->new( url => $test_db->uri, schema => $SLUG )->db;
+            readline $told;
+            POSIX::_exit( $do{$second}->($on) );
+        }
+        close $told;
+        my $on = Registry::DAO->new( url => $test_db->uri, schema => $SLUG )->db;
+        $on->query('SELECT 1');
+        my $tx  = $first eq 'nobody' ? undef : $on->begin;
+        my $did = $first eq 'nobody' ? undef : $do{$mine}->($on);
+        print {$tell} "go\n";
+        close $tell;
+        if ($tx) {
+            # The other one waits for this transaction.
+            my $end = time + 30;
+            my $waits;
+            until ( $waits = $db->query('SELECT count(*) FROM pg_locks WHERE NOT granted')->array->[0] or time > $end ) { select undef, undef, undef, 0.02 }
+            ok $waits, "$first first: the other waits";
+            $tx->commit;
+        }
+        else { $did = $do{$mine}->($on) }
+        reap($pid);
+        my %result = ( $mine => $did, $second => $? >> 8 );
+        is $result{take}, 0, 'the offer was taken off sale';
+        ok $result{accept} < 2, '... and the accept was made or refused' or diag "signal @{[ $? & 127 ]}";
+        is $offer->state($db), 'off_sale', '... and it is off sale';
+        is $offer->holders($db)->{now}, $result{accept} ? 0 : 1, '... with the holder whose accept was made, or none';
+        $ended{$first}{ $result{accept} }++;
+        $on->disconnect;
+    }
+    is_deeply [ @ended{qw( accept take )} ], [ { 0 => 1 }, { 1 => 1 } ], 'whoever is first wins';
+};
+
+$_->disconnect for $db, $rdb;
+done_testing;

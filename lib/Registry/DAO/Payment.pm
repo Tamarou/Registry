@@ -2946,14 +2946,24 @@ SQL
     # Whether Stripe is being asked for this payment's intent at this moment. A mark of over two minutes is of a request that died:
     # none takes so long.
     method is_starting ($db) {
-        return $db->query( q{SELECT 1 FROM payments WHERE id = ? AND stripe_payment_intent_id IS NULL
-            AND (metadata->'starting'->>'at')::float8 > extract(epoch FROM clock_timestamp()) - 120}, $id )->rows ? 1 : 0;
+        return $db->query( 'SELECT 1 FROM payments p WHERE p.id = ? AND ' . __PACKAGE__->_starting_sql('p'), $id )->rows ? 1 : 0;
+    }
+
+    sub _starting_sql ( $class, $p ) {
+        return "($p.stripe_payment_intent_id IS NULL AND ($p.metadata->'starting'->>'at')::float8 > extract(epoch FROM clock_timestamp()) - 120)";
     }
 
     # Whether this payment has an intent that is not known to be cancelled: it may be paid, now or later.
     method has_open_intent {
         return 0 unless defined $stripe_payment_intent_id;
         return ( ( $metadata // {} )->{cancelled_intent_id} // '' ) eq $stripe_payment_intent_id ? 0 : 1;
+    }
+
+    # Whether payment row $p is not paid and may be, as has_open_intent and is_starting say it of one payment.
+    sub may_be_paid_sql ( $class, $p ) {
+        my $starting = $class->_starting_sql($p);
+        return "($p.status IN ('pending', 'processing', 'failed') AND ($starting OR $p.stripe_payment_intent_id IS NOT NULL
+            AND $p.metadata->>'cancelled_intent_id' IS DISTINCT FROM $p.stripe_payment_intent_id))";
     }
 
     # Every failure before the request is dispatched carries this. Nothing

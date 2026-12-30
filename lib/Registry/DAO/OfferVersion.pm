@@ -164,7 +164,7 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
     # first is replacing, and the database refuses it instead of queueing it.
     # Joins the caller's transaction when there is one, so a workflow step can
     # publish inside its own.
-    sub _with_offer_locked ( $db, $offer_id, $code ) {
+    sub with_offer_locked ( $db, $offer_id, $code ) {
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
         $db->query( 'SELECT 1 FROM offers WHERE id = ? FOR UPDATE', $offer_id );
         my $result = $code->();
@@ -340,7 +340,7 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
         _check_policies($policies);
         my $conditions = $terms->{conditions} // [];
         _check_conditions($conditions);
-        my $row = _with_offer_locked( $db, $offer_id, sub {
+        my $row = with_offer_locked( $db, $offer_id, sub {
             my $row = $db->query(
                 'INSERT INTO offer_versions (offer_id, version, resource_id, class_project_id,
                         price_cents, currency, units_per_acceptance, per_booking_cap, policies, conditions)
@@ -535,7 +535,7 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
     # database, and one with none would sell nothing.
     method publish ($db) {
         $db = $db->db if $db isa Registry::DAO;
-        my $row = _with_offer_locked( $db, $offer_id, sub {
+        my $row = with_offer_locked( $db, $offer_id, sub {
             # Absence is not zero: an offer must say how it is paid for and what
             # a refund is. The database refuses both too, the plan at commit by
             # offer_versions_require_payment_plan; these say so before writing.
