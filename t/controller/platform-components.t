@@ -371,7 +371,7 @@ subtest 'names are shown as typed' => sub {
     is_deeply carried($dom), { location_2 => "Sent $MARKS" }, 'a filter comes back as it was sent';
     is $dom->find('program-list b, program-list i')->size, 0, 'nowhere as HTML';
     # In the text, for a random token of a form can hold these digits.
-    unlike $dom->all_text, qr/7 \* 191/, 'nor as Perl';
+    unlike $dom->all_text, qr/1337/, 'nor as Perl';
     $dom = shown( { location => qq{"><b>$MARKS}, program_type => $MARKS } );
     is $dom->find('program-list b')->size, 0, 'nor is a filter of its own';
     is $dom->at('.landing-hero h3')->text, 'No programs match your filters', 'which matches nothing';
