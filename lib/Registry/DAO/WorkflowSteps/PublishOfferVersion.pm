@@ -142,8 +142,10 @@ class Registry::DAO::WorkflowSteps::PublishOfferVersion :isa(Registry::DAO::Work
         }, $basic->@{qw( resource_id class_project_id )}, $basic->{resource_ids} // [] );
         $why = Registry::DAO::WorkflowSteps::OfferPrice->refusal( $db, $data, $price->{units_per_acceptance} );
         return $release->( { stay => 1, errors => [$why] } ) if $why;
-        # The make-up offer too, under the lock that its removal takes: whoever removes it waits, and finds the promise.
-        $db->query( 'SELECT 1 FROM offers WHERE id::text = ? FOR NO KEY UPDATE', $use{offer_id} );
+        # Then the offers: the one that gets a new version, and the make-up offer, under the lock that its removal takes, so
+        # that whoever removes it waits, and finds the promise. In one statement, by id, or two that promise each other
+        # would wait for each other.
+        $db->query( 'SELECT 1 FROM offers WHERE id::text = ANY(?) ORDER BY id FOR UPDATE', [ $use{offer_id} // (), $basic->{offer_id} // () ] );
         $why = Registry::DAO::WorkflowSteps::UsePolicy->refusal( $db, $data, \%use );
         return $release->( { stay => 1, errors => [$why] } ) if $why;
         # The sessions asked again under their locks too, so one gone since the
@@ -157,7 +159,7 @@ class Registry::DAO::WorkflowSteps::PublishOfferVersion :isa(Registry::DAO::Work
         my ( $stale, $at_guard );
         my $version = eval {
             # A new version of an existing offer is published only over the
-            # version the run started from, read under the offer's lock: a
+            # version the run started from, read under the offer's lock, taken above: a
             # concurrent or earlier publish of it leaves this run with an error,
             # never two current versions or a newer one replaced unseen. So does
             # an offer that was removed, or taken off sale, since: only a run that
@@ -165,7 +167,6 @@ class Registry::DAO::WorkflowSteps::PublishOfferVersion :isa(Registry::DAO::Work
             # a release that listed offers on sale alone.
             my ( $offer, $newest );
             if ( my $offer_id = $basic->{offer_id} ) {
-                $db->query( 'SELECT 1 FROM offers WHERE id = ? FOR UPDATE', $offer_id );
                 $offer  = Registry::DAO::Offer->find( $db, { id => $offer_id, removed_at => undef } );
                 $newest = $offer && $offer->newest_published($db);
                 unless ( $newest && $newest->id eq ( $basic->{based_on_version_id} // '' )

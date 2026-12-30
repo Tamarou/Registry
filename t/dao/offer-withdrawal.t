@@ -971,5 +971,57 @@ subtest 'one accepts while another takes it off sale' => sub {
     is_deeply [ @ended{qw( accept take )} ], [ { 0 => 1 }, { 1 => 1 } ], 'whoever is first wins';
 };
 
+# Two at once. Each of @$do gets a process with a connection of its own, and begins when the one before it waits. The rows
+# that $gate names, [ table, @ids ], are locked until both wait or have ended. Gives what each said: "done", its refusal, or
+# "died: ..." of a deadlock.
+sub at_once ( $gate, @do ) {
+    my ( $table, @ids ) = @$gate;
+    my $on = Registry::DAO->new( url => $test_db->uri, schema => $SLUG )->db;
+    my $tx = $on->begin;
+    $on->query( "SELECT 1 FROM $table WHERE id = ANY(?) ORDER BY id FOR UPDATE", \@ids );
+    my @told;
+    for my $do (@do) {
+        pipe( my $hear, my $tell ) or die "pipe: $!";
+        my $pid = fork // die "fork: $!";
+        unless ($pid) {
+            forget_inherited_handles();
+            close $hear;
+            $db = Registry::DAO->new( url => $test_db->uri, schema => $SLUG )->db;    # the child's copy
+            my $said = eval { $do->() };
+            print {$tell} $@ ? "died: $@" : ref $said eq 'HASH' && $said->{errors} ? $said->{errors}[0] : ref $said ? 'done' : $said || 'done';
+            close $tell;
+            POSIX::_exit(0);
+        }
+        close $tell;
+        push @told, [ $pid, $hear ];
+        my $end = time + 10;
+        until ( $rdb->query('SELECT count(DISTINCT pid) FROM pg_locks WHERE NOT granted')->array->[0] >= @told
+                or waitpid( $pid, POSIX::WNOHANG() ) or time > $end ) { select undef, undef, undef, 0.02 }
+    }
+    $tx->commit;
+    my @said = map { my ( $pid, $hear ) = @$_; my $said = join '', <$hear>; reap($pid); $said } @told;
+    $on->disconnect;
+    return @said;
+}
+sub in_order_ok ( $what, $gate, $do, @expected ) {
+    my @said = at_once( $gate, @$do );
+    is_deeply [ map {s/\n.*//sr} @said ], \@expected, $what;
+    return;
+}
+
+subtest 'two offers that promise each other are published at once' => sub {
+    my @seats = map { [ class_sold() ] } 1, 2;
+    my @runs  = map {
+        my ( $mine, $named ) = ( $seats[$_][1], $seats[ 1 - $_ ][1] );
+        [ publishing( answers( $seats[$_][0], 2500, offer_id => $mine->offer_id ), resource => { resource_mode => 'class', class_project_id => $mine->class_project_id },
+            'expiry-policy' => { expiry => 'end_of_occurrence' }, 'use-policy' => { use => 'makeup', makeup_offer_id => $named->offer_id, credit_days => 30, on_refund => 'end' } ) ]
+    } 0, 1;
+    in_order_ok( 'both are published', [ offers => map { $_->[1]->offer_id } @seats ], [ map { my ( $run, $publish ) = @$_; sub { $run->process( $db, $publish, { action => 'publish' } ) } } @runs ], 'done', 'done' );
+    for (@seats) {
+        my $now = offer_of( $_->[1] )->current_version($db);
+        is_deeply [ $now->version, $now->policies->{use}{kind} ], [ 2, 'makeup' ], '... with its promise';
+    }
+};
+
 $_->disconnect for $db, $rdb;
 done_testing;
