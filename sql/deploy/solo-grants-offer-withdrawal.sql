@@ -18,8 +18,10 @@ DECLARE
     paid text;
 BEGIN
     -- FOR UPDATE waits for whoever is accepting v7 now, who then is a holder to move.
+    -- v8 is there already when this committed before and sqitch could not record it.
     PERFORM 1 FROM registry.offer_versions
-      WHERE id = md5('solo-grants-page-editor/version')::uuid AND published_at IS NOT NULL AND superseded_at IS NULL
+      WHERE id IN (md5('solo-grants-page-editor/version')::uuid, md5('solo-grants-offer-withdrawal/version')::uuid)
+        AND published_at IS NOT NULL AND superseded_at IS NULL
         FOR UPDATE;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'cannot supersede Solo v7: it is not Solo''s current version';
@@ -34,6 +36,11 @@ BEGIN
         RAISE EXCEPTION 'cannot move Solo v7 holders [%] to v8: their entitlements link a payment', paid;
     END IF;
 END $$;
+
+-- With v8 there, only the holders are left to move and the checks to ask.
+SELECT NOT EXISTS (SELECT 1 FROM registry.offer_versions
+                    WHERE id = md5('solo-grants-offer-withdrawal/version')::uuid) AS is_v8_to_make \gset
+\if :is_v8_to_make
 
 -- The workflow is imported after the migrations, so its right is made here, with an id by which the revert knows it.
 INSERT INTO registry.resources (id, name, kind)
@@ -72,6 +79,8 @@ SELECT md5('solo-grants-offer-withdrawal/version')::uuid, r.id
 -- One current version per offer: v7 steps down before v8 is published.
 UPDATE registry.offer_versions SET superseded_at = now() WHERE id = md5('solo-grants-page-editor/version')::uuid;
 UPDATE registry.offer_versions SET published_at = now() WHERE id = md5('solo-grants-offer-withdrawal/version')::uuid;
+
+\endif
 
 -- Each active v7 holder: v7 ends now and v8 begins at that instant on the same
 -- plan, payer and terms version (one not yet begun keeps its own start and end).
