@@ -274,6 +274,8 @@ subtest 'each kind of field' => sub {
     is field_of('<label for="other">Of another <input name="n"></label>')->{label}, undef, 'a label that names another control is not that of the one in it';
     is_deeply [ map { $_->{label} } @{ fields_of( join '', map { qq{<fieldset><legend>$_</legend><label>Seats <input name="$_"></label><label>Notes $_ <input name="n$_"></label></fieldset>} } qw( Hall Annex ) ) } ],
         [ 'Hall: Seats', 'Notes Hall', 'Annex: Seats', 'Notes Annex' ], 'fields with the same label take their legend too';
+    is_deeply [ map { $_->{label} } @{ fields_of( join '', map { qq{<fieldset><legend>$_</legend><fieldset><legend>Schedule</legend><input type="radio" name="$_" value="1"></fieldset></fieldset>} } qw( Hall Annex ) ) } ],
+        [ 'Hall: Schedule', 'Annex: Schedule' ], 'and radio buttons, whose own legend is their label, that of the group around';
 };
 
 subtest 'a value is what a browser would send' => sub {
