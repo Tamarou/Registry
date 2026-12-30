@@ -1,3 +1,3 @@
 %# ABOUTME: entitlement-change partial: the button that takes the change back to the choice of a place, in the same run.
 %# ABOUTME: It goes in the form of the step whose page shows it, after that form's own button.
-<button type="submit" name="choose_again" value="1" class="btn btn-secondary">Choose another place</button>
+<button type="submit" name="choose_again" value="1" class="btn <%= stash('is_main') ? 'btn-primary' : 'btn-secondary' %>">Choose another place</button>

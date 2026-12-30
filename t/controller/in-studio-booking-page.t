@@ -65,9 +65,10 @@ sub check_screen ( $t, $screen ) {
     is_deeply [ grep { $css !~ /\.\Q$_\E(?![\w-])/ } @classes ], [], "$screen uses design-system classes only";
 }
 
-# An anonymous visitor's client at the offer page for $seats.
-sub at_offers ($seats) {
+# The client of an anonymous visitor, or of $user, at the offer page for $seats.
+sub at_offers ( $seats, $user = undef ) {
     my $t = Test::Registry::Mojo->new('Registry');
+    authenticate_as( $t, $user ) if $user;
     $t->get_ok('/in-studio-booking')->status_is(200);
     my $form = $t->tx->res->dom->at('#workflow-content form');
     ok $form, 'the occurrence screen has a form' or return $t;
@@ -247,6 +248,41 @@ subtest 'a paid booker returning from Stripe sees the booking' => sub {
     ok $change, 'with a form that starts a reschedule' or return;
     like $change->all_text, qr/Reschedule/, 'labelled so';
     is $seats->free_units($db), 5, 'the booker holds the seat';
+};
+
+subtest 'an offer that goes off sale is named, and a class that cannot be had leads back to the classes' => sub {
+    my ( $class, $seats ) = occurrence('Trimming');
+    my ( $first, $second ) = map { offer( $class, $_, price_cents => 3000 ) } 'Early seat', 'Late seat';
+    my $booker = Test::Registry::Fixtures::create_user( $dao, { username => 'book_uma', name => 'Book Uma', email => 'uma@book.test', user_type => 'parent' } );
+    my $t = at_offers( $seats, $booker );
+    my $offer = $t->tx->req->url->path->to_string;
+    my sub choose ($version) { $t->post_ok( $offer => form => { offer_version_id => $version->id, count => 1, agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION } )->status_is(302) }
+    my sub off_sale ($version) { $db->query( 'UPDATE offer_versions SET superseded_at = now() WHERE id = ?', $version->id ) }
+
+    off_sale($first);
+    choose($first);
+    $t->get_ok($offer)->content_like( qr/Early seat is no longer sold\. Choose one of the listed offers/, 'the offer is named' )
+        ->element_exists( qq{input[value="${\ $second->id }"]}, 'and the other is listed' );
+    choose($second);
+    $t->get_ok( $t->tx->res->headers->location )->status_is(200);
+    $t->post_ok( $t->tx->res->dom->at('#workflow-content form')->attr('action') => form => { action => 'continue_logged_in' } )->status_is(302)->header_like( Location => qr{/hold\z} );
+    my $hold = $t->tx->res->headers->location;
+    $db->query( 'UPDATE resources SET capacity = 0 WHERE id = ?', $seats->id );
+    $t->post_ok( $hold => form => {} )->status_is(302);
+    $t->get_ok($hold)->content_like(qr/no longer has room/)->text_is( '#workflow-content button.btn-primary', 'Choose again', 'the way back is the main button' );
+    $t->post_ok( $hold => form => { choose_again => 1 } )->status_is(302)->header_like( Location => qr{/occurrence\z}, 'and leads to the classes' );
+    $t->get_ok( $t->tx->res->headers->location )->status_is(200)->content_unlike( qr/Trimming/, 'where the full one is not listed' );
+};
+
+subtest 'a class with no offer left has a way out' => sub {
+    my ( $class, $seats ) = occurrence('Carving');
+    my $only = offer( $class, 'Only seat' );
+    my $t = at_offers($seats);
+    my $page = $t->tx->req->url->path->to_string;
+    $db->query( 'UPDATE offer_versions SET superseded_at = now() WHERE id = ?', $only->id );
+    $t->get_ok($page)->status_is(200)->content_like(qr/no offers on sale/)->text_is( '#workflow-content button', 'Choose another class' );
+    $t->post_ok( $page => form => { choose_again => 1 } )->status_is(302)->header_like( Location => qr{/occurrence\z} );
+    $t->get_ok( $t->tx->res->headers->location )->status_is(200)->content_unlike(qr/Carving/);
 };
 
 done_testing;

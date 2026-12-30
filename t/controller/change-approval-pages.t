@@ -241,4 +241,51 @@ subtest 'the pages before it lead back to the choice too' => sub {
     is_deeply [ $now->next_step($db)->slug, $now->data->{change_hold}{target_occurrence_id} ], [ 'complete-change', $fourth->id ], 'the run is where it went, with its hold';
 };
 
+my sub fill ($place) { Registry::PriceOps::Hold->place( $db, { resource_id => $place->id, units => 1, workflow_run_id => $other->id, expires_at => \"clock_timestamp() + interval '1 hour'" } ) }
+
+subtest 'every place fills while the list is open' => sub {
+    my ( $first,  $first_sold )  = place('Raku morning');
+    my ( $second, $second_sold ) = place('Raku evening');
+    my ( $c, $held ) = begun( 'two places', $first_sold, $second_sold );
+    fill($first);
+    sent_ok( $c, { target_occurrence_id => $first->id }, 'choose-destination' );
+    $c->text_like( '[role=alert] li', qr/\A\Q@{[ $first->name ]}\E has no room now\. Choose another place\.\z/, 'it says which has no room' )
+        ->element_exists_not( qq{input[value="@{[ $first->id ]}"]}, '... lists it no more' )->element_exists( qq{input[value="@{[ $second->id ]}"]}, '... and lists what there is' );
+    fill($second);
+    sent_ok( $c, { target_occurrence_id => $second->id }, 'choose-destination' );
+    $c->text_like( '[role=alert] li', qr/\A\Q@{[ $second->name ]}\E has no room now\.\z/ )->element_exists_not( 'input[type=radio]', 'then there is none' )
+        ->content_like( qr/There is no other place with room/, '... it says so' )->element_exists( '#workflow-content a.btn-primary[href]', '... and has a way out' );
+    $c->get_ok( '/entitlement-change?entitlement_id=' . $held->id )->status_is(200)->element_exists_not( 'input[type=radio]', 'nor is any on the page when it is opened again' );
+};
+
+subtest 'a place that is chosen no more, and one that never was' => sub {
+    my ( $first, $first_sold ) = place('Slab morning');
+    my ( $c ) = begun( 'one place', $first_sold, ( place('Slab evening') )[1] );
+    $db->query( q{UPDATE events SET status = 'draft' WHERE id = ?}, $first->event_id );
+    sent_ok( $c, { target_occurrence_id => $first->id }, 'choose-destination' );
+    $c->text_like( '[role=alert] li', qr/\Q@{[ $first->name ]}\E can no longer be chosen\. Choose another place\./, 'one that was unpublished is told so' );
+    my ($strange) = place('Secret class');
+    sent_ok( $c, { target_occurrence_id => $strange->id }, 'choose-destination' );
+    $c->text_is( '[role=alert] li', 'Choose one of the listed occurrences' )->content_unlike( qr/\Q@{[ $strange->name ]}\E/, 'one it may not move to is not named' );
+};
+
+subtest 'the page of the hold says what is held' => sub {
+    my $HELD = qr/The seats are held for you while you finish/;
+    my $MAIN = '#workflow-content button.btn-primary';
+    my ( $first, $first_sold ) = place("Coil $made");
+    my ( $c ) = begun( 'a place to hold', $first_sold );
+    sent_ok( $c, { target_occurrence_id => $first->id }, 'decide' );
+    sent_ok( $c, {}, 'hold-target' );
+    my $page = $c->tx->req->url->path->to_string;
+    $c->content_like(qr/Nothing is held yet/)->content_unlike( $HELD, 'nothing is held before' )->text_is( $MAIN, 'Hold these seats' );
+    my $hold = fill($first);
+    sent_ok( $c, {}, 'hold-target' );
+    $c->content_unlike( $HELD, 'nor when there is no room' )->content_like(qr/nothing is held for you/)->text_is( $MAIN, 'Choose another place', '... where another place is the main button' )
+        ->element_count_is( $MAIN, 1 );
+    $db->query( q{UPDATE holds SET state = 'released' WHERE id = ?}, $hold->id );
+    $c->get_ok($page);
+    sent_ok( $c, {}, 'complete-change' );
+    $c->get_ok($page)->status_is(200)->content_like( $HELD, 'and it says so once they are' );
+};
+
 done_testing;

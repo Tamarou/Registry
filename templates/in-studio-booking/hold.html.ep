@@ -2,7 +2,7 @@
 %# ABOUTME: The hold is time-limited; HoldSeats re-checks the occurrence and offer before taking it.
 % extends 'layouts/workflow';
 % title 'Hold your seats';
-% stash description => 'Your seats are held for a few minutes while you pay.';
+% stash description => 'Once you continue, your seats are held for a few minutes while you pay.';
 % my $quote = stash('quote');
 %= include 'in-studio-booking/_errors'
 
@@ -14,6 +14,10 @@
 % }
 <form method="POST" action="<%= $action %>">
   <div class="form-actions">
-    <button type="submit" class="btn btn-primary">Hold and continue to payment</button>
+    % my $is_refused = @{ stash('errors') // [] };
+    % if ($is_refused) {
+    <button type="submit" name="choose_again" value="1" class="btn btn-primary">Choose again</button>
+    % }
+    <button type="submit" class="btn <%= $is_refused ? 'btn-secondary' : 'btn-primary' %>">Hold and continue to payment</button>
   </div>
 </form>

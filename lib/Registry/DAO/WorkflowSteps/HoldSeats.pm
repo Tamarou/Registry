@@ -24,6 +24,13 @@ class Registry::DAO::WorkflowSteps::HoldSeats :isa(Registry::DAO::WorkflowStep) 
         # never ends up pointing at a released one.
         return { stay => 1, errors => ['This booking is already being paid for'] }
             if defined $data->{owed_payment_id};
+        if ( $form_data->{choose_again} ) {
+            $db->query( q{UPDATE holds SET state = 'released' WHERE workflow_run_id = ? AND state = 'held'}, $run->id );
+            $run->update_data( $db, { booking_hold => undef, owed_payment => undef } );
+            my $back = Registry::DAO::WorkflowSteps::ChooseOfferAndUnits->another_class( $db, $run );
+            $tx->commit if $tx;
+            return $back;
+        }
 
         # Gives back whatever the run held, so a refused hold holds nothing.
         my sub refuse ($why) {

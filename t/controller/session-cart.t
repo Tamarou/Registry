@@ -253,4 +253,102 @@ subtest 'checkout goes on to the hold screen, which holds each seat' => sub {
     is $p->{session}->free_units($db), 4, 'the seat is held';
 };
 
+# What the cart at $cart holds, by offer version.
+sub versions_in ($cart) { [ map { $_->{offer_version_id} } ( run_of($cart)->data->{cart_lines} // [] )->@* ] }
+sub offer_named ( $version, $name ) { $db->query( 'UPDATE offers SET name = ? WHERE id = ?', $name, $version->offer_id ); return $version }
+sub off_sale ($version) { $db->query( 'UPDATE offer_versions SET superseded_at = now() WHERE id = ?', $version->id ) }
+sub continue_ok ( $t, $cart, $to ) {
+    $t->post_ok( $cart => form => { action => 'checkout', agree_to_terms => 1, terms_version_shown => Registry::Terms::VERSION } )
+        ->status_is(302)->header_like( Location => qr{/$to\z}, "Continue leads to $to" );
+    return $t->tx->res->headers->location;
+}
+# Presses Remove on the line of $kid in session $s, as the page has it.
+sub remove_ok ( $t, $kid, $s ) {
+    my ($form) = grep { $_->at('[name=action][value=remove_line]') && $_->at("[name=family_member_id][value=${\ $kid->id }]") && $_->at("[name=resource_id][value=${\ $s->id }]") }
+        $t->tx->res->dom->find('#workflow-content form')->each;
+    return fail 'the line has a Remove button' unless $form;
+    $t->post_ok( $form->attr('action') => form => { map { $_->attr('name') => $_->attr('value') } $form->find('input')->each } )->status_is(200);
+}
+
+subtest 'a line that can no longer be bought is named, and dropped' => sub {
+    my %gone = (
+        'its offer went off sale'   => [ sub ( $s, $v ) { off_sale($v) }, qr/Gone price \d+ \(\$300\.00\) is no longer offered for Lea \d+ in / ],
+        'its session was unpublished' => [ sub ( $s, $v ) { $db->query( q{UPDATE events SET status = 'draft' WHERE session_resource_id = ?}, $s->id ) }, qr/can no longer be booked for Lea \d+/ ],
+        'its session has filled'    => [ sub ( $s, $v ) { $db->query( 'UPDATE resources SET capacity = 0 WHERE id = ?', $s->id ) }, qr/is full: it no longer has room for Lea \d+/ ],
+    );
+    for my $what ( sort keys %gone ) {
+        my ( $spoil, $says ) = $gone{$what}->@*;
+        my ( $bad, $good ) = ( priced_session(), priced_session() );
+        offer_named( $bad->{regular}, "Gone price $made" );
+        my ( $parent, $lea, $max ) = family( 'Lea', 'Max' );
+        my ( $t, $cart ) = at_cart( $parent, $lea, $max );
+        add_line( $t, $cart, $lea, $bad->{session},  $bad->{regular} );
+        add_line( $t, $cart, $max, $good->{session}, $good->{regular} );
+        $spoil->( $bad->{session}, $bad->{regular} );
+
+        continue_ok( $t, $cart, 'cart' );
+        $t->get_ok($cart)->text_like( '#workflow-content [role=alert] li', $says, "$what: it is named" );
+        check_screen( $t, 'the cart with a line that is gone' );
+        remove_ok( $t, $lea, $bad->{session} );
+        is_deeply versions_in($cart), [ $good->{regular}->id ], '... the other line stays';
+        $t->get_ok($cart)->element_exists_not( '#workflow-content [role=alert]', '... and nothing is wrong any more' );
+
+        my $hold = continue_ok( $t, $cart, 'hold' );
+        $t->post_ok( $hold => form => {} )->status_is(302)->header_like( Location => qr{/payment\z} );
+        my $owed = run_of($cart)->data->{owed_payment};
+        is_deeply [ $owed->{amount_cents}, map { $_->{offer_version_id} } $owed->{lines}->@* ], [ 30000, $good->{regular}->id ], '... and only that is paid for';
+    }
+};
+
+subtest 'a price that goes off sale after Continue leads back to the cart' => sub {
+    my ( $bad, $good ) = ( priced_session( capacity => 5 ), priced_session( capacity => 5 ) );
+    my ( $parent, $kid ) = family('Ned');
+    my ( $t, $cart ) = at_cart( $parent, $kid );
+    add_line( $t, $cart, $kid, $_->{session}, $_->{regular} ) for $bad, $good;
+    my $hold = continue_ok( $t, $cart, 'hold' );
+    off_sale( $bad->{regular} );
+    $t->post_ok( $hold => form => {} )->status_is(302);
+    $t->get_ok($hold)->content_like(qr/no longer offered/)->text_like( '#workflow-content button.btn-primary', qr/Back to your cart/, 'the way back is the main button' );
+    $t->post_ok( $hold => form => { choose_again => 1 } )->status_is(302)->header_is( Location => $cart );
+    $t->get_ok($cart)->status_is(200);
+    remove_ok( $t, $kid, $bad->{session} );
+    $hold = continue_ok( $t, $cart, 'hold' );
+    $t->post_ok( $hold => form => {} )->status_is(302)->header_like( Location => qr{/payment\z} );
+    is run_of($cart)->data->{owed_payment}{amount_cents}, 30000, 'and the rest is bought';
+    is $bad->{session}->free_units($db), 5, 'with no seat held in the other';
+};
+
+subtest 'a sibling price ends with the line it came from, and instalments are of what is left' => sub {
+    my ( $p1, $p2 ) = ( priced_session(), priced_session() );
+    my $parts = session_offer( $db, $p2->{session}, price_cents => 40000, payment_plans => [ { id => 'pay', kind => 'one_time' }, instalment_plan( id => 'two', count => 2, cadence => 'weekly' ) ],
+        policies => { refund => { kind => 'none' }, missed_payment => { kind => 'end' } } );
+    my ( $parent, $ora, $pip ) = family( 'Ora', 'Pip' );
+    my ( $t, $cart ) = at_cart( $parent, $ora, $pip );
+    add_line( $t, $cart, $ora, $p1->{session}, $p1->{regular} );
+    add_line( $t, $cart, $pip, $p2->{session}, $p2->{sibling} );
+    remove_ok( $t, $ora, $p1->{session} );
+    continue_ok( $t, $cart, 'cart' );
+    $t->get_ok($cart)->text_like( '#workflow-content [role=alert] li', qr/\(\$270\.00\) is no longer offered for Pip \d+/, 'the sibling price is refused without the sibling' );
+    remove_ok( $t, $pip, $p2->{session} );
+    my $form = line_form( $t, $pip, $p2->{session} ) or return fail 'the child can be booked anew';
+    ok !( grep {/\Q${\ $p2->{sibling}->id }/} choices($form)->@* ), 'at the prices it has alone';
+    add_line( $t, $cart, $pip, $p2->{session}, $parts, 'two' );
+    my $hold = continue_ok( $t, $cart, 'hold' );
+    $t->post_ok( $hold => form => {} )->status_is(302);
+    my $owed = run_of($cart)->data->{owed_payment};
+    is_deeply [ $owed->{amount_cents}, scalar $owed->{lines}->@*, map { $_->{amount_cents} } $owed->{lines}[0]{parts}->@* ], [ 20000, 1, 20000, 20000 ], 'the first of its two parts is owed now';
+};
+
+subtest 'a cart that is being paid for loses no line' => sub {
+    my $p = priced_session();
+    my ( $parent, $kid ) = family('Quin');
+    my ( $t, $cart ) = at_cart( $parent, $kid );
+    add_line( $t, $cart, $kid, $p->{session}, $p->{regular} );
+    my $run = run_of($cart);
+    $run->update_data( $db, { owed_payment_id => 'started' } );
+    $t->post_ok( $cart => form => { action => 'remove_line', family_member_id => $kid->id, resource_id => $p->{session}->id } );
+    refused_with( $t, $cart, qr/already being paid for/ );
+    is_deeply versions_in($cart), [ $p->{regular}->id ], 'it stays';
+};
+
 done_testing;
