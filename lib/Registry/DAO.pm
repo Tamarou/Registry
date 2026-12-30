@@ -22,6 +22,18 @@ use Registry::DAO::Family;
 use Registry::DAO::FamilyMember;
 use Registry::DAO::OutcomeDefinition;
 
+# A handle that prepares every query anew. Mojo::Pg keeps the statements of a connection, and one whose table got or lost
+# a column since, as a migration does under the running release, cannot run again: the server refuses its plan ("cached
+# plan must not change result type"), or DBI crashes the process on its row buffer, which has the old number of fields.
+package Registry::DAO::Handle {
+    use parent 'Mojo::Pg::Database';
+
+    sub query ( $self, @args ) {
+        $self->dbh->{CachedKids} = {};
+        return $self->SUPER::query(@args);
+    }
+}
+
 class Registry::DAO {
     use Carp         qw(croak);
 
@@ -30,7 +42,7 @@ class Registry::DAO {
     field $url :param :reader //= $ENV{DB_URL};
     field $schema :param = 'registry';
     field $pg = do {
-        my $pg_obj = Mojo::Pg->new($url);
+        my $pg_obj = Mojo::Pg->new($url)->database_class('Registry::DAO::Handle');
         $pg_obj->search_path( [ $schema, 'public' ] );
         # Mojo::Pg handles UTF-8 by default, but ensure proper client encoding.
         # Every session runs in UTC, so a bare ::date, date_trunc or the text of
