@@ -1,0 +1,6 @@
+%# ABOUTME: entitlement-change partial: the button that takes the change back to the choice of a place, in the same run.
+%# ABOUTME: A form of its own, sent to the step whose page shows it.
+<form method="POST" action="<%= $action %>">
+  <input type="hidden" name="choose_again" value="1">
+  <button type="submit" class="btn btn-secondary">Choose another place</button>
+</form>

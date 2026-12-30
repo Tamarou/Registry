@@ -125,6 +125,7 @@ my @MOVED = (
 
     # The workflow step templates and the outcome form
     qw(
+      templates/entitlement-change/_another_place.html.ep
       templates/entitlement-change/_errors.html.ep
       templates/entitlement-change/_outcome.html.ep
       templates/entitlement-change/await-approval.html.ep

@@ -8,7 +8,6 @@ use Object::Pad;
 class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowStep) {
     use constant CONNECTOR => 'people';
     use Registry::DAO::Entitlement;
-    use Registry::DAO::EntitlementRequest;
     use Registry::DAO::Notification;
     use Registry::DAO::OfferVersion;
     use Registry::DAO::Resource;
@@ -116,7 +115,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
             # Where nothing was paid nothing was agreed for good either: another
             # price is granted only while it is on sale, and the person chooses again.
             my $to = $change->{transfer};
-            return $self->_choose_again( $db, $tx, $run, $entitlement, 'The price of that place has changed: choose where to move this booking again' )
+            return _choose_again( $db, $tx, $run, $entitlement, 'The price of that place has changed: choose where to move this booking again' )
                 if $to && !ref $payment && !Registry::DAO::OfferVersion->lock_on_sale( $db, $to->{offer_version_id} );
             $hold->release($db);
             my $again = eval {
@@ -131,7 +130,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
                 die $@ unless $@ =~ /units free/;
                 return $self->_needs_admin( $db, $tx, $run, $data, $payment, 'the target occurrence is now full' )
                     if ref $payment;
-                return $self->_choose_again( $db, $tx, $run, $entitlement, 'That occurrence no longer has room' );
+                return _choose_again( $db, $tx, $run, $entitlement, 'That occurrence no longer has room' );
             }
             $hold = $again;
             $run->update_data( $db, { change_hold => { %$change, hold_id => $hold->id } } );
@@ -288,19 +287,11 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
         return $refund;
     }
 
-    # The place cannot be had any more ($why), and nothing was paid: the run goes back to where the person chooses one,
-    # and the page there says why. Of a change that an admin approved, only this place was approved: it ends, and its
-    # last page offers a new change.
-    method _choose_again ( $db, $tx, $run, $entitlement, $why ) {
-        my $is_approved = Registry::DAO::EntitlementRequest->for_run( $db, $run->id );
-        unless ($is_approved) {
-            $run->update_data( $db, { change_again => $why, ( map { $_ => undef } qw( change_hold change_outcome change_destination_id ) ),
-                change_targets => Registry::DAO::WorkflowSteps::ChooseChangeTarget->listed( $db, $entitlement ) } );
-            $run->go_back_to( $db, 'choose-destination' );
-        }
+    # The place cannot be had any more ($why), and nothing was paid.
+    sub _choose_again ( $db, $tx, $run, $entitlement, $why ) {
+        my $result = Registry::DAO::WorkflowSteps::ChooseChangeTarget->choose_again( $db, $run, $entitlement, $why );
         $tx->commit if $tx;
-        return $is_approved ? { change_refused => $why }
-            : { stay => 1, redirect => join '/', '', $self->workflow($db)->slug, $run->id, 'choose-destination' };
+        return $result;
     }
 
     # The paid change cannot be made ($why): the hold is let go, nothing moves and the whole
@@ -309,7 +300,7 @@ class Registry::DAO::WorkflowSteps::CompleteChange :isa(Registry::DAO::WorkflowS
     method _refuse ( $db, $tx, $run, $data, $entitlement, $payment, $hold, $why ) {
         $hold->release($db);
         my $told = "Your change could not be made: $why, so your booking has not moved.";
-        return $self->_choose_again( $db, $tx, $run, $entitlement, $told ) unless ref $payment;
+        return _choose_again( $db, $tx, $run, $entitlement, $told ) unless ref $payment;
         my $refund = { made => 0, decided_at => time, why => $why, refunds => [ {
             payment_id      => $payment->id,
             entitlement_id  => $entitlement->id,

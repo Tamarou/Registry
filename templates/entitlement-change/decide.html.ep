@@ -32,5 +32,5 @@
   </div>
 </form>
 % } else {
-<p><a href="/entitlement-change">Choose another place</a></p>
+%= include 'entitlement-change/_another_place'
 % }

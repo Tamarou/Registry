@@ -401,13 +401,14 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         );
     }
 
-    # Lets the run wait for step $slug again, which it has passed.
+    # Lets the run wait for step $slug again, which it has passed. False, and nothing is changed, when the run has moved
+    # since it was read.
     method go_back_to ( $db, $slug ) {
         my $row = $db->query( q{UPDATE workflow_runs r SET latest_step_id = s.depends_on FROM workflow_steps s
-                                 WHERE r.id = ? AND s.workflow_id = r.workflow_id AND s.slug = ? RETURNING r.latest_step_id}, $id, $slug )->array
-            // croak "no step $slug in this run's workflow";
+                                 WHERE r.id = ? AND s.workflow_id = r.workflow_id AND s.slug = ? AND r.latest_step_id = ?
+                                RETURNING r.latest_step_id}, $id, $slug, $latest_step_id )->array or return 0;
         $latest_step_id = $row->[0];
-        return;
+        return 1;
     }
 
     # One driver per run (Job::ContinueWorkflowRun): a session-level advisory

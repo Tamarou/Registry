@@ -20,7 +20,10 @@ class Registry::DAO::WorkflowSteps::HoldChangeTarget :isa(Registry::DAO::Workflo
     # Nothing to ask a run an admin declined or refused: it only passes through.
     method nothing_to_ask ( $db, $run ) { Registry::DAO::WorkflowSteps::ChooseChangeTarget->called_off( $run->data ) }
 
-    method process ( $db, $form_data, $run = undef ) { $self->_hold( $db, $run, 0 ) }
+    method process ( $db, $form_data, $run = undef ) {
+        return Registry::DAO::WorkflowSteps::ChooseChangeTarget->another_place( $db, $run ) if $form_data->{choose_again};
+        return $self->_hold( $db, $run, 0 );
+    }
 
     # A fresh hold for a run whose own has lapsed before its payer came to pay (an approved change's
     # email is read at leisure): everything hold-target asks again, the charge not yet taken.

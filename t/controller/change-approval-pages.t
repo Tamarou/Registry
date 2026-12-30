@@ -98,18 +98,36 @@ subtest 'the pay link in the email does not break on a run that ended' => sub {
     is $db->query( q{SELECT count(*) FROM payments WHERE metadata->>'workflow_run_id' = ?}, $run_id )->array->[0], 0, 'and nothing was charged';
 };
 
+# A place in five days, of a class of its own, and the offer of it.
+my sub place ( $name, $terms = {}, %policies ) {
+    my $id   = $db->insert( 'projects', { name => $name, slug => 'cap-' . ++$made }, { returning => 'id' } )->hash->{id};
+    my $room = $db->insert( 'locations', { time_zone => 'America/New_York', name => "Room of $name", slug => "cap-room-$made" }, { returning => 'id' } )->hash->{id};
+    my $event = $db->insert( 'events', { project_id => $id, location_id => $room, teacher_id => $teacher->id, time => \"now() + interval '5 days'",
+        duration => 90, status => 'published', capacity => 1 }, { returning => 'id' } )->hash->{id};
+    my $sold = Registry::DAO::Offer->create( $db, { name => $name } )->draft( $db, offer_terms( undef, class_project_id => $id, %$terms,
+        policies => { refund => { kind => 'none' }, expiry => { kind => 'end_of_occurrence' }, %policies } ) )->publish($db);
+    return ( Registry::DAO::Resource->for_occurrence( $db, $event ), $sold );
+}
+# A booking of one place, and its holder's browser on the page that lists where it may move for free: to the @offers of others.
+my sub begun ( $what, @offers ) {
+    my ( $mine, $sold ) = place( "Mine $made", {}, change => { kind => 'window', window_hours => 48, fee_cents => 0, targets => { offer_ids => [ map { $_->offer_id } @offers ] } } );
+    my $who  = member('parent');
+    my $held = Registry::DAO::Entitlement->grant( $db, { holder_user_id => $who->id, paid_for( $db, 'registry', $who->id, $sold->price_cents ), offer_version_id => $sold->id,
+        payment_plan_id => 'pay', starts_at => '2020-01-01T00:00:00Z', ends_at => ( $mine->occurrence_window($db) )[1], resource_id => $mine->id, units => 1 } );
+    my $c = client($who);
+    $c->get_ok( '/entitlement-change?entitlement_id=' . $held->id )->status_is( 200, "$what: a change is begun" );
+    return ( $c, $held, $mine );
+}
+# Sends the page's form, or the one that $form finds, with $fields, and follows it to step $to.
+my sub sent_ok ( $c, $fields, $to, $form = '#workflow-content form' ) {
+    my $sent = $c->tx->res->dom->at($form) or return fail "there is $form";
+    $c->post_ok( $sent->attr('action') => form => $fields )->status_is(302)->header_like( Location => qr{/$to\z}, "... on to $to" );
+    $c->get_ok( $c->tx->res->headers->location )->status_is(200);
+    return;
+}
+
 # A free change to another offer, of which the page "Move my booking" is open when its hold ends and it can no longer be made.
 subtest 'a late free change goes back to the choice, in the same run' => sub {
-    # A place in five days, of a class of its own, and the offer of it.
-    my sub place ( $name, %policies ) {
-        my $id   = $db->insert( 'projects', { name => $name, slug => 'cap-' . ++$made }, { returning => 'id' } )->hash->{id};
-        my $room = $db->insert( 'locations', { time_zone => 'America/New_York', name => "Room of $name", slug => "cap-room-$made" }, { returning => 'id' } )->hash->{id};
-        my $event = $db->insert( 'events', { project_id => $id, location_id => $room, teacher_id => $teacher->id, time => \"now() + interval '5 days'",
-            duration => 90, status => 'published', capacity => 1 }, { returning => 'id' } )->hash->{id};
-        my $sold = Registry::DAO::Offer->create( $db, { name => $name } )->draft( $db, offer_terms( undef, class_project_id => $id,
-            policies => { refund => { kind => 'none' }, expiry => { kind => 'end_of_occurrence' }, %policies } ) )->publish($db);
-        return ( Registry::DAO::Resource->for_occurrence( $db, $event ), $sold );
-    }
     my %gone = (
         'its price is off sale' => [ sub ( $place, $sold ) { Registry::DAO::Offer->find( $db, { id => $sold->offer_id } )->take_off_sale($db) }, qr/The price of that place has changed: choose where to move this booking again/ ],
         'the place is full'     => [ sub ( $place, $sold ) { Registry::PriceOps::Hold->place( $db, { resource_id => $place->id, units => 1, workflow_run_id => $other->id, expires_at => \"clock_timestamp() + interval '1 hour'" } ) }, qr/That occurrence no longer has room/ ],
@@ -119,18 +137,8 @@ subtest 'a late free change goes back to the choice, in the same run' => sub {
         my ( $spoil, $says ) = $gone{$what}->@*;
         my ( $first,  $first_sold )  = place("First $made");
         my ( $second, $second_sold ) = place("Second $made");
-        my ( $mine, $sold ) = place( "Mine $made", change => { kind => 'window', window_hours => 48, fee_cents => 0,
-            targets => { offer_ids => [ map { $_->offer_id } $first_sold, $second_sold ] } } );
-        my $who  = member('parent');
-        my $held = Registry::DAO::Entitlement->grant( $db, { holder_user_id => $who->id, paid_for( $db, 'registry', $who->id, $sold->price_cents ), offer_version_id => $sold->id,
-            payment_plan_id => 'pay', starts_at => '2020-01-01T00:00:00Z', ends_at => ( $mine->occurrence_window($db) )[1], resource_id => $mine->id, units => 1 } );
-
-        my $c = client($who);
-        $c->get_ok( '/entitlement-change?entitlement_id=' . $held->id )->status_is( 200, "$what: a change is begun" );
-        my sub send_ok ( $fields, $to ) {
-            $c->post_ok( form_of($c)->attr('action') => form => $fields )->status_is(302)->header_like( Location => qr{/$to\z}, "... on to $to" );
-            $c->get_ok( $c->tx->res->headers->location )->status_is(200);
-        }
+        my ( $c, $held, $mine ) = begun( $what, $first_sold, $second_sold );
+        my sub send_ok ( $fields, $to ) { return sent_ok( $c, $fields, $to ) }
         send_ok( { target_occurrence_id => $first->id }, 'decide' );
         my ($id) = $c->tx->req->url->path =~ m{/entitlement-change/([0-9a-f-]{36})/};
         send_ok( {}, 'hold-target' );
@@ -156,6 +164,57 @@ subtest 'a late free change goes back to the choice, in the same run' => sub {
         my $new = Registry::DAO::Entitlement->find( $db, { transferred_from_entitlement_id => $held->id } );
         is_deeply $new && now_held( $new->id ), [ $second->id ], '... and the booking has moved there';
     }
+};
+
+subtest 'the pages before it lead back to the choice too' => sub {
+    my $FORM = 'form:has([name=choose_again])';
+    my sub leads_back_ok ( $c, $id, $first, $second ) {
+        $c->text_like( "$FORM button", qr/\A\s*Choose another place\s*\z/, '... it has the way to another place' );
+        sent_ok( $c, { choose_again => 1 }, 'choose-destination', $FORM );
+        like $c->tx->req->url->path, qr/$id/, '... in the same run';
+        $c->element_exists_not( '[role=alert]', '... and there is nothing to explain' )->element_exists( qq{input[value="@{[ $second->id ]}"]}, '... with the other place in the list' );
+        is_deeply [ Registry::DAO::WorkflowRun->find( $db, { id => $id } )->data->@{qw( change_destination_id change_outcome change_hold )} ], [ (undef) x 3 ], '... and nothing left of the choice before';
+        sent_ok( $c, { target_occurrence_id => $second->id }, 'decide' );
+        sent_ok( $c, {}, 'hold-target' );
+        sent_ok( $c, {}, 'complete-change' );
+        return;
+    }
+    my sub id_of ($c) { return $c->tx->req->url->path =~ m{/entitlement-change/([0-9a-f-]{36})/} ? $1 : undef }
+
+    # A dearer place is listed, and refused on the page of what it costs.
+    my ( $dear,  $dear_sold )  = place( "Dear $made", { price_cents => 9900 } );
+    my ( $other_place, $other_sold ) = place("Other $made");
+    my ( $c, $held ) = begun( 'a price that the change may not have', $dear_sold, $other_sold );
+    sent_ok( $c, { target_occurrence_id => $dear->id }, 'decide' );
+    $c->content_like( qr/can move only to the same price/, 'the page of the cost refuses it' );
+    leads_back_ok( $c, id_of($c), $dear, $other_place );
+
+    # A place that fills while the page of the hold is open.
+    my ( $first,  $first_sold )  = place("First $made");
+    my ( $second, $second_sold ) = place("Second $made");
+    ( $c, $held ) = begun( 'a place that fills before the hold', $first_sold, $second_sold );
+    sent_ok( $c, { target_occurrence_id => $first->id }, 'decide' );
+    sent_ok( $c, {}, 'hold-target' );
+    Registry::PriceOps::Hold->place( $db, { resource_id => $first->id, units => 1, workflow_run_id => $other->id, expires_at => \"clock_timestamp() + interval '1 hour'" } );
+    sent_ok( $c, {}, 'hold-target' );
+    $c->content_like( qr/That session has no room now; choose another/, 'the page of the hold refuses it' );
+    my $id = id_of($c);
+    leads_back_ok( $c, $id, $first, $second );
+
+    # Sent from an old page once the run has gone on: its hold stays.
+    $c->post_ok( "/entitlement-change/$id/hold-target" => form => { choose_again => 1 } )->status_is(302)->header_like( Location => qr{/complete-change\z}, 'an old page sends one to where the run is' );
+    is Registry::DAO::WorkflowRun->find( $db, { id => $id } )->data->{change_hold}{target_occurrence_id}, $second->id, '... with the place held';
+
+    # The same when the run goes on while that is being answered: this one was read before.
+    ( $c, $held ) = begun( 'two answers at once', ( place("Third $made") )[1], ( my ( $fourth, $fourth_sold ) = place("Fourth $made") )[1] );
+    sent_ok( $c, { target_occurrence_id => $fourth->id }, 'decide' );
+    sent_ok( $c, {}, 'hold-target' );
+    $id = id_of($c);
+    my $before = Registry::DAO::WorkflowRun->find( $db, { id => $id } );
+    sent_ok( $c, {}, 'complete-change' );
+    $before->process( $db, $before->next_step($db), { choose_again => 1 } );
+    my $now = Registry::DAO::WorkflowRun->find( $db, { id => $id } );
+    is_deeply [ $now->next_step($db)->slug, $now->data->{change_hold}{target_occurrence_id} ], [ 'complete-change', $fourth->id ], 'the run is where it went, with its hold';
 };
 
 done_testing;
