@@ -149,19 +149,16 @@ See README.md for complete production deployment checklist and configuration det
 ## Perl Development
 
 <!-- Backend: pvm -->
-<!-- Include the perl:using-pvm skill for toolchain commands -->
+
+The `perl-development` plugin has the skills for this section. `.claude/settings.json` turns it on; if it is missing, run `claude plugin install perl-development@perigrin-marketplace`. Its toolchain commands are in `perl-development:using-pvm`.
 
 ### Version Detection
 
-Before writing Perl code, detect the active version:
+`.perl-version` says 5.42.0, so before writing Perl, read `perl-development:writing-perl-5-42`. When that file changes, take the skill of the new version (`perl-development:detect-version` has the list).
 
-1. Read `.perl-version` if present
-2. Run `pvm current` (or backend equivalent) if absent
-3. Check for `use VERSION` in existing source files
+### Where Registry Differs From The Skills
 
-Select the appropriate writing skill:
-- Perl 5.42.x -> `perl:write-5.42`
-- Perl 5.40.x -> `perl:write-5.40`
-- Perl 5.38.x -> `perl:write-5.38`
-- Perl 5.36.x -> `perl:write-5.36`
-- Perl 5.20-5.34 or CPAN dist -> `perl:write-toolchain`
+- **Classes use Object::Pad**, not the native `class` feature: `use Object::Pad;` and `class Foo :isa(Bar) { ... }`, as under Key Patterns above. Registry needs it: an Object::Pad class can inherit from a class of blessed hashes, such as `Mojolicious::Controller`, and a native class cannot.
+- **Tests use `Test::More`** and `Test::Mojo`. Do not move them to Test2.
+
+For the rest, follow the file you are in, and change no other line only for its style.
