@@ -158,7 +158,7 @@ The `perl-development` plugin has the skills for this section. `.claude/settings
 
 ### Where Registry Differs From The Skills
 
-- **Classes use Object::Pad**, not the native `class` feature: `use Object::Pad;` and `class Foo :isa(Bar) { ... }`, as under Key Patterns above.
+- **Classes use Object::Pad**, not the native `class` feature: `use Object::Pad;` and `class Foo :isa(Bar) { ... }`, as under Key Patterns above. Registry needs it: an Object::Pad class can inherit from a class of blessed hashes, such as `Mojolicious::Controller`, and a native class cannot.
 - **Tests use `Test::More`** and `Test::Mojo`. Do not move them to Test2.
 
 For the rest, follow the file you are in, and change no other line only for its style.
