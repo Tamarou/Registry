@@ -514,12 +514,16 @@ class Registry :isa(Mojolicious) {
             return Registry::DAO::Resource->range_words( $first, $last );
         } );
 
-        # Whether families can choose a price of the program $id as things are: { program, payments_ready }, for the page that a
-        # finished run stays on. Asked when that page is shown, since a person changes both after it.
-        $self->helper( on_sale_state => sub ( $c, $id ) {
+        # A price of the program $id for the sessions @$sessions, as things are: { program, payments_ready, sessions }, the names of
+        # those, for the page that a finished run stays on. Asked when that page is shown, since a person changes them after it.
+        $self->helper( price_state => sub ( $c, $id, $sessions ) {
             my $db     = $c->dao->db;
             my $tenant = Registry::DAO::Tenant->find( $db, { slug => $c->tenant } );
-            return { program => Registry::DAO::Project->find( $db, { id => $id } ), payments_ready => $tenant && $tenant->stripe_connect_ready };
+            return {
+                program        => Registry::DAO::Project->find( $db, { id => $id } ),
+                payments_ready => $tenant && $tenant->stripe_connect_ready,
+                sessions       => [ map { my $session = Registry::DAO::Resource->find( $db, { id => $_ } ); $session ? $session->name_with_days($db) : () } @$sessions ],
+            };
         } );
 
         # What the step had against the answer to $field, for a page that is written by hand: error_marks goes inside the tag of

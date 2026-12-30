@@ -45,6 +45,43 @@ subtest 'a price that is published is not on sale before its program is' => sub 
     $db->query(q{UPDATE registry.tenants SET stripe_connect_account_id = NULL WHERE slug = 'talks'});
 };
 
+subtest 'dates are told, and that they lie in the past' => sub {
+    my $schedule = sub ( $class, $first, $last ) {
+        return $c->submit( admin => $c->start( admin => 'in-studio-schedule' ), { class_project_id => $class, location_id => $c->hall->id, teacher_id => $c->who('admin')->{user}->id,
+            weekdays => ['saturday'], start_time => '10:00', duration => 60, first_date => $first, last_date => $last } )->{text};
+    };
+    $c->talk( admin => $c->start( admin => 'in-studio-class-setup' ), { class_mode => 'create', class_name => 'Wheel', location_id => $c->hall->id, seats_per_occurrence => 6 } );
+    my $wheel = $db->query(q{SELECT id FROM projects WHERE name = 'Wheel'})->array->[0];
+    my $past  = 'Some of these dates are in the past.';
+    my $text  = $schedule->( $wheel, '2026-01-09', '2026-01-30' );
+    like $text, qr/^3 created \(2026-01-10 to 2026-01-24\); 0 already existed/m, 'a schedule says from when to when';
+    like $text, qr/\Q$past\E/, 'and that it is over';
+    $text = $schedule->( $wheel, '2099-01-09', '2099-01-10' );
+    like $text, qr/^1 created \(2099-01-10\); 0/m, 'one date is said once';
+    unlike $text, qr/in the past/, 'and one to come is not over';
+    $text = $schedule->( $wheel, '2026-01-09', '2026-01-30' );
+    like $text, qr/^0 created; 3 already existed/m, 'where none was made there is none to tell';
+
+    my @all = $c->program( 'Old week', 'Next week' );
+    $all[1]->@{qw( first_day last_day )} = qw( 2026-01-05 2026-01-09 );
+    $all[2]->@{qw( first_day last_day )} = qw( 2099-06-01 2099-06-05 );
+    $all[6] = { sibling => 'none', early_bird_until => '2026-01-02T00:00' };
+    my $at = $c->talk( admin => $c->start( admin => 'session-setup' ), @all[ 0 .. 2 ] );
+    like $at->{text}, qr/^- Old week: 2026-01-05 to 2026-01-09, .*no waitlist\. Some of these days are in the past\.$/m, 'the list of sessions says it of the one';
+    like $at->{text}, qr/^- Next week: 2099-06-01 to 2099-06-05, .*no waitlist$/m, 'and not of the other';
+    $at = $c->talk( admin => $at, @all[ 3 .. $#all - 1 ] );
+    my $both = 'Old week, 2026-01-05 to 2026-01-09; Next week, 2099-06-01 to 2099-06-05';
+    like $at->{text}, qr/^\Q$both\E$/m, 'the review names the sessions with their days';
+    like $at->{text}, qr/^Only until 2026-01-02 00:00 in the location's time, which is in the past$/m, 'and says of an early-bird price that it is over';
+    $at = $c->submit( admin => $at, {} );
+    like $at->{text}, qr/^It covers \Q$both\E\.$/m, 'and so does the last page';
+
+    @all = $c->program('Early week');
+    $all[5] = { sibling => 'none', early_bird_until => '2099-01-02T00:00' };
+    $at = $c->talk( admin => $c->start( admin => 'session-setup' ), @all[ 0 .. $#all - 1 ] );
+    like $at->{text}, qr/^Only until 2099-01-02 00:00 in the location's time$/m, 'one that is not over is as it was';
+};
+
 subtest 'an earlier step that a later page corrects' => sub {
     my %attic = ( name => 'Attic', street_address => '1 Main St', city => 'Albany', state => 'NY', postal_code => '12207', capacity => 5, time_zone => 'America/New_York' );
     my $at    = $c->submit( admin => $c->start( admin => 'location-management' ), {}, option => 'Create New Location' );

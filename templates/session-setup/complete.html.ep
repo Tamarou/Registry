@@ -4,11 +4,12 @@
 % title 'Price published';
 % my $basics = stash('offer_basics') // {};
 % my $program = stash('session_program') // {};
-% my $state = on_sale_state($program->{project_id});
+% my $state = price_state($program->{project_id}, $basics->{resource_ids} // []);
 % my $named = $state->{program} ? $state->{program}->name : '';
 
 <section class="card">
   <h2><%= $basics->{offer_name} %> is published</h2>
+  <p>It covers <%= join '; ', @{ $state->{sessions} } %>.</p>
   <p>This version of the price cannot be changed.</p>
   % if ($state->{program} && $state->{program}->status eq 'published') {
   <p>The program "<%= $named %>" is published, so families can choose this price for each session it covers that is published too.</p>

@@ -36,10 +36,11 @@
       <%= day_range( $session->@{qw( first_day last_day )} ) %>, <%= $session->{days} %> days,
       <%= $session->{capacity} %> seats,
       % if ($session->{waitlist}{kind} eq 'queue') {
-      a waitlist holding a freed seat <%= $session->{waitlist}{offer_hold_hours} %> hours
+      a waitlist holding a freed seat <%= $session->{waitlist}{offer_hold_hours} %> hours\
       % } else {
-      no waitlist
+      no waitlist\
       % }
+<%= $session->{is_past} ? '. Some of these days are in the past.' : '' %>
     </li>
   % }
   </ul>
