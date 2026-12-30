@@ -146,6 +146,7 @@ subtest 'an answer that does not fit changes nothing' => sub {
     $try->( 'a step that is not the one', { %$at, step => 'offer-price' }, { price_cents => 5 }, 'waiting', [$MOVED_ON] );
     $try->( 'no step at all', { %$at, step => 'nowhere' }, {}, 'waiting', [$MOVED_ON] );
     $try->( 'a state that is over', { %$at, state => $at->{state} - 1 }, $week, 'waiting', [$MOVED_ON] );
+    $try->( 'with answers that do not fit either', { %$at, state => $at->{state} - 1 }, { nope => 1 }, 'waiting', [$MOVED_ON] );
     $try->( 'one that is yet to come', { %$at, state => $at->{state} + 1 }, $week, 'waiting', [$MOVED_ON] );
 
     # The browser went on.
@@ -216,6 +217,9 @@ subtest 'the same call twice is done once' => sub {
 subtest 'two calls at once are done once' => sub {
     my ( $at, $week ) = at_sessions('Both week');
     my $args = $talks->answering( $at, $week );
+
+    # A call that got past the first would wait for this test, which waits for it: it gives up instead.
+    $test_db->db->db->query( sprintf q{ALTER DATABASE %s SET lock_timeout = '20s'}, $test_db->db->db->dbh->quote_identifier( $test_db->db->db->dbh->{pg_db} ) );
 
     # The first is held up inside its step, by a lock on what it writes.
     my $watch = $test_db->db->connect_schema('talks');
