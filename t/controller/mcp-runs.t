@@ -48,6 +48,31 @@ my $DIED  = 'Something went wrong in Registry at this step. Ask run_status where
 sub run_of ($told) { return Registry::DAO::WorkflowRun->find( $db, { id => $told->{run} } ) }
 sub record ($told) { return [ map { join ' ', $_->step, $_->outcome } Registry::DAO::WorkflowRunStep->of_run( $db, $told->{run} )->@* ] }
 
+subtest 'an empty answer is told what is missing' => sub {
+    my %says = (
+        'program-creation'            => 'Choose a program type',
+        'program-location-assignment' => 'There is no program yet. Create one first.',
+    );
+    my %seen;
+    my $empty = sub ($slug) {
+        my $at = $talks->start( admin => $slug );
+        return if $at->{options};    # one of these has to be named
+        my $told = $talks->submit( admin => $at, {} );
+        is $told->{outcome}, 'refused', "$slug: it is refused";
+        ok scalar( ( $told->{errors} // [] )->@* ), 'in words';
+        $seen{$slug} = 1;
+        return $told->{errors};
+    };
+    # The last page of user-creation, which is the person's, asks for the name and address again.
+    for my $slug ( map { $_->{slug} } grep { $_->{is_task} && $_->{slug} ne 'user-creation' } $talks->given( admin => 'list_workflows' )->{workflows}->@* ) {
+        my $errors = $empty->($slug);
+        is_deeply $errors, [ $says{$slug} ], 'with what is missing' if $says{$slug};
+    }
+    is scalar( grep { $seen{$_} } keys %says ), 2, 'also these two';
+    Test::Registry::Fixtures::create_project( $db, { name => 'Kite Club', slug => 'kite-club' } );
+    is_deeply $empty->('program-location-assignment'), ['Choose a program'], 'and with a program to choose';
+};
+
 subtest 'a program is set up from start to end' => sub {
     my ( $program, $first, $second, @rest ) = $talks->program( 'Week 1', 'Week 2' );
     my $publish = pop @rest;

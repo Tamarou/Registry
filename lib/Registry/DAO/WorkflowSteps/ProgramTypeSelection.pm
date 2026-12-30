@@ -28,8 +28,8 @@ method process ($db, $form_data, $run = undef) {
         };
     }
 
-    # No selection submitted -- stay on this step to show the form
-    return { stay => 1 };
+    # A form with nothing chosen sends nothing, as a run's start does.
+    return { stay => 1, errors => ['Choose a program type'] };
 }
 
 method prepare_template_data ($db, $run, $params = {}) {
