@@ -275,6 +275,51 @@ subtest 'a deploy whose outcome is wrong leaves nothing behind' => sub {
     $db->disconnect;
 };
 
+# The deploy committed and sqitch never came to note it: the container was stopped, the connection was lost, or the
+# verify after it failed. Sqitch takes back the changes before it, and has no record of this one.
+subtest 'a deploy that sqitch did not record goes through again' => sub {
+    my ( $uri, $db ) = before('unrecorded');
+    my $v7    = current($db)->{id};
+    my %id    = map { $_ => tenant( $db, $_ ) } qw( holds_open holds_until came_between left_behind );
+    my $until = q{tstzrange(now() - interval '1 week', now() + interval '1 week', '[)')};
+    holds( $db, $v7, $OPEN,  holder_tenant_id => $id{holds_open} );
+    holds( $db, $v7, $until, holder_tenant_id => $id{holds_until} );
+    sqitch_ok( 'it deploys', $uri, 'deploy', '--verify', @TO_CHANGE );
+    my $v8 = current($db);
+    holds( $db, $v8->{id}, $OPEN, holder_tenant_id => $id{came_between} );
+
+    my sub all_of_solo () {
+        return [ resources($db), current($db), terms( $db, $v8->{id} ), rights( $db, $v8->{id} ), map { entitlements( $db, holder_tenant_id => $id{$_} ) } qw( holds_open holds_until came_between ) ];
+    }
+    my sub forget_record () {
+        $db->query( 'DELETE FROM sqitch.dependencies WHERE change_id IN (SELECT change_id FROM sqitch.changes WHERE change = ?)', $CHANGE );
+        $db->query( 'DELETE FROM sqitch.changes WHERE change = ?', $CHANGE );
+        return;
+    }
+    my $was = all_of_solo();
+    for my $time (qw( once twice )) {
+        forget_record();
+        sqitch_ok( 'the change before it reverts', $uri, 'revert', '-y', '--to', 'offers-removed-at^' );
+        sqitch_ok( "it deploys again, $time", $uri, 'deploy', '--verify', @TO_CHANGE );
+        is_deeply all_of_solo(), $was, 'and Solo and its holders are as they were';
+    }
+
+    # Nobody can accept v7 any more, so this one is written past the guard.
+    my $tx = $db->begin;
+    $db->query('SET LOCAL session_replication_role = replica');
+    $db->query( qq{INSERT INTO registry.entitlements (holder_tenant_id, offer_id, offer_version_id, payment_plan_id, plan_kind, terms_version, in_effect)
+                   VALUES (?, ?, ?, 'revenue_share', 'percentage_of_sales', '2026-11-01', $until)}, $id{left_behind}, $SOLO, $v7 );
+    $tx->commit;
+    my ($left) = entitlements( $db, holder_tenant_id => $id{left_behind} )->@*;
+    forget_record();
+    sqitch_ok( 'it deploys with a holder still on the version before', $uri, 'deploy', '--verify', @TO_CHANGE );
+    my ( $old, $new ) = entitlements( $db, holder_tenant_id => $id{left_behind} )->@*;
+    is_deeply [ $old->@{qw( state ends )}, $new->@{qw( offer_version_id state payment_plan_id terms_version ends )} ],
+        [ 'expired', $new->{starts}, $v8->{id}, 'active', $left->@{qw( payment_plan_id terms_version ends )} ], 'who moves as the others did';
+    is_deeply all_of_solo(), $was, 'and the others stay as they are';
+    $db->disconnect;
+};
+
 subtest 'it stops when the version before is not on sale' => sub {
     my ( $uri, $db ) = before('solo_other');
     my $v7 = current($db);
