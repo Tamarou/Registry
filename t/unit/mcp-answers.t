@@ -16,6 +16,7 @@ use Test::Registry::DB;
 use Test::Registry::Fixtures;
 use Test::Registry::Helpers qw( authenticate_as days_from_now import_all_workflows join_tenant );
 use Test::Registry::Mojo;
+use Registry::DAO::Offer;
 use Registry::DAO::ProgramType;
 use Registry::DAO::Project;
 use Registry::DAO::Resource;
@@ -368,6 +369,9 @@ subtest 'without answers the form is what a browser would send' => sub {
         start_time => '02:30', duration => 60, first_date => '2027-03-13', last_date => '2027-03-14' } ] );
     walk( 'offer-publishing', [ resource => { resource_mode => 'class', class_project_id => $class->id } ], [ 'offer-basics' => { offer_name => 'Figure nights' } ], $price,
         [ 'one-time-payment' => { one_time => 'declined' } ], [ 'percentage-of-sales-payment' => { percentage_of_sales => 'offered', rate_percent => '2.5' } ], @policies );
+    my $nights = Registry::DAO::Offer->find( $db, { name => 'Figure nights' } )->id;
+    walk( 'offer-withdrawal', [ choose => { action => 'choose', offer => $nights } ], [ confirm => { action => 'off_sale' } ] );
+    walk( 'offer-withdrawal', [ choose => { action => 'choose', offer => $nights } ], [ confirm => { action => 'remove' } ] );
     walk( 'program-location-assignment', [ 'select-program' => { project_id => $program->id } ], [ 'choose-locations' => { location_ids => [ map { $_->id } values %place ] } ],
         [ 'configure-location' => { map { ( "location_configs[$_][capacity]" => 'many', "location_configs[$_][schedule]" => 'custom', "location_configs[$_][notes]" => $TYPED ) } map { $_->id } values %place } ],
         [ 'configure-location' => { map { ( "location_configs[$_][capacity]" => 5, "location_configs[$_][schedule][monday]" => '15:00' ) } map { $_->id } values %place } ],
