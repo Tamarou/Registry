@@ -402,7 +402,7 @@ subtest 'over the limit the answer is a sentence' => sub {
     my $many   = $read->('admin');
     is $t->tx->res->code, 200, 'one more is answered';
     ok $many->{result}{isError}, 'and refused';
-    like $many->{result}{content}[0]{text}, qr/\AYou can read 30 pages a minute\. Please try again in [1-9]\d* seconds\.\z/, 'in a sentence that says when';
+    like $many->{result}{content}[0]{text}, qr/\AThat is more than 30 calls a minute for pages and tasks\. Please try again in [1-9]\d* seconds\.\z/, 'in a sentence that says when';
     ok !$many->{result}{structuredContent}, 'with nothing of the page';
     is_deeply $rows->(), $before, 'no run is begun, and it is not metered';
     my $overview = mcp( $t, $WHO{admin}->@{qw( host token )}, 'tools/call', { name => 'tenant_overview', arguments => {} } );
@@ -412,7 +412,7 @@ subtest 'over the limit the answer is a sentence' => sub {
     my $list = sub ($who) { return mcp( $t, $WHO{$who}->@{qw( host token )}, 'tools/call', { name => 'list_workflows', arguments => {} } )->{result} };
     my $told = $list->('admin');
     ok $told->{isError}, 'the list is refused too';
-    like $told->{content}[0]{text}, qr/\AYou can read 30 pages a minute\. /, 'with the same sentence';
+    like $told->{content}[0]{text}, qr/\AThat is more than 30 calls a minute for pages and tasks\. /, 'with the same sentence';
     is_deeply $rows->(), [ $before->[0], $before->[1] + 1 ], 'and only the other tool was metered';
     ok !$list->('staff')->{isError}, 'another person has theirs' for 1 .. 29;
     ok !$read->('staff')->{result}{isError}, 'and reads as the thirtieth';

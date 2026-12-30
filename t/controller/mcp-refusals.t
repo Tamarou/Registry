@@ -304,7 +304,7 @@ subtest 'answers count in the thirty a minute' => sub {
     $talks->given( admin => 'run_status', { run => $at->{run} }, $t ) for 1 .. 10;
     $talks->given( admin => 'read_page', { page => 'program-setup' }, $t ) for 1 .. 9;
     like $talks->changes_nothing( 'one more', sub { $talks->refusal( admin => 'submit_step', $talks->answering( $at, $week ), $t ) } ),
-        qr/\AYou can read 30 pages a minute\. Please try again in [1-9]\d* seconds\.\z/, 'is refused in a sentence that says when';
+        qr/\AThat is more than 30 calls a minute for pages and tasks\. Please try again in [1-9]\d* seconds\.\z/, 'is refused in a sentence that says when';
     is made('Counted week'), 0, 'and submits nothing';
 };
 

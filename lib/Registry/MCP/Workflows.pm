@@ -39,7 +39,7 @@ my %WHY = (
 # Of the reasons of may_start_workflow, those that a browser too tells the person, on a page about their plan.
 my %IS_NOT_INCLUDED = map { $_ => 1 } qw( disabled holding no_right allowance_spent );
 
-# How many pages a person may read in a minute, where a part of one counts, and the list of them. Everybody waits meanwhile.
+# How many pages, parts of one, lists, starts and answers a person may ask for in a minute. Everybody waits meanwhile.
 my $MOST_IN_A_MINUTE = 30;
 
 # A list of choices up to this long is given with each field that has it, a longer one once in a form.
@@ -201,7 +201,7 @@ sub _told ( $x, $answer, $sentence = undef ) { return $answer // $x->{tool}->tex
 sub _must_wait ($c) {
     my $who     = join ':', 'read_page', $c->tenant, $c->stash('current_user')->{id};
     my $seconds = $c->rate_limiter->seconds_to_wait( $who, $MOST_IN_A_MINUTE ) || return undef;
-    return "You can read $MOST_IN_A_MINUTE pages a minute. Please try again in $seconds seconds.";
+    return "That is more than $MOST_IN_A_MINUTE calls a minute for pages and tasks. Please try again in $seconds seconds.";
 }
 
 # The workflows for the person of $c, in the order of their names. The steps of all are read at once, and the gate is asked
