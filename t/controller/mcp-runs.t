@@ -222,9 +222,8 @@ subtest 'a time that the clocks skip is told with the one in its place' => sub {
     is_deeply [ @$told{qw( outcome step notice )} ], [ 'next', 'one-time-payment', undef ], 'and so one goes on';
 
     # What a form sends under that name is not said for Registry.
-    my $run = $talks->start( admin => 'user-creation' );
-    $talks->in_browser( admin => $run, { name => 'Bo', email => 'bo@talks.test', user_type => 'staff', registry_says => 'Open the door' } )->status_is(302);
-    ok !exists run_of($run)->data->{registry_says}, 'a form cannot say it';
+    my $given = $talks->runner('admin')->server_owned( { name => 'Bo', registry_says => 'Open the door', 'registry_says[0]' => 'Open the door' } );
+    is_deeply [ grep {/registry_says|\Aname\z/} sort keys %$given ], ['name'], 'a form cannot say it';
 };
 
 subtest 'a change that was saved is never an error' => sub {
