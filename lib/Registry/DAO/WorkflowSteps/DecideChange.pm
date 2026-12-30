@@ -16,6 +16,7 @@ class Registry::DAO::WorkflowSteps::DecideChange :isa(Registry::DAO::WorkflowSte
     use Registry::DAO::WorkflowSteps::ChooseChangeTarget;
 
     method process ( $db, $form_data, $run = undef ) {
+        return Registry::DAO::WorkflowSteps::ChooseChangeTarget->another_place( $db, $run ) if $form_data->{choose_again};
         my $decided = __PACKAGE__->decide( $db, $run );
         return { stay => 1, errors => $decided->{errors} } if $decided->{errors};
 

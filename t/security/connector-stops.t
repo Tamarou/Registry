@@ -51,6 +51,7 @@ my %TABLE = (
     'offer-publishing' => { map { $_ => 'open' }
             qw( resource offer-basics offer-price one-time-payment percentage-of-sales-payment refund-policy
             change-policy use-policy expiry-policy publish complete ) },
+    'offer-withdrawal'              => { map { $_ => 'open' } qw( choose confirm complete ) },
     'page-editor'                   => { pages   => 'not yet' },
     'platform-dashboard'            => { landing => 'open' },
     'platform-fee-refund-exception' => { map { $_ => 'money' } qw( find-payment confirm apply complete ) },
@@ -130,7 +131,7 @@ subtest 'every shipped step is where the table says' => sub {
         is_deeply \%said, $TABLE{$slug}, "$slug: each step, and no other";
         $count{$_}++ for values %said;
     }
-    is_deeply \%count, { open => 65, people => 37, 'not yet' => 8, money => 6, access => 2, agreement => 1 },
+    is_deeply \%count, { open => 68, people => 37, 'not yet' => 8, money => 6, access => 2, agreement => 1 },
         'as many of each as were judged';
 };
 
@@ -280,6 +281,9 @@ my %ALLOWED = (
     },
     'Registry::DAO::WorkflowSteps::SessionProgram' => {
         'workflow_runs' => [ 1, 'It reads one id from its own run, so that a program is made once.' ],
+    },
+    'Registry::DAO::WorkflowSteps::TakeBackOffer' => {
+        '->refund' => [ 1, "It asks a version for its refund rule in words, and no money moves." ],
     },
     'Registry::DAO::WorkflowSteps::UsePolicy' => {
         'entitlement' => [ 1, 'A comment says what the policy is about; the step stores a choice.' ],

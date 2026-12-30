@@ -120,9 +120,9 @@ method process ($db, $form_data, $run) {
         return { next_step => 'complete' };
     }
     
-    # Show generation form
     return {
         next_step => $self->id,
+        errors => ['Tick the box to have the sessions made.'],
         data => $self->prepare_data($db, $run)
     };
 }

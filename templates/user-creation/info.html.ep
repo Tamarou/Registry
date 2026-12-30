@@ -7,15 +7,17 @@
         <p>Enter the details for the new user account.</p>
     </header>
 
+    %= include 'errors/_of_step'
+
     <form action="<%= $action %>" method="post" class="registry-form">
         <div class="form-group">
             <label for="name">Name</label>
-            <input type="text" name="name" id="name" required />
+            <input type="text" name="name" id="name" value="<%= stash('name') %>" required />
         </div>
 
         <div class="form-group">
             <label for="email">Email address</label>
-            <input type="email" name="email" id="email" required />
+            <input type="email" name="email" id="email" value="<%= stash('email') %>" required />
             <small>They sign in with a link sent to this address.</small>
         </div>
 
@@ -30,11 +32,9 @@
         <div class="form-group">
             <label for="user_type">Account type</label>
             <select name="user_type" id="user_type" required>
-                <option value="parent">Parent</option>
-                <option value="student">Student</option>
-                <option value="staff">Staff</option>
-                % if ($caller_type eq 'admin') {
-                    <option value="admin">Administrator</option>
+                % my $chosen = stash('user_type') // 'parent';
+                % for my $type ([ parent => 'Parent' ], [ student => 'Student' ], [ staff => 'Staff' ], $caller_type eq 'admin' ? [ admin => 'Administrator' ] : ()) {
+                <option value="<%= $type->[0] %>"<%= $type->[0] eq $chosen ? ' selected' : '' %>><%= $type->[1] %></option>
                 % }
             </select>
         </div>

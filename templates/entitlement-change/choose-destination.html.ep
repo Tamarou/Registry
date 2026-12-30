@@ -1,10 +1,13 @@
 %# ABOUTME: entitlement-change step: the person picks where to move the booking, from the targets its policy lists.
-%# ABOUTME: Lists the run's change_targets, which ChooseChangeTarget wrote: on sale and with room, each at its price.
+%# ABOUTME: Lists the run's change_targets, listed as the page is shown: each with room, at its price. Says why, when a change could not be made and led back here.
 % extends 'layouts/workflow';
 % title 'Choose a new place';
 % stash description => 'Choose where to move this booking.';
 % my $targets = stash('change_targets') // [];
 %= include 'errors/_of_step'
+% if (!@{ stash('errors') // [] } and my $why = stash('change_again')) {
+<div class="alert alert-error" role="alert"><p><%= $why %></p></div>
+% }
 
 <form method="POST" action="<%= $action %>">
   % if (@$targets) {
@@ -21,6 +24,7 @@
     <button type="submit" class="btn btn-primary">Continue</button>
   </div>
   % } else {
-  <p>There is no other place with room for this booking.</p>
+  <p>There is no other place with room for this booking. It stays as it is.</p>
+  <p><a class="btn btn-primary" href="<%= home_url %>">Keep your booking</a></p>
   % }
 </form>

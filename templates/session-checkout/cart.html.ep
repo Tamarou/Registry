@@ -19,7 +19,19 @@
 <section class="card">
   <ul>
     % for my $line (@$lines) {
-    <li><%= $line->{child} %>: <%= $line->{session} %>, <%= $line->{offer} %>, $<%= $line->{price} %>. <%= $line->{plan} %></li>
+    <li><%= $line->{child} %>: <%= $line->{session} %>, <%= $line->{offer} %>, $<%= $line->{price} %>. <%= $line->{plan} %>
+      % if (defined $line->{problem}) {
+      <p><strong><%= $line->{problem} %>.</strong> Remove it to go on.</p>
+      % }
+      % unless ($line->{is_promised}) {
+      <form method="POST" action="<%= $action %>">
+        <input type="hidden" name="action" value="remove_line">
+        <input type="hidden" name="family_member_id" value="<%= $line->{family_member_id} %>">
+        <input type="hidden" name="resource_id" value="<%= $line->{resource_id} %>">
+        <button type="submit" class="btn btn-outline btn-sm" aria-label="Remove <%= $line->{child} %>, <%= $line->{session} %>">Remove</button>
+      </form>
+      % }
+    </li>
     % }
   </ul>
   <form method="POST" action="<%= $action %>">

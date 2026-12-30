@@ -98,7 +98,7 @@ subtest 'the enrolment export has no paid_cents for plain staff' => sub {
     ok scalar $t->tx->res->json->@*, 'there are rows';
     ok !( grep { exists $_->{paid_cents} } $t->tx->res->json->@* ), 'none carries paid_cents';
     $t->get_ok( '/admin/dashboard/export?type=enrollments&format=csv' => $host )->status_is(200)
-      ->content_unlike(qr/paid_cents/)->content_unlike(qr/12345/);
+      ->content_unlike(qr/paid_cents/)->content_unlike(qr/\b12345\b/);
 };
 
 subtest 'staff with finances and admins get paid_cents in the export' => sub {

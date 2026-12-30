@@ -42,5 +42,8 @@
   </div>
   % } else {
   <p>This class has no offers on sale.</p>
+  <div class="form-actions">
+    <button type="submit" name="choose_again" value="1" class="btn btn-primary">Choose another class</button>
+  </div>
   % }
 </form>

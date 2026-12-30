@@ -258,8 +258,8 @@ the author's resource `run:<slug>` (ADR 004, rulings (b) and (c), and
   such version, and since v3 the same migration moves the active holders at
   the same price. The sweep (see Lapse) then copies what is new to them.
   When a holder outside SACP exists, perigrin decides whether that stays the rule.
-- **Tenants hold their run rights through Solo.** The version in force, v7
-  (`solo-grants-page-editor`), lists a run right for every shipped workflow
+- **Tenants hold their run rights through Solo.** The version in force, v8
+  (`solo-grants-offer-withdrawal`), lists a run right for every shipped workflow
   that `Registry::WorkflowDivergence::never_copied` does not name, the page
   editor (`run:page-editor`) among them. Those it names are `registry`'s: the
   signup funnel, the apex storefront, the platform's screens and its home. A
@@ -854,6 +854,7 @@ It is `'open'` or the reason why the step is closed:
 - A step of the plain base class cannot say what it is for. `%BASE_STEP` in `lib/Registry/MCP/Stops.pm` does, by workflow and step.
 - Only shipped workflows are open. One that a tenant or the platform's admin built is `not yet`, whatever its classes say, and nothing in a database row can open a step.
 - Add the step to the table in `t/security/connector-stops.t`. That test also searches open classes for words that reach money, accounts, roles, terms or people, and asks for a reason where it finds some. It cannot see what a called DAO does, so it does not replace reading the class.
+- A new workflow whose first step is open needs answers in `t/lib/Test/Registry/Walks.pm`. `t/e2e/connector-walks-every-workflow.t` carries out every task there through `/mcp`, and fails for one that has none. It also looks for fields without a label, radio buttons without a legend, and answers that are lost when nothing is submitted.
 
 ### What the Claude connector may not read on a page
 

@@ -43,8 +43,8 @@
 
                 <!-- Schedule Configuration -->
                 <% if ($standard_times && keys %$standard_times) { %>
-                    <div class="form-group">
-                        <span class="form-label">Schedule Template</span>
+                    <fieldset class="form-group">
+                        <legend class="form-label">Schedule Template</legend>
                         <% for my $template_name (sort keys %$standard_times) { %>
                             <% my $template = $standard_times->{$template_name}; %>
                             <label class="check-row">
@@ -66,7 +66,7 @@
                                    value="custom"<%= ( $typed{schedule} // '' ) eq 'custom' ? ' checked' : '' %>>
                             <strong>Custom Schedule</strong>
                         </label>
-                    </div>
+                    </fieldset>
                 <% } %>
 
                 <!-- Notes -->

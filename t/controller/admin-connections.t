@@ -11,6 +11,9 @@ use Test::Registry::Helpers qw( authenticate_as join_tenant );
 use Test::Registry::Connector qw( connector_tenant connected_client );
 use Registry::DAO::OAuthToken;
 use Registry::DAO::User;
+use Registry::DAO::Workflow;
+use Registry::DAO::WorkflowRunStep;
+use Test::Registry::Helpers qw( own_run_right );
 
 local $ENV{REGISTRY_BASE_DOMAINS}        = 'localhost';
 local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 1;
@@ -143,6 +146,43 @@ subtest 'a grant at another tenant is neither listed nor revocable here' => sub 
     $t->post_ok( "/admin/connections/$og/revoke" => $h )->status_is(302);
     $t->get_ok( '/admin/connections' => $h )->content_like(qr/That connection was not found\./);
     ok Registry::DAO::OAuthToken->authenticate( $odb, $oc->{access_token}, $other->{tenant}->id ), 'the other tenant\'s token still works';
+};
+
+subtest 'what each app did as you' => sub {
+    my $workflow = Registry::DAO::Workflow->create( $db, { slug => 'glazing', name => 'Glaze <pots>', description => 'x' } );
+    $workflow->add_step( $db, { slug => 'mix', label => 'Mix it', description => 'Mix the glaze' } );
+    own_run_right( $db, $workflow );
+    my $run = $workflow->new_run( $db, {} );
+    my ( $one, $two, $theirs ) = map { connect_as( $p->{$_} ) } qw( admin admin staff );
+    my $did = sub ( $who, $app, $outcome, $step = 'mix' ) {
+        Registry::DAO::WorkflowRunStep->record( $db, { run_id => $run->id, step => $step, outcome => $outcome, by => { person => $p->{$who}->id, $app ? ( client => $app->{client_id} ) : () } } );
+    };
+    # Each app's list, by the address of its Disconnect button: a row is time, workflow, step and outcome.
+    my $lists = sub ($who) {
+        my $dom = as( $p->{$who} )->get_ok( '/admin/connections' => $h )->status_is(200)->tx->res->dom;
+        return { map { $_->attr('data-grant') => $_->find('tbody tr')->map( sub { $_->find('td')->map( sub { $_->all_text =~ s/\s+/ /gr =~ s/\A | \z//gr } )->to_array } )->to_array }
+                $dom->find('section[data-grant]')->each };
+    };
+    is_deeply $lists->('admin')->{ grant_of($one) }, undef, 'an app that did nothing has no list';
+
+    $did->( admin => $one, $_ ) for qw( refused stayed moved failed );
+    $did->( admin => $one, 'moved', 'a-step-that-is-gone' );
+    $did->( admin => undef, 'failed' );      # in a browser
+    $did->( staff => $theirs, 'refused' );
+    $did->( staff => $one,    'refused' );    # the same app, for somebody else
+    $did->( admin => $two, 'stayed' );
+    my $shown = $lists->('admin');
+    my $rows  = $shown->{ grant_of($one) };
+    is_deeply [ map { [ $_->@[ 1 .. 3 ] ] } @$rows ], [ [ 'Glaze <pots>', 'a-step-that-is-gone', 'Moved on' ], map { [ 'Glaze <pots>', 'Mix it', $_ ] } 'Failed', 'Moved on', 'Stayed', 'Refused' ],
+        'the newest first, by the label of the step, and how each ended';
+    like $rows->[0][0], qr/\A\d{4}-\d\d-\d\d \d\d:\d\d UTC\z/, 'and when';
+    is_deeply [ map { $_->[3] } $shown->{ grant_of($two) }->@* ], ['Stayed'], 'the other app has its own';
+    is scalar keys %$shown, 2, 'and nobody else\'s is there';
+    is_deeply [ map { $_->[3] } $lists->('staff')->{ grant_of($theirs) }->@* ], ['Refused'], 'who sees their own';
+
+    $did->( admin => $one, 'moved' ) for 1 .. 50;
+    $rows = $lists->('admin')->{ grant_of($one) };
+    is_deeply [ map { $_->[3] } @$rows ], [ ('Moved on') x 50 ], 'the last 50';
 };
 
 subtest 'parents are refused the screen' => sub {

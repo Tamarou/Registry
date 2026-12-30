@@ -104,6 +104,8 @@ If the tenant already has published offers, an **Offer** choice appears:
   are already chosen and filled in. Change only what differs; submitting each
   screen unchanged publishes a version with the same terms. A screen you have
   already answered in this run shows your answer.
+  An offer that was taken off sale is in the list too. Publishing puts it back on
+  sale.
 
 When **Name your offer** is answered again later in the run, the terms are
 reset:
@@ -184,7 +186,7 @@ Publish can also refuse with:
 
 | Message | Cause | What to do |
 |---|---|---|
-| "A newer version of this offer was published since this run began; start again" | Someone published a version of the same offer after this run read its current one | Start a new run |
+| "_name_ got a new version while you were working on this page. Nothing was published." It can also say that the offer was taken off sale, or removed | Somebody else changed the offer after you chose it | Press **Start again**. The offer is chosen already, if it is still there |
 | "Publishing this would leave signup with no platform offer to tenants, so nothing was saved" | The [platform-offer guard](#the-platform-offer-guard) refused it | Keep the version on "payment processing" with a percentage-of-sales plan |
 | "The offer could not be published, and nothing was saved. Please try again." | Any other failure | See the server log for the cause |
 
@@ -268,8 +270,59 @@ edited; the database refuses it.
 - **Entitlements already sold keep their terms.** Each entitlement names the
   version it was sold under, and keeps that version's price and policies after
   a new version is published.
+- **A make-up class that was promised stays.** A use policy can promise a
+  make-up class from another offer. That other offer can be taken off sale, and
+  an absence still earns the class. It cannot be removed while a version that is
+  on sale, or that somebody holds now or later, promises it. The refusal names
+  the offer that does.
+- **A new version can repeat what the one before says.** The offers that its use policy
+  or change policy names stay in the lists while they are off sale, marked
+  "(off sale)". To name another offer, it must be on sale. One that was removed is in
+  no list.
 - **A special arrangement is its own version, never an override.** There is no
   field that changes one customer's terms. Because a new version of an offer
   supersedes it for everyone, publish a special arrangement as a new offer,
   not as a new version of the existing one. `offer-publishing` does not set
   conditions on who may hold an offer.
+
+## 7. Taking back an offer
+
+On Payments, press **Take back an offer**. Only an admin sees the button, and only when
+there is an offer to take back. Choose the offer, and press **Continue**. The next page
+shows its price, what it sells, its refund rule, how many hold it, and whether somebody
+is buying it at this moment. Nothing has changed yet. The page has one button for it:
+
+| The offer is | The button | What it does |
+|---|---|---|
+| On sale | **Take it off sale** | Nobody new can get it. Whoever holds it keeps what they have, on the terms they agreed to |
+| Off sale, and nobody ever held it | **Remove this offer** | It goes out of your lists for good |
+| Off sale, and it cannot be removed | None | The page says why |
+
+- **Somebody who is buying it** when you take it off sale can finish while their place
+  is held.
+- **Somebody who holds it** keeps the right to move their booking, if the offer gave it:
+  among the places of the version they hold, at its price. They can move to another offer
+  only while that one is on sale.
+  When the change policy also refunds a difference, and another offer on sale has the
+  same place for less than they paid, they move to that one and get the difference back.
+- **To put it back on sale,** press **Put it back on sale** beside it on Payments, where it
+  is marked "(off sale)", or on the page above. You go through the publishing pages
+  with the offer chosen already, and its terms filled in. An offer over several
+  sessions, or one with terms that the pages do not have, such as allowances or meters,
+  has no such button: publish it as a new offer.
+- **An offer that was removed** cannot come back. Publish it as a new offer.
+
+If two people change an offer at the same time, the page reads it again before it does
+anything.
+
+What the page says when it cannot be done:
+
+| Message | What it means |
+|---|---|
+| "Every new tenant accepts this offer, so it stays on sale." | It is Solo, the offer that signup needs. The list does not have it |
+| "Signup needs an offer to tenants. Publish another one first." | It is the last offer that a new tenant could accept. Only the platform sees this |
+| "Take it off sale first." | Somebody put it back on sale while the page was open |
+| "Somebody has this offer or had it before. It stays in your lists, off sale, so that you can still see what they got." | It can be off sale for good, and is never removed |
+| "It is promised as a make-up class by _name_. It stays in your lists, off sale, until nobody is promised one any more." | Take back the offer with that name first. It counts until the last booking of it has ended |
+| "Somebody began to pay for it on _date_ and could still finish. Removing it has to wait until that payment is finished or cancelled." | Their card form is still open, or their payment is being booked or refunded |
+| "Somebody has a place held at this price until _time_. You can remove the offer after that, if they have not bought it." | They are paying, or they were offered a place from a waitlist |

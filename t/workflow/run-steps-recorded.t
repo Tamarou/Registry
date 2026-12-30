@@ -521,7 +521,7 @@ subtest 'a form cannot say how its step ended' => sub {
     for my $name ( 'step_outcome', 'step_outcome[x]', 'step_outcome[0]' ) {
         my $url = start( $t, 'user-creation', { $name => 'refused' } );
         is_deeply last_of($url), [ landing => 'moved', $admin->id, undef ], "$name: at the start";
-        post( $t, $url, { name => 'Bo', $name => 'refused' } );
+        post( $t, $url, { name => 'Bo', email => 'bo@rec.test', $name => 'refused' } );
         is_deeply last_of($url), [ info => 'moved', $admin->id, undef ], "$name: at a step that passes on what it gets";
         my $data = find_run($url)->data;
         is $data->{name}, 'Bo', "$name: the answer is in the run";

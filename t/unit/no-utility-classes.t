@@ -126,6 +126,7 @@ my @MOVED = (
 
     # The workflow step templates and the outcome form
     qw(
+      templates/entitlement-change/_another_place.html.ep
       templates/entitlement-change/_outcome.html.ep
       templates/entitlement-change/await-approval.html.ep
       templates/entitlement-change/choose-destination.html.ep
@@ -170,6 +171,7 @@ my @MOVED = (
       templates/makeup-booking/credit.html.ep
       templates/makeup-booking/done.html.ep
       templates/makeup-booking/occurrence.html.ep
+      templates/offer-publishing/_changed.html.ep
       templates/offer-publishing/change-policy.html.ep
       templates/offer-publishing/complete.html.ep
       templates/offer-publishing/expiry-policy.html.ep

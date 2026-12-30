@@ -66,6 +66,9 @@ the issues above read as unrelated:
 | a tenant's subscription to a platform offer | `registry.entitlements` row, in effect |
 | the platform terms a payment was charged under | `payments.platform_offer_version_id` + `platform_payment_plan_id` |
 | a parent's acceptance of a tenant offer | `enrollments` row + `payments` row |
+| an offer on sale | an `offer_versions` row that is published and has no `superseded_at` |
+| an offer off sale | its newest version has `superseded_at`; whoever holds one keeps it, and publishing a new version puts it back |
+| a removed offer | `offers.removed_at`, only for an offer that nobody ever held; no list shows it, and its rows stay |
 
 ## Where the seams are tested
 

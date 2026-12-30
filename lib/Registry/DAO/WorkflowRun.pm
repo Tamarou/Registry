@@ -274,11 +274,9 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         $db = $db->db if $db isa Registry::DAO;
         undef $last_outcome;
 
-        # Where the run stood when the step began: its result moves the run on
-        # only from there, so one that settles after another process (the
-        # run's driver) moved the run leaves it where that left it.
-        my $from = $db->query( 'SELECT latest_step_id FROM workflow_runs WHERE id = ?', $id )->array;
-        $from = $from ? $from->[0] : undef;
+        # Where the run stood when this object last read it: the step's result moves the run on only from there. A request
+        # that read it before another one, or the run's driver, moved it, or whose step settles after that, leaves it there.
+        my $from = $latest_step_id;
 
         # A step that says so (a pay step's late return on a run that ended refused) may merge its data
         # but never moves a finished run's pointer back from its last step. Other steps may: answering an
@@ -415,7 +413,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         # Atomic merge of step data + advance latest_step_id in a single query.
         # Avoids the race where a crash between two separate UPDATEs could leave
         # data updated but latest_step_id stale. The pointer moves only from
-        # where the run stood when the step began ($from); moved since by
+        # where this object last read the run to stand ($from); moved since by
         # another process, it is left where that left it.
         my $result = $db->query( q{
             UPDATE workflow_runs SET data = COALESCE(data, '{}'::jsonb) || ?::jsonb,
@@ -454,6 +452,16 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
                 depends_on  => $latest_step_id,
             }
         );
+    }
+
+    # Lets the run wait for step $slug again, which it has passed. False, and nothing is changed, when the run has moved
+    # since it was read.
+    method go_back_to ( $db, $slug ) {
+        my $row = $db->query( q{UPDATE workflow_runs r SET latest_step_id = s.depends_on FROM workflow_steps s
+                                 WHERE r.id = ? AND s.workflow_id = r.workflow_id AND s.slug = ? AND r.latest_step_id = ?
+                                RETURNING r.latest_step_id}, $id, $slug, $latest_step_id )->array or return 0;
+        $latest_step_id = $row->[0];
+        return 1;
     }
 
     # One driver per run (Job::ContinueWorkflowRun): a session-level advisory

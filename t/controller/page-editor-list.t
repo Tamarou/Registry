@@ -29,6 +29,9 @@ import_all_workflows($dao);
 
 my $FRONT   = 'tenant-storefront/program-listing';
 my $DETAILS = 'location-management/location-details';
+# The pages of offer-withdrawal in the order of its steps, which every tenant here has: by name, and as nobody changed them.
+my @TAKE_BACK = map {"Taking back an offer: $_"} 'the list', 'before the button', 'done';
+my %TAKE_BACK = map { ( "offer-withdrawal/$_" => 'shipped' ) } qw( choose confirm complete );
 my %SHIPPED = map { $_ => Registry::Theme->version(1)->source($_) } $FRONT, $DETAILS;
 
 # Text to look for later. No token holds it, because tokens are hexadecimal.
@@ -120,8 +123,8 @@ my sub admins_home () { return home_says( $admin{clayhouse}->@*, '/admin-dashboa
 
 subtest 'the front page first and then the others' => sub {
     start_again();
-    is_deeply titles_at('clayhouse'), [ 'Front page: programs', 'Adding or changing a location' ], 'by the names that people use';
-    is_deeply titles_at('kilnyard'), ['Front page: programs'], 'a tenant without location-management does not see its page';
+    is_deeply titles_at('clayhouse'), [ 'Front page: programs', 'Adding or changing a location', @TAKE_BACK ], 'by the names that people use';
+    is_deeply titles_at('kilnyard'), [ 'Front page: programs', @TAKE_BACK ], 'a tenant without location-management does not see its page';
 
     my $words = words_of( $admin{clayhouse}[0]->get_ok( '/page-editor' => { Host => $admin{clayhouse}[1] } )->tx->res->dom->at('main') );
     unlike $words, qr/$_/i, "no $_" for qw( storefront location-management location-details program-listing ), 'location management', 'browse available';
@@ -139,8 +142,8 @@ subtest 'the front page first and then the others' => sub {
 
 subtest 'the state of each page' => sub {
     start_again();
-    my sub others_ok ($what) { is_deeply states_at('kilnyard'), { $FRONT => 'shipped' }, "$what: the other tenant's is not changed" }
-    is_deeply states_at('clayhouse'), { $FRONT => 'shipped', $DETAILS => 'shipped' }, 'without a revision';
+    my sub others_ok ($what) { is_deeply states_at('kilnyard'), { $FRONT => 'shipped', %TAKE_BACK }, "$what: the other tenant's is not changed" }
+    is_deeply states_at('clayhouse'), { $FRONT => 'shipped', $DETAILS => 'shipped', %TAKE_BACK }, 'without a revision';
     like words_of( entry_of( 'clayhouse', $FRONT ) ), qr/Not changed/, 'in words';
 
     plant( 'clayhouse', $DETAILS, $CHANGED );
@@ -149,7 +152,7 @@ subtest 'the state of each page' => sub {
     others_ok('kept');
 
     set_own( $_, 1 ) for qw( clayhouse kilnyard );
-    is_deeply states_at('clayhouse'), { $FRONT => 'shipped', $DETAILS => 'own' }, 'and once their own are shown';
+    is_deeply states_at('clayhouse'), { $FRONT => 'shipped', $DETAILS => 'own', %TAKE_BACK }, 'and once their own are shown';
     like words_of( entry_of( 'clayhouse', $DETAILS ) ), qr/Changed by Tenant Admin, /, 'in words';
     others_ok('own');
 
@@ -250,6 +253,7 @@ subtest 'where a page can be seen' => sub {
         registry  => { $FRONT => '/tenant-storefront', $DETAILS => '/location-management' },
     );
     for my $slug ( sort keys %seen ) {
+        $seen{$slug}{$_} = '/offer-withdrawal' for keys %TAKE_BACK;
         my ( $t, $host ) = $admin{$slug}->@*;
         for my $entry ( list_at($slug)->each ) {
             my $page = $entry->{'data-page'};
@@ -274,7 +278,7 @@ subtest 'where a page can be seen' => sub {
 subtest 'the platform is told that its front page is another' => sub {
     start_again();
     my $told = qr/Your front page is another page, which cannot be changed here yet\./;
-    is_deeply titles_at('registry'), [ 'Adding or changing a location', 'Programs' ], 'the page is not called the front page';
+    is_deeply titles_at('registry'), [ 'Adding or changing a location', @TAKE_BACK, 'Programs' ], 'the page is not called the front page';
     like words_of( entry_of( 'registry', $FRONT ) ), $told, 'and beside it is why';
     unlike words_of( entry_of( 'registry', $DETAILS ) ), $told, 'but not beside another';
     unlike words_of( entry_of( $_, $FRONT ) ), $told, "$_ is not told" for qw( clayhouse kilnyard );

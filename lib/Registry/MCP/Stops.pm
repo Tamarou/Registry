@@ -22,6 +22,7 @@ our %BASE_STEP = (
     'location-management/complete'           => 'open',
     'makeup-booking/done'                    => 'people',
     'offer-publishing/complete'              => 'open',
+    'offer-withdrawal/complete'              => 'open',
     'platform-fee-refund-exception/complete' => 'money',
     'program-creation/complete'              => 'open',
     'program-location-assignment/complete'   => 'open',
