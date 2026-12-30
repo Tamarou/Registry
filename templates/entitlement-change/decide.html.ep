@@ -32,5 +32,9 @@
   </div>
 </form>
 % } else {
-%= include 'entitlement-change/_another_place'
+<form method="POST" action="<%= $action %>">
+  <div class="form-actions">
+    %= include 'entitlement-change/_another_place'
+  </div>
+</form>
 % }

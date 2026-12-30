@@ -169,7 +169,7 @@ subtest 'a late free change goes back to the choice, in the same run' => sub {
 subtest 'the pages before it lead back to the choice too' => sub {
     my $FORM = 'form:has([name=choose_again])';
     my sub leads_back_ok ( $c, $id, $first, $second ) {
-        $c->text_like( "$FORM button", qr/\A\s*Choose another place\s*\z/, '... it has the way to another place' );
+        $c->text_like( "$FORM .form-actions [name=choose_again]", qr/\A\s*Choose another place\s*\z/, '... it has the way to another place' );
         sent_ok( $c, { choose_again => 1 }, 'choose-destination', $FORM );
         like $c->tx->req->url->path, qr/$id/, '... in the same run';
         $c->element_exists_not( '[role=alert]', '... and there is nothing to explain' )->element_exists( qq{input[value="@{[ $second->id ]}"]}, '... with the other place in the list' );
