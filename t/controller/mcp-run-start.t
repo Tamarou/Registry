@@ -386,7 +386,7 @@ subtest 'a run that stands at a stop says why' => sub {
         { name => 'Attic', address_street => '1 Main St', address_city => 'Albany', address_state => 'NY', postal_code => '12207', capacity => 5, time_zone => 'America/New_York' } );
     is $place->{at}, 'select-contact', 'the browser is at a closed step';
     my $told = given( admin => 'run_status', { run => $place->{run} } );
-    $stop->( $told, 'access', 'select-contact', 'Assign a contact person for this location', 'it gives somebody access' );
+    $stop->( $told, 'access', 'select-contact', 'Contact', 'it gives somebody access' );
     $place->{browser}->get_ok( $told->{stop}{link} =~ s{\Ahttp://[^/]+}{}r => { Host => 'sacp.localhost' } )->status_is( 200, 'the link opens it for the person' )
         ->content_like( qr/Save Location/, 'with the button' );
 
