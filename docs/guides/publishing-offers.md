@@ -104,6 +104,8 @@ If the tenant already has published offers, an **Offer** choice appears:
   are already chosen and filled in. Change only what differs; submitting each
   screen unchanged publishes a version with the same terms. A screen you have
   already answered in this run shows your answer.
+  An offer that was taken off sale is in the list too. Publishing puts it back on
+  sale.
 
 When **Name your offer** is answered again later in the run, the terms are
 reset:
@@ -268,6 +270,11 @@ edited; the database refuses it.
 - **Entitlements already sold keep their terms.** Each entitlement names the
   version it was sold under, and keeps that version's price and policies after
   a new version is published.
+- **A make-up class that was promised stays.** A use policy can promise a
+  make-up class from another offer. That other offer can be taken off sale, and
+  an absence still earns the class. It cannot be removed while a version that is
+  on sale, or that somebody holds now or later, promises it. The refusal names
+  the offer that does.
 - **A special arrangement is its own version, never an override.** There is no
   field that changes one customer's terms. Because a new version of an offer
   supersedes it for everyone, publish a special arrangement as a new offer,

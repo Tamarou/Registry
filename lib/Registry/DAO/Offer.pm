@@ -102,6 +102,9 @@ class Registry::DAO::Offer :isa(Registry::DAO::Object) {
             my $is_paid = $self->_may_still_be_paid($db);
             refuse('Somebody holds or held this offer, and their record points at its terms. It stays, off sale.')
                 if $self->holders($db)->{ever};
+            my $promises = $self->_promised_by($db);
+            refuse(qq{The offer "$promises" promises a make-up class from this one. It stays, off sale, until nobody is promised one any more.})
+                if defined $promises;
             refuse('Somebody began to pay this price and may still finish. The offer stays, off sale, until that is settled.')
                 if $is_paid;
             refuse("Somebody has a place held at this price until $until. You can remove the offer after that, if they have not bought it.")
@@ -109,6 +112,20 @@ class Registry::DAO::Offer :isa(Registry::DAO::Object) {
             $db->query( 'UPDATE offers SET removed_at = now() WHERE id = ?', $id );
         } );
         return;
+    }
+
+    # The name of an offer that promises this one as a make-up, in a version that is on sale or that somebody holds now
+    # or later; the first by name, or undef. An absence earns the credit even while this offer is off sale.
+    method _promised_by ($db) {
+        my $held = Registry::DAO::Entitlement->in_effect_sql( 'e', 'tstzrange(now(), NULL)' );
+        my $by   = $db->query( qq{
+            SELECT o.name FROM offer_versions v JOIN offers o ON o.id = v.offer_id
+             WHERE v.policies #>> '{use,offer_id}' = ?
+               AND ( v.published_at IS NOT NULL AND v.superseded_at IS NULL
+                     OR EXISTS (SELECT 1 FROM entitlements e WHERE e.offer_version_id = v.id AND $held) )
+             ORDER BY o.name, o.id LIMIT 1
+        }, $id )->array;
+        return $by && $by->[0];
     }
 
     # Whether the text $id_sql is the id of a version of the offer that is bound here.

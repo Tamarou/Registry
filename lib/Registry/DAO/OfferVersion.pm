@@ -158,6 +158,11 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
         }, $resource )->hashes;
     }
 
+    # Whether version $id is on sale. If it is, nobody takes it off or replaces it until the caller's transaction ends.
+    sub lock_on_sale ( $class, $db, $id ) {
+        return $db->query( 'SELECT 1 FROM offer_versions WHERE id = ? AND published_at IS NOT NULL AND superseded_at IS NULL FOR SHARE', $id )->rows ? 1 : 0;
+    }
+
     # Drafting and publishing both read the offer's versions and then write
     # one, so two writers to the same offer take turns on the offer row. Without
     # it the second computes the same next number, or retires a version the
