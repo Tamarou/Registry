@@ -40,6 +40,18 @@ subtest 'what is no number and no time is refused in words' => sub {
     is_deeply answer( min_age => '13' ), { errors => [ wrong( min_age => 'Minimum age cannot be greater than maximum age' ) ] }, 'and ages that are the wrong way round';
 };
 
+subtest 'the review says an age of 0' => sub {
+    my $review = $workflow->get_step( $db, { slug => 'review-and-create' } );
+    my $range  = sub (%ages) {
+        $run->update_data( $db, { requirements => \%ages } );
+        return $review->prepare_template_data( $db, $run )->{age_range};
+    };
+    is $range->( min_age => 0,     max_age => 5 ),     '0 - 5 years',     'from 0';
+    is $range->( min_age => 0,     max_age => undef ), '0 - Any years',   'from 0 without an end';
+    is $range->( min_age => undef, max_age => 0 ),     'Any - 0 years',   'up to 0';
+    is $range->( min_age => undef, max_age => undef ), '',                'and nothing without ages';
+};
+
 subtest 'what a browser sends is taken' => sub {
     my $given = answer();
     is_deeply [ $given->{requirements}->@{qw( min_age max_age )} ], [ 5, 12 ], 'ages';
