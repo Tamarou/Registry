@@ -164,6 +164,11 @@ subtest 'each person is told of what they may use' => sub {
         like $says, qr/\A[A-Z][^.]*\.\z/, "$slug is described in one sentence";
         unlike $says, qr/workflow|callcc|semantics|occurrence|record\b|step\b|--/i, 'in plain words';
     }
+    # The menu calls this one Payments, for its page. What is started there is an offer.
+    is $of{admin}{'offer-publishing'}{description}, 'Publish an offer, with what it sells, its price and its terms; its page shows your Stripe account and the offers there are.', 'one whose page is about something else says what a run of it does';
+    is $of{admin}{'offer-publishing'}{name}, 'Payments', 'under the name of the menu';
+    is $db->query(q{SELECT description FROM workflows WHERE slug = 'offer-publishing'})->array->[0], 'Connect your Stripe account, and publish the prices and terms that families buy.', 'and the stored words are as they were';
+
     call( admin => 'list_workflows' );
     like $m->tx->res->body, qr/"is_page":true,"is_task":false/, 'is_page and is_task are true or false';
     is_deeply [ map { $_->{name} } given( admin => 'list_workflows' )->{workflows}->@* ],

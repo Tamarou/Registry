@@ -27,6 +27,11 @@ my @CHANGES = ( @SCOPES, 'registry:write' );
 # Pages that stay where they are whatever is sent to them, though their first step does not say page_only.
 my %IS_PAGE_ALONE = map { $_ => 1 } qw( admin-dashboard registry-storefront tenant-storefront );
 
+# What a run does, for a task whose stored description is that of its page in the menu, which also shows other things.
+my %RUN_DOES = (
+    'offer-publishing' => 'Publish an offer, with what it sells, its price and its terms; its page shows your Stripe account and the offers there are.',
+);
+
 # Why a page is closed, for each reason of Registry::MCP::Stops.
 my %WHY = (
     money     => 'it charges money or pays it back',
@@ -231,7 +236,7 @@ sub _workflows ($c) {
             my $is_page = Registry::MCP::Stops->is_page($slug);
             my $is_task = _is_task( $slug, $first );
             push @workflows, {
-                slug => $slug, name => $workflow->name, description => ( $workflow->description // '' ) =~ s/\s+/ /gr =~ s/\A | \z//gr,
+                slug => $slug, name => $workflow->name, description => ( $RUN_DOES{$slug} // $workflow->description // '' ) =~ s/\s+/ /gr =~ s/\A | \z//gr,
                 is_page  => $is_page, is_task => $is_task,
                 stops_at => Registry::MCP::Stops->first_stop( $db, $workflow, $walk ),
             } if $is_page || $is_task;
