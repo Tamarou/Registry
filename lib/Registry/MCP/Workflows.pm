@@ -455,8 +455,8 @@ sub _submit_alone ( $c, $runner, $run, $args ) {
     # The same call sent twice ends here: the first moved the run on, or added a row to its record.
     my $step = $run->completed($db) || $run->rests($db) ? undef : $run->next_step($db);
     return $nothing->('Nothing was submitted: this is finished.') if !$step;
-    my $elsewhere = sub ($at) { return $args->{step} eq $at->slug ? $MOVED_ON : _passed( $c, $run, $at, $args->{step} ) // $MOVED_ON };
-    return $nothing->( $elsewhere->($step) ) if $args->{step} ne $step->slug || $args->{state} != _state( $db, $run );
+    return $nothing->( _passed( $c, $run, $step, $args->{step} ) // $MOVED_ON ) if $args->{step} ne $step->slug;
+    return $nothing->($MOVED_ON) if $args->{state} != _state( $db, $run );
     return $nothing->() if Registry::MCP::Stops->reason( $db, $workflow, $step, $run );
 
     my $slug = $workflow->slug;
@@ -481,7 +481,7 @@ sub _submit_alone ( $c, $runner, $run, $args ) {
     # A browser takes no lock, and writing the page took a while. The runner is given the run as it is now, and looks where
     # it waits.
     ($run) = $dao->find( WorkflowRun => { id => $run->id } );
-    return $nothing->( $elsewhere->( $run->next_step($db) // $step ) ) if $args->{state} != _state( $db, $run );
+    return $nothing->($MOVED_ON) if $args->{state} != _state( $db, $run );
 
     my $settled = sub ($result) { return _surely( $c, $run, $slug, $step, _came_of($result) ) };
     my $died    = sub ($e) {

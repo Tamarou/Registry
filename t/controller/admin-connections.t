@@ -196,6 +196,7 @@ subtest 'what each app did as you' => sub {
     is_deeply $gone->('admin'), [ [ $one->{client_id}, 'What Claude did as you', $says, 50 ] ], 'a disconnected app is still there with what it did';
     is_deeply [ sort keys $lists->('admin')->%* ], [ $grants[1] ], '... and not among those that are connected';
     is_deeply [ map { $_->[3] } $gone->('staff')->@* ], [1], 'who sees what it did as them, and no more';
+    is_deeply [ sort map { $_->{client_id} } Registry::DAO::WorkflowRunStep->clients_of( $db, $p->{staff}->id )->@* ], [ sort map { $_->{client_id} } $one, $theirs ], '... and nobody is even asked about the apps of another';
     as( $p->{admin} )->post_ok( "/admin/connections/$_/revoke" => $h ) for map { $_->{grant_id} } Registry::DAO::OAuthToken->grants_for_user( $db, $p->{admin}->id )->@*;
     is_deeply [ map { $_->[0] } $gone->('admin')->@* ], [ $one->{client_id}, $two->{client_id} ], 'also when none is connected, the last to do something first';
     $db->query( 'UPDATE oauth_clients SET client_name = ? WHERE id = ?', 'An <app>', $two->{client_id} );
