@@ -4,7 +4,7 @@
 % title 'Your booking';
 % my $refunded = stash('refunded') // [];
 % my $booked   = stash('booked') // [];
-%= include 'in-studio-booking/_errors'
+%= include 'errors/_of_step'
 
 % if (@$booked) {
 <section class="card">

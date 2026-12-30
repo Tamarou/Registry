@@ -2,7 +2,7 @@
 %# ABOUTME: ApplyRefundPolicy sends it on submit; a refusal or a decline passes through without asking.
 % extends 'layouts/workflow';
 % title 'Request the refund';
-%= include 'entitlement-refund/_errors'
+%= include 'errors/_of_step'
 
 <section class="card">
   <h2>Ready to request your refund</h2>

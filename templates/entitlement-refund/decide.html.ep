@@ -4,7 +4,7 @@
 % title 'Refund terms';
 % my $refund = stash('refund') // {};
 % my $kind   = $refund->{kind} // '';
-%= include 'entitlement-refund/_errors'
+%= include 'errors/_of_step'
 
 <section class="card">
   <h2><%= stash('offer_name') // 'Your booking' %></h2>

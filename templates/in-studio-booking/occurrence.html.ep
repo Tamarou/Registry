@@ -4,7 +4,7 @@
 % title 'Choose a class';
 % stash description => 'Pick a class time with free seats.';
 % my $occurrences = stash('occurrences') // [];
-%= include 'in-studio-booking/_errors'
+%= include 'errors/_of_step'
 
 <form method="POST" action="<%= $action %>">
   % if (@$occurrences) {

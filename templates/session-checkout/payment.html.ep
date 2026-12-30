@@ -6,7 +6,7 @@
 % my $step_data = stash('step_data') // {};
 % my $amount = sprintf '%.2f', ( $owed->{amount_cents} // 0 ) / 100;
 % my $saves_card = grep { ref $_ eq 'HASH' && ( $_->{kind} // '' ) eq 'instalments' } @{ ref $owed->{lines} eq 'ARRAY' ? $owed->{lines} : [] };
-%= include 'in-studio-booking/_errors'
+%= include 'errors/_of_step'
 
 % if (@{ stash('errors') // [] } && stash('may_start_anew')) {
 %# Refused, and no card form of this run can still be paid (a lapsed hold, checkout closed): a way out. A new run each time,

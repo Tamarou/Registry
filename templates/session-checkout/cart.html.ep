@@ -6,7 +6,7 @@
 % my $children = stash('children') // [];
 % my $lines = stash('lines') // [];
 % my $offer = stash('offer');
-%= include 'in-studio-booking/_errors'
+%= include 'errors/_of_step'
 
 % if ($offer) {
 <section class="card">
