@@ -264,7 +264,7 @@
             <div class="dashboard-card" id="home-events">
                 <div class="dashboard-card-header">
                     <h2><%= has_role('admin') ? "Today's Events" : 'My Classes' %></h2>
-                    <input type="date" id="event-date" name="date" value="<%= DateTime->now->ymd %>"
+                    <input type="date" aria-label="Day" id="event-date" name="date" value="<%= DateTime->now->ymd %>"
                            hx-get="/admin/dashboard/todays_events"
                            hx-target="#todays-events-content"
                            hx-trigger="change"

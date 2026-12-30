@@ -266,8 +266,11 @@ sub _fields ( $page, $form ) {
     my %alike;
     $alike{ $_->{label} // '' }++ for @fields;
     for my $i ( 0 .. $#fields ) {
-        my $legend = _group_label( $page, $groups[$i][0]{group} );
         my $label  = $fields[$i]{label} // next;
+        my $group  = $groups[$i][0]{group};
+        my $legend = _group_label( $page, $group );
+        # The legend of radio buttons is their label, so it is the group around that tells them from the next.
+        $legend = _group_label( $page, $group = $group->{around} ) while $group && defined $legend && $legend eq $label;
         $fields[$i]{label} = "$legend: $label" if $alike{$label} > 1 && defined $legend && $legend ne $label;
     }
     my $names_of = sub ( $key, $kind ) {

@@ -15,6 +15,9 @@
 <form method="POST" action="<%= $action %>">
     <div class="stack">
         <% my $projects = stash('step_data')->{projects} || []; %>
+        <% if (@$projects) { %>
+        <fieldset class="stack">
+        <legend>Program</legend>
         <% for my $project (@$projects) { %>
             <label class="choice-card">
                 <input type="radio" name="project_id" value="<%= $project->id %>" required>
@@ -39,8 +42,8 @@
                 </span>
             </label>
         <% } %>
-
-        <% unless (@$projects) { %>
+        </fieldset>
+        <% } else { %>
             <div class="alert alert-warning">
                 <p>No programs have been created yet. Please create a program first using the Program Creation workflow.</p>
             </div>

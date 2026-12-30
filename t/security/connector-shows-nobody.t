@@ -11,6 +11,7 @@ use DateTime;
 use Mojo::DOM;
 use Mojo::JSON qw( to_json );
 use Mojo::Util qw( html_unescape url_unescape );
+use Test::Registry::Conversation;
 use Test::Registry::Connector qw( connector_tenant connected_client family_seed mcp );
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
@@ -19,6 +20,7 @@ use Test::Registry::Mojo;
 use Test::Registry::RefundDebt qw( owe_increment );
 use Test::Registry::Sessions qw( make_session session_offer );
 use Test::Registry::SoloVersion qw( accept_solo );
+use Test::Registry::Walks;
 use Registry;
 use Registry::DAO::EntitlementRequest;
 use Registry::DAO::Notification;
@@ -152,6 +154,47 @@ subtest 'no page shows them to the connector' => sub {
             ok $answer->{isError} && all_told($answer) !~ /$NAMES/i, "$who: $slug is refused, and names nobody" or diag to_json($answer);
         }
     }
+};
+
+# Each open step, as it is reached with the answers of Test::Registry::Walks, and what it says to wrong answers.
+subtest 'no step shows them either' => sub {
+    my $talks = Test::Registry::Conversation->new( dao => $dao );    # another tenant, in which the family is too
+    my $walks = Test::Registry::Walks->new( talks => $talks );
+    family_seed( $talks->db );
+    my %read;
+    my %refused;
+    my $told = sub ( $answer, $what ) {
+        unlike all_told($answer), qr/$NAMES/i, $what;
+        return $answer;
+    };
+    for my $who (qw( admin platform )) {
+        for my $walk ( $walks->walks ) {
+            my $end = $walks->walk( $who, $walk, look => sub ($at) {
+                my $step = "$at->{workflow}/$at->{step}";
+                $told->( $at, "$who: $step" );
+                $read{$step} = 1;
+
+                # A field that is not there, what no field takes, and nothing where a text is asked. Where a form has no field,
+                # an answer without any would press its button.
+                for my $form ( $at->{options} ? $at->{options}->@* : $at ) {
+                    next if $form->{starts};
+                    my @option = defined $form->{option} ? ( option => $form->{option} ) : ();
+                    my @fields = ( $form->{fields} // [] )->@*;
+                    for my $wrong ( grep {%$_} { nobody => 'Somebody' }, { map { $_->{name} => 'no such thing' } @fields }, { map { $_->{name} => '' } grep { !$_->{choices} && !$_->{choices_of} && $_->{type} ne 'yes_no' } @fields } ) {
+                        my $answer = $told->( $talks->submit( $who => $walks->copy_of( $who, $at ), $wrong, @option ), "$who: $step, answered wrongly" );
+                        $refused{$step} = 1 if $answer->{errors};
+                    }
+                }
+            } );
+            $told->( $end, "$who: where $walk->[0] ends" );
+        }
+    }
+
+    # The last pages were read above as the ends, and the first page of People with read_page.
+    my @open = map { my $slug = $_->slug; my $w = $_; map { "$slug/" . $_->slug } grep { !Registry::MCP::Stops->reason( $dao->db, $w, $_ ) }
+        map { $w->get_step( $dao->db, { slug => $_->{slug} } ) } $w->get_ordered_steps( $dao->db )->@* } map { scalar Registry::DAO::Workflow->find( $dao->db, { slug => $_->[0] } ) } $walks->walks;
+    is_deeply [ grep { !$read{$_} && !m{/complete\z|\Auser-creation/landing\z} } @open ], [], 'every open step was read' or diag join ' ', sort keys %read;
+    is_deeply [ sort keys %refused ], [ grep { $_ ne 'program-setup/overview' } sort keys %read ], 'and each refused what is wrong, but for a list that only starts tasks';
 };
 
 subtest 'a tenant named like an instruction is one cell of a table' => sub {
