@@ -13,13 +13,11 @@ use Time::HiRes qw( sleep );
 use Test::Registry::Conversation;
 use Test::Registry::DB;
 use Test::Registry::Fork qw( forget_inherited_handles reap );
-use Test::Registry::LateOpenStep;
 use Test::Registry::Mojo;
 use Registry;
 use Registry::DAO::WorkflowRun;
 use Registry::DAO::WorkflowRunStep;
 use Registry::MCP::Stops;
-use Registry::WorkflowRunner;
 
 binmode Test::More->builder->$_, ':encoding(UTF-8)' for qw( output failure_output todo_output );
 
@@ -138,7 +136,7 @@ subtest 'an answer that does not fit changes nothing' => sub {
     $told = $talks->changes_nothing( 'a task that is switched off meanwhile', sub { $talks->submit( admin => $setup, {}, option => 'location-management' ) }, $USE );
     like $told->{errors}[0], qr/\AThere is no option "location-management"\./, 'is no option any more';
     $db->query(q{UPDATE workflows SET disabled_at = NULL WHERE slug = 'location-management'});
-    Test::Registry::LateOpenStep::with_class( $db, 'location-management', 'list-or-create', 'Registry::DAO::WorkflowSteps::DayView', sub {
+    $talks->with_class( 'location-management', 'list-or-create', 'Registry::DAO::WorkflowSteps::DayView', sub {
         $try->( 'a task that is closed at its first step', $setup, {}, 'refused',
             ["The task \"location-management\" cannot be started here, because it shows details of children, families or customers. It can be opened in Registry: $here/location-management"], option => 'location-management' );
     } );
@@ -179,9 +177,7 @@ subtest 'an answer that does not fit changes nothing' => sub {
     my $to = sub ( $at, $slug ) { return sub { $db->query( q{UPDATE workflow_runs r SET latest_step_id = (SELECT id FROM workflow_steps s WHERE s.workflow_id = r.workflow_id AND s.slug = ?) WHERE id = ?}, $slug, $at->{run} ) } };
     ( $at, $week ) = at_sessions('Added week');
     $faster->( 'the same answers', $at, $week, sub {
-        my $user   = $talks->who('admin')->{user};
-        my $runner = Registry::WorkflowRunner->new( app => $talks->app, dao => $test_db->db->connect_schema('talks'), tenant => 'talks', started_by => 'staff',
-            user => { map { $_ => $user->$_ } qw( id username name email user_type ) } );    # as the browser's request has it
+        my $runner = $talks->runner('admin');
         my $run = run_of($at);
         ok $runner->may_act_on($run), 'the browser sends them';
         is $runner->submit( $run, $run->next_step($db), $week, { page => undef } )->kind, 'stayed', 'and they are taken';

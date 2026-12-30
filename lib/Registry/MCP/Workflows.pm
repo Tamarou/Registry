@@ -382,8 +382,12 @@ sub _start ( $c, $slug, $waiting = undef ) {
     my $given;
     try { $given = $runner->begin( $run, { sent => {}, is_form => 1 } ) }
     catch ($e) { return $died->($e) }
-    return $given isa Mojo::Promise ? $given->then( $stands, $died ) : $stands->($given);
+    return _once_given( $given, $stands, $died );
 }
+
+# What $settled makes of $given, or, when that is a promise, a promise of it, or of what $died makes of the error. No open step
+# gives a promise yet. One that talks to somebody else will.
+sub _once_given ( $given, $settled, $died ) { return $given isa Mojo::Promise ? $given->then( $settled, $died ) : $settled->($given) }
 
 # Where $run of the workflow $slug stands, as _stands gives it, once something may have been changed: whatever goes wrong
 # now, it is an answer that names the run. $step is the one that was asked for last.
@@ -427,10 +431,10 @@ sub _submit ( $c, $args ) {
     my ( $run, $sentence ) = _own_run( $c, $runner, $args->{run} );
     return undef, $sentence if !$run;
 
-    my $dao    = $c->dao;    # held until the lock on the run is let go
+    # A handle is of its DAO, and this one is needed until the lock on the run is let go, which may be later than here.
+    my $dao    = $c->stash->{'mcp.dao_of_lock'} = $c->dao;
     my $answer = $run->alone( $dao->db, sub ($now) { return _submit_alone( $c, $runner, $now, $args ) } );
-    return undef, $AT_WORK if !defined $answer;
-    return $answer isa Mojo::Promise ? $answer->finally( sub { undef $dao } ) : $answer;
+    return defined $answer ? $answer : ( undef, $AT_WORK );
 }
 
 # The same while no other call has $run, which is as it is now and was admitted by $runner. It always gives an answer.
@@ -476,7 +480,7 @@ sub _submit_alone ( $c, $runner, $run, $args ) {
     my $given;
     try { $given = $runner->submit( $run, $step, $laid->{data}, { page => $c->page_for( $slug . '/' . $step->slug ) } ) }
     catch ($e) { return $died->($e) }
-    return $given isa Mojo::Promise ? $given->then( $settled, $died ) : $settled->($given);
+    return _once_given( $given, $settled, $died );
 }
 
 # What _stands is told of $result, which a step gave. What was saved is never told as if it were not.

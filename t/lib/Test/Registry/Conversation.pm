@@ -11,6 +11,7 @@ class Test::Registry::Conversation {
     use Registry::DAO::Offer;
     use Registry::DAO::Resource;
     use Registry::DAO::User;
+    use Registry::WorkflowRunner;
     use Test::Registry::Connector qw( connector_tenant connected_client mcp );
     use Test::Registry::Fixtures;
     use Test::Registry::Helpers qw( authenticate_as import_all_workflows join_tenant );
@@ -129,6 +130,23 @@ class Test::Registry::Conversation {
     method in_browser ( $name, $at, $form, $browser = $self->browser($name) ) {
         $browser->post_ok( "/$at->{workflow}/$at->{run}/$at->{step}" => $self->host($name) => form => {%$form} );
         return $browser;
+    }
+
+    # The runner of $name, as a request of their browser has it, or, with client_id, one of their app.
+    method runner ( $name, %more ) {
+        my $user = $who{$name}{user};
+        return Registry::WorkflowRunner->new( app => $app, dao => $dao->connect_schema('talks'), tenant => 'talks', started_by => 'staff',
+            user => { map { $_ => $user->$_ } qw( id username name email user_type ) }, %more );
+    }
+
+    # $code while the step $step of the workflow $slug is of the shipped class $class.
+    method with_class ( $slug, $step, $class, $code ) {
+        my $of  = q{slug = ? AND workflow_id = (SELECT id FROM talks.workflows WHERE slug = ?)};
+        my $was = $dao->db->query( "SELECT class FROM talks.workflow_steps WHERE $of", $step, $slug )->array->[0];
+        $dao->db->query( "UPDATE talks.workflow_steps SET class = ? WHERE $of", $class, $step, $slug );
+        my $given = $code->();
+        $dao->db->query( "UPDATE talks.workflow_steps SET class = ? WHERE $of", $was, $step, $slug );
+        return $given;
     }
 
     # What sets up a program with sessions of these names, and a price for all of them, up to its publication.

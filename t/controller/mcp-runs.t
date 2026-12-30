@@ -8,16 +8,31 @@ use lib qw(lib t/lib);
 use Object::Pad;
 use Test::More;
 use Mojo::JSON qw( encode_json );
+use Mojo::Promise;
 use Test::Registry::Conversation;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
-use Test::Registry::LateOpenStep;
-use Test::Registry::PassedStep;
+use Test::Registry::LateStep;
 use Registry;
 use Registry::DAO::Location;
 use Registry::DAO::WorkflowRun;
 use Registry::DAO::WorkflowRunStep;
-use Registry::MCP::Stops;
+use Registry::DAO::WorkflowStep;
+use Registry::MCP::Workflows;
+
+# An open step that has nothing to ask and refuses when it is passed over, which no shipped one does, and a run that comes to it
+# in place of its last. A stored step may name a shipped class alone, so this does not go through /mcp.
+class Test::Refuses :isa(Registry::DAO::WorkflowStep) {
+    use constant CONNECTOR => 'open';
+    method nothing_to_ask ( $db, $run ) { return 1 }
+    method process ( $db, $data, $run = undef ) { return { stay => 1, errors => ['The kiln is full'] } }
+}
+class Test::ThenRefuses :isa(Registry::DAO::WorkflowRun) {
+    method next_step ($db) {
+        my $step = $self->SUPER::next_step($db);
+        return $step && $step->slug eq 'complete' ? Test::Refuses->new( ( map { $_ => $step->$_ } qw( id slug workflow_id description ) ), class => 'Test::Refuses' ) : $step;
+    }
+}
 
 binmode Test::More->builder->$_, ':encoding(UTF-8)' for qw( output failure_output todo_output );
 
@@ -130,7 +145,7 @@ subtest 'a run goes on in the one that waits for it' => sub {
     is_deeply [ $done->{outcome}, $done->{goes_on}{run} ], [ 'finished', $setup->{run} ], 'submit_step says it too';
 
     # The run that waits is closed.
-    Test::Registry::LateOpenStep::with_class( $db, 'program-setup', 'overview', 'Registry::DAO::WorkflowSteps::DayView', sub {
+    $talks->with_class( 'program-setup', 'overview', 'Registry::DAO::WorkflowSteps::DayView', sub {
         my $goes_on = $talks->status( admin => $done )->{goes_on};
         is_deeply [ $goes_on->@{qw( outcome run )} ], [ 'stopped', $setup->{run} ], 'one that is closed says so';
         is_deeply [ sort keys $goes_on->{stop}->%* ], [qw( link reason sentence )], 'with why and the link';
@@ -210,38 +225,52 @@ subtest 'not even when the next step cannot be read' => sub {
     is $talks->status( admin => $at )->{outcome}, 'finished', 'and run_status tells the place once it can be read';
 };
 
+# What the tool tells of $result, a Registry::WorkflowRunner::Result.
+sub told_of ($result) { return { Registry::MCP::Workflows::_came_of($result) } }
+sub at_type_details () { return $talks->submit( admin => $talks->start( admin => 'program-type-management' ), {}, option => 'Create New Program Type' ) }
+
 subtest 'what the next step refuses is told after the save' => sub {
-    my $after = sub ($does) {
-        my $at = $talks->submit( admin => $talks->start( admin => 'program-type-management' ), {}, option => 'Create New Program Type' );
-        state $n = 0;
-        my $name = 'After ' . ++$n;
-        local $Test::Registry::PassedStep::DOES = $does;
-        my ($told) = Test::Registry::LateOpenStep::with_class( $db, 'program-type-management', 'complete', 'Test::Registry::PassedStep', sub { return $talks->submit( admin => $at, { name => $name } ) } );
-        is $told->{outcome}, 'next', 'the outcome is of the answers';
-        is $told->{step}, 'complete', 'the run stands at the step after them';
-        ok $db->query( 'SELECT 1 FROM program_types WHERE name = ?', $name )->rows, 'and they are stored';
-        return $told;
-    };
-    is_deeply $after->( sub { return { stay => 1, errors => ['The kiln is full'] } } )->{errors}, [ 'The answers were saved. The next step says:', 'The kiln is full' ], 'a step that refuses';
+    # The step after the instalments has nothing to ask without any. It dies here as its row is written.
+    my ( $program, @rest ) = $talks->program('Passed week');
+    my $at = $talks->talk( admin => $talks->start( admin => 'session-setup' ), $program, @rest[ 0 .. 5 ] );
+    is $at->{step}, 'instalment-payment', 'before a step that is passed over';
     $talks->logged;
-    my $told = $after->( sub { die "the kiln of Zoe is cold\n" } );
-    is_deeply $told->{errors}, ['The next step could not be carried out now. Your answers were saved.'], 'one that dies';
-    unlike encode_json($told), qr/kiln|Zoe/, 'without its words';
-    is scalar( grep {/step complete of run $told->{run} died/} $talks->errors ), 1, 'and the log has where';
+    my $told = $talks->while_failing( 'talks.workflow_run_steps', q{NEW.step = 'missed-payment-policy' AND NEW.outcome = 'moved'}, 'the kiln of Zoe is cold',
+        sub { return $talks->submit( admin => $at, { instalments => 'declined' } ) } );
+    is_deeply [ @$told{qw( outcome step )} ], [ 'next', 'missed-payment-policy' ], 'the outcome is of the answers, and the run stands at the step after them';
+    is_deeply $told->{errors}, ['The next step could not be carried out now. Your answers were saved.'], 'which died';
+    is record($told)->[-2], 'instalment-payment moved', 'the answers are stored';
+    unlike $talks->t->tx->res->body, qr/kiln|Zoe/, 'nothing of the error is told';
+    is scalar( grep {/step missed-payment-policy of run $told->{run} died/} $talks->errors ), 1, 'and the log has where';
+
+    # One that refuses.
+    my $app = $talks->runner( admin => client_id => $talks->who('admin')->{client} );
+    my $run = Test::ThenRefuses->find( $db, { id => at_type_details()->{run} } );
+    ok $app->may_act_on($run), 'the run is hers';
+    my $result = $app->submit( $run, $run->next_step($db), { name => 'Before a refusal' }, { page => undef } );
+    my $words  = told_of($result);
+    is $words->{outcome}, 'next', 'the outcome is of the answers';
+    is_deeply $words->{errors}, [ 'The answers were saved. The next step says:', 'The kiln is full' ], 'and the reason is there';
+    ok $db->query(q{SELECT 1 FROM program_types WHERE name = 'Before a refusal'})->rows, 'the answers are stored';
 };
 
-subtest 'answers that are taken later are waited for' => sub {
-    my $submit = sub ($does) {
-        my $at = $talks->submit( admin => $talks->start( admin => 'program-type-management' ), {}, option => 'Create New Program Type' );
-        return Test::Registry::LateOpenStep::with_late_step( $db, 'program-type-management', 'type-details', $does, sub { return $talks->submit( admin => $at, {} ) } );
+subtest 'what comes later is waited for' => sub {
+    # As the browser has it, because the class of these tests does not say that it is open.
+    my $runner = $talks->runner('admin');
+    my $run    = run_of( at_type_details() );
+    ok $runner->may_act_on($run), 'the run is hers';
+    my $step = $run->next_step($db);
+    my $late = Test::Registry::LateStep->new( map { $_ => $step->$_ } qw( id slug workflow_id description class ) );
+    my $come = sub ($given) {
+        my $came;
+        my $once = Registry::MCP::Workflows::_once_given( $given, sub ($result) { return told_of($result) }, sub ($e) { return "it died: $e" } );
+        isa_ok $once, 'Mojo::Promise';
+        $once->then( sub ($what) { $came = $what } )->wait;
+        return $came;
     };
-    my ($told) = $submit->( sub (@) { return { late => 'yes' } } );
-    is $told->{outcome}, 'finished', 'the answer is of what came of them';
-    is run_of($told)->data->{late}, 'yes', 'and they are stored by then';
-    $talks->logged;
-    ($told) = $submit->( sub (@) { die "the kiln of Zoe is cold\n" } );
-    is_deeply $told->{errors}, [$DIED], 'one that dies later is told in the fixed sentence';
-    is scalar( grep {/the step type-details of run $told->{run} of program-type-management: the kiln/} $talks->errors ), 1, 'and logged';
+    is $come->( $runner->submit( $run, $late, {}, { page => undef } ) )->{outcome}, 'next', 'the answer is of what a step gives later';
+    is run_of( { run => $run->id } )->data->{late}, 1, 'and that is stored by then';
+    is $come->( Mojo::Promise->reject("cold\n") ), "it died: cold\n", 'and of what it dies of later';
 };
 
 subtest 'an answer holds nothing that it may not' => sub {
