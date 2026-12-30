@@ -45,4 +45,20 @@ subtest 'a price that is published is not on sale before its program is' => sub 
     $db->query(q{UPDATE registry.tenants SET stripe_connect_account_id = NULL WHERE slug = 'talks'});
 };
 
+subtest 'an earlier step that a later page corrects' => sub {
+    my %attic = ( name => 'Attic', street_address => '1 Main St', city => 'Albany', state => 'NY', postal_code => '12207', capacity => 5, time_zone => 'America/New_York' );
+    my $at    = $c->submit( admin => $c->start( admin => 'location-management' ), {}, option => 'Create New Location' );
+    my $stop  = $c->submit( admin => $at, \%attic );
+    is $stop->{step}, 'select-contact', 'the details are answered';
+    my $link = "http://talks.localhost/location-management/$at->{run}/location-details";
+    my $told = $c->submit( admin => $at, { capacity => 7 } );
+    is_deeply $told->{errors}, [ 'Nothing was submitted: the run has passed the step "Details", and what was answered there cannot be changed from here. An earlier call may have given these answers already. '
+        . "The person can still change it in Registry, before they answer the step \"Contact\": $link. Check with the person before you go on." ], 'it says how';
+    is $told->{outcome}, 'stopped', 'and where the run stands';
+    my $browser = $c->browser('admin');
+    $browser->get_ok( $link =~ s{\Ahttp://[^/]+}{}r => $c->host('admin') )->status_is(200)->element_exists( 'input[name="capacity"][value="5"]', 'the link shows what was answered' );
+    $browser->post_ok( $link =~ s{\Ahttp://[^/]+}{}r => $c->host('admin') => form => { %attic, capacity => 7 } )->status_is(302);
+    is $db->query( q{SELECT data->'location_pending'->>'capacity' FROM workflow_runs WHERE id = ?}, $at->{run} )->array->[0], 7, 'and changes it';
+};
+
 done_testing;
