@@ -98,6 +98,14 @@ subtest 'an earlier step that a later page corrects' => sub {
     is $db->query( q{SELECT data->'location_pending'->>'capacity' FROM workflow_runs WHERE id = ?}, $at->{run} )->array->[0], 7, 'and changes it';
 };
 
+subtest 'a refusal keeps nothing' => sub {
+    my $at   = $c->submit( admin => $c->start( admin => 'program-type-management' ), {}, option => 'Create New Program Type' );
+    my $told = $c->submit( admin => $at, { name => 'Refused type', description => 'One afternoon', default_capacity => 0 } );
+    is $told->{outcome}, 'refused', 'one answer does not do';
+    my $shown = sub ($told) { return { map { $_->{name} => $_->{value} } $told->{fields}->@* } };
+    is_deeply [ $shown->($_)->@{qw( name description )} ], [ '', '' ], 'and the others are not kept either' for $told, $c->status( admin => $at );
+};
+
 subtest 'nobody agrees to a page of which a part was left out' => sub {
     my @all = $c->program('Hidden week');
     my $offer = $all[3];
