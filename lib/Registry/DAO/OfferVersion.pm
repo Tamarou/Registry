@@ -160,6 +160,7 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
     }
 
     # Whether version $id is on sale. If it is, nobody takes it off or replaces it until the caller's transaction ends.
+    # Lock the place first: the order is at Registry::DAO::Resource->locked.
     sub lock_on_sale ( $class, $db, $id ) {
         return $db->query( 'SELECT 1 FROM offer_versions WHERE id = ? AND published_at IS NOT NULL AND superseded_at IS NULL FOR SHARE', $id )->rows ? 1 : 0;
     }
@@ -169,7 +170,7 @@ class Registry::DAO::OfferVersion :isa(Registry::DAO::Object) {
     # it the second computes the same next number, or retires a version the
     # first is replacing, and the database refuses it instead of queueing it.
     # Joins the caller's transaction when there is one, so a workflow step can
-    # publish inside its own.
+    # publish inside its own, having locked the places first: the order is at Registry::DAO::Resource->locked.
     sub with_offer_locked ( $db, $offer_id, $code ) {
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
         $db->query( 'SELECT 1 FROM offers WHERE id = ? FOR UPDATE', $offer_id );

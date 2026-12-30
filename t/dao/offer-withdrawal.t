@@ -133,14 +133,14 @@ sub paid ( $run, $payment, $slug ) {
 sub finished ( $run, $slug ) { return settle( reread($run)->process( $db, step( $run, $slug ), {} ) ) }
 
 # A class with an occurrence next week, and the price of a seat in it.
-sub class_sold () {
+sub class_sold (%terms) {
     my $session = make_session( $db, days => [ days_from_now(40) ] );    # for its location and teacher
     my ( $location, $teacher ) = $db->query( 'SELECT location_id, teacher_id FROM events WHERE session_resource_id = ?', $session->id )->array->@*;
     my $class = Registry::DAO::Project->create( $db, { name => 'Class ' . ++$made, seats_per_occurrence => 1, metadata => { location_id => $location } } );
     my $event = $db->query( q{INSERT INTO events (project_id, location_id, teacher_id, time, duration, capacity, status)
         VALUES (?, ?, ?, now() + interval '7 days', 90, 1, 'published') RETURNING id}, $class->id, $location, $teacher )->array->[0];
     my $version = Registry::DAO::Offer->create( $db, { name => "Class price $made" } )
-        ->draft( $db, offer_terms( undef, class_project_id => $class->id ) )->publish($db);
+        ->draft( $db, offer_terms( undef, class_project_id => $class->id, %terms ) )->publish($db);
     return ( Registry::DAO::Resource->for_occurrence( $db, $event ), $version );
 }
 
@@ -979,7 +979,7 @@ sub at_once ( $gate, @do ) {
     my $on = Registry::DAO->new( url => $test_db->uri, schema => $SLUG )->db;
     my $tx = $on->begin;
     $on->query( "SELECT 1 FROM $table WHERE id = ANY(?) ORDER BY id FOR UPDATE", \@ids );
-    my @told;
+    my ( @told, $waiting );
     for my $do (@do) {
         pipe( my $hear, my $tell ) or die "pipe: $!";
         my $pid = fork // die "fork: $!";
@@ -995,8 +995,11 @@ sub at_once ( $gate, @do ) {
         close $tell;
         push @told, [ $pid, $hear ];
         my $end = time + 10;
-        until ( $rdb->query('SELECT count(DISTINCT pid) FROM pg_locks WHERE NOT granted')->array->[0] >= @told
-                or waitpid( $pid, POSIX::WNOHANG() ) or time > $end ) { select undef, undef, undef, 0.02 }
+        until ( $rdb->query('SELECT count(DISTINCT pid) FROM pg_locks WHERE NOT granted')->array->[0] > ( $waiting // 0 ) or time > $end ) {
+            last if waitpid $pid, POSIX::WNOHANG();
+            select undef, undef, undef, 0.02;
+        }
+        $waiting = $rdb->query('SELECT count(DISTINCT pid) FROM pg_locks WHERE NOT granted')->array->[0];
     }
     $tx->commit;
     my @said = map { my ( $pid, $hear ) = @$_; my $said = join '', <$hear>; reap($pid); $said } @told;
@@ -1020,6 +1023,90 @@ subtest 'two offers that promise each other are published at once' => sub {
     for (@seats) {
         my $now = offer_of( $_->[1] )->current_version($db);
         is_deeply [ $now->version, $now->policies->{use}{kind} ], [ 2, 'makeup' ], '... with its promise';
+    }
+};
+
+# The order that Registry::DAO::Resource->locked has. Only publishing and a late free change hold a place and wait for an
+# offer or its version, so a ring needs one of these two: each is paired with whatever locks one or the other.
+subtest 'places are locked before offers, whoever meets' => sub {
+    # A place, the version that sells it, and what may be done with them. Each makes what it needs, and gives what is then
+    # done in a process of its own.
+    my %plans = ( payment_plans => [ { id => 'pay', kind => 'one_time' }, { id => 'share', kind => 'percentage_of_sales', fraction => '0.1' } ] );
+    my %does  = (
+        'a new version' => sub ( $place, $version ) {
+            my $class = $version->class_project_id;
+            my ( $run, $publish ) = publishing( answers( $place, 2500, offer_id => $version->offer_id ), 'expiry-policy' => { expiry => 'end_of_occurrence' },
+                $class ? ( resource => { resource_mode => 'class', class_project_id => $class } ) : () );
+            return sub { $run->process( $db, $publish, { action => 'publish' } ) };
+        },
+        'a late free change' => sub ( $place, $version ) {
+            my ($run) = changing( $place, $version, 0 );
+            die "it is not free\n" if $run->data->{change_hold}{charge_cents};
+            holds_end($run);
+            return sub { finished( $run, 'complete' ) };
+        },
+        'a hold' => sub ( $place, $version ) {
+            my $who = person();
+            my ( $run, $hold ) = cart_at_hold( $tdao, $who->id, [ child($who)->id, $place->id, $version->id, 'pay' ] );
+            return sub { $run->process( $db, $hold, {} ) };
+        },
+        'a late checkout' => sub ( $place, $version ) {
+            my ( $run, $pay ) = cart( person(), [ $place, $version ] );
+            my $payment = card_form( $run, $pay );
+            holds_end($run);
+            reread($payment)->mark_completed( $db, $payment->stripe_payment_intent_id );
+            return sub { finished( $run, 'complete' ) };
+        },
+        'a late booking' => sub ( $place, $version ) {
+            my ( $run, $pay ) = booking( $place, $version );
+            my $payment = card_form( $run, $pay );
+            holds_end($run);
+            reread($payment)->mark_completed( $db, $payment->stripe_payment_intent_id );
+            return sub { finished( $run, 'complete' ) };
+        },
+        'an accept' => sub ( $place, $version ) {
+            my $who = person();
+            return sub { Registry::DAO::Entitlement->accept( $db, { offer_version_id => $version->id, payment_plan_id => 'share', holder_user_id => $who->id } ) };
+        },
+        'off sale'  => sub ( $place, $version ) { return sub { off_sale( offer_of($version) ) } },
+        'a removal' => sub ( $place, $version ) { return sub { removed( offer_of($version) ) } },
+    );
+    my %pairs = ( 'a new version' => [ sort keys %does ], 'a late free change' => [ grep { $_ ne 'a new version' } sort keys %does ] );
+    for my $one ( sort keys %pairs ) {
+        for my $other ( $pairs{$one}->@* ) {
+            my @died;
+            for my $gate (qw( offers offer_versions resources )) {
+                for my $order ( [ $one, $other ], [ $other, $one ] ) {
+                    my ( $place, $version ) = $other eq 'a late booking' ? class_sold( price_cents => 3000 ) : sold( session => { capacity => 9 }, price_cents => 3000, %plans );
+                    my @do   = map { $does{$_}->( $place, $version ) } @$order;
+                    my %id   = ( offers => $version->offer_id, offer_versions => $version->id, resources => $place->id );
+                    my @said = at_once( [ $gate => $id{$gate} ], @do );
+                    push @died, map { "$gate, @$order: $_" } grep { /\Adied|could not be published/ && !/is not on offer: it is unpublished or has been replaced/ } @said;
+                    last if $one eq $other;
+                }
+            }
+            is_deeply \@died, [], "$one and $other";
+        }
+    }
+
+    # Two bookings that change places with each other hold two places each.
+    my ( $from, $x ) = sold();
+    my @places  = sort { $a->id cmp $b->id } $from, scalar make_session( $db, days => [ days_from_now(50) ] );
+    my $version = Registry::DAO::Offer->create( $db, { name => 'Both ' . ++$made } )->draft( $db, offer_terms( undef, resource_ids => [ map { $_->id } @places ],
+        policies => { refund => { kind => 'none' }, change => { kind => 'window', window_hours => 48, fee_cents => 0, targets => 'same_offer' } } ) )->publish($db);
+    my @booked = map { Registry::DAO::Entitlement->grant( $db, { holder_user_id => person()->id, offer_version_id => $version->id, payment_plan_id => 'pay',
+        starts_at => '2020-01-01T00:00:00Z', resource_id => $places[$_]->id, units => 1 } ) } 1, 0;
+    my @moves = map { ( moving( $booked[$_], $places[$_] ) )[0] } 0, 1;
+    is_deeply [ map {s/\n.*//sr} at_once( [ resources => $places[0]->id ], map { my $run = $_; sub { finished( $run, 'complete' ) } } @moves ) ], [ 'done', 'done' ], 'two bookings that change places';
+    is_deeply [ map { reread($_)->unit_resource_ids($db) } @booked ], [ map { $_->id } @places ], '... each has the place of the other';
+
+    # The sweep passes a place on that somebody let lapse.
+    for my $gate (qw( offers resources )) {
+        my ( $version, $run ) = queued();
+        holds_end($run);
+        my $place = Registry::DAO::Resource->find( $db, { id => $version->resource_id } );
+        my @said = at_once( [ $gate => $gate eq 'offers' ? $version->offer_id : $place->id ], $does{'a new version'}->( $place, $version ), sub { Registry::DAO::WaitlistEntry->lapse_expired($db); 'done' } );
+        is_deeply \@said, [ 'done', 'done' ], "a new version and the sweep, waiting for $gate";
     }
 };
 
