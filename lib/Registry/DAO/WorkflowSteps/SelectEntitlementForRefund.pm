@@ -11,11 +11,13 @@ class Registry::DAO::WorkflowSteps::SelectEntitlementForRefund :isa(Registry::DA
     use constant CONNECTOR => 'people';
     use Registry::DAO::Entitlement;
 
+    my $UUID = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
+
     method link_may_carry () { return 'entitlement_id' }
 
     method process ( $db, $form_data, $run = undef ) {
         my $id = $form_data->{entitlement_id};
-        my $entitlement = defined $id && !ref $id && Registry::DAO::Entitlement->find( $db, { id => $id } );
+        my $entitlement = defined $id && !ref $id && $id =~ $UUID && Registry::DAO::Entitlement->find( $db, { id => $id } );
         return { stay => 1, errors => ['Choose a booking to refund'] } unless $entitlement;
         if ( my $refusal = __PACKAGE__->stranger( $entitlement,
                 $run && $run->data->{user}, 'refund' ) ) {

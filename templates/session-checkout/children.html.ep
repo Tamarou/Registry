@@ -4,7 +4,7 @@
 % title 'Your children';
 % stash description => 'Choose the children you are booking.';
 % my $children = stash('children') // [];
-%= include 'in-studio-booking/_errors'
+%= include 'errors/_of_step'
 
 % if (@$children) {
 <form method="POST" action="<%= $action %>">

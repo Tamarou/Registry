@@ -5,7 +5,7 @@
 % stash description => 'The change fee and any difference in price.';
 % my $outcome = stash('change_outcome');
 % my $money = sub { sprintf '$%.2f', abs($_[0]) / 100 };
-%= include 'entitlement-change/_errors'
+%= include 'errors/_of_step'
 
 % if (ref $outcome eq 'HASH') {
 <section class="card">

@@ -9,33 +9,33 @@
     <div>
         <label for="name">Program Name <strong>*</strong></label><br>
         <input type="text" id="name" name="name"
-               value="<%= stash('name') || '' %>" required<%= error_marks 'name' %>>
+               value="<%= stash('name') // '' %>" required<%= error_marks 'name' %>>
         <%= error_of 'name' %>
     </div>
 
     <div>
         <label for="description">Description <strong>*</strong></label><br>
         <textarea id="description" name="description" rows="4"
-                  required<%= error_marks 'description' %>><%= stash('description') || '' %></textarea>
+                  required<%= error_marks 'description' %>><%= stash('description') // '' %></textarea>
         <%= error_of 'description' %>
     </div>
 
     <div>
         <label for="learning_objectives">Learning Objectives</label><br>
         <textarea id="learning_objectives" name="learning_objectives"
-                  rows="3"><%= stash('learning_objectives') || '' %></textarea>
+                  rows="3"><%= stash('learning_objectives') // '' %></textarea>
     </div>
 
     <div>
         <label for="materials_needed">Materials Needed</label><br>
         <textarea id="materials_needed" name="materials_needed"
-                  rows="3"><%= stash('materials_needed') || '' %></textarea>
+                  rows="3"><%= stash('materials_needed') // '' %></textarea>
     </div>
 
     <div>
         <label for="skills_developed">Skills Developed</label><br>
         <textarea id="skills_developed" name="skills_developed"
-                  rows="3"><%= stash('skills_developed') || '' %></textarea>
+                  rows="3"><%= stash('skills_developed') // '' %></textarea>
     </div>
 
     <p><button type="submit">Continue</button></p>

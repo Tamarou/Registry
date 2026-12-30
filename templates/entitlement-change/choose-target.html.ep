@@ -4,7 +4,7 @@
 % title 'Change a booking';
 % stash description => 'Move a booking to another time of the same class.';
 % my $bookings = stash('bookings') // [];
-%= include 'entitlement-change/_errors'
+%= include 'errors/_of_step'
 
 <form method="POST" action="<%= $action %>">
   % if (@$bookings) {

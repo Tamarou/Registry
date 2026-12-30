@@ -4,7 +4,7 @@
 % title 'Pay for the change';
 % my $change = stash('change_hold') // {};
 % my $step_data = stash('step_data') // {};
-%= include 'entitlement-change/_errors'
+%= include 'errors/_of_step'
 
 % unless (stash('payment_made')) {
 <section class="card">

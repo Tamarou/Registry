@@ -190,14 +190,14 @@ subtest 'a program type that cannot be made is told in words' => sub {
     my $was = $count->();
     for my $name ( 'Pottery Week', 'pottery  week' ) {
         my ( $result, $warned ) = $make->($name);
-        is_deeply $result, { errors => ['Another program type has this name. Give this one its own.'] }, "$name: a name that is taken";
+        is_deeply $result->{errors}, ['Another program type has this name. Give this one its own.'], "$name: a name that is taken";
         is $warned, '', 'which is nothing for the log';
     }
 
     $db->query(q{ALTER TABLE program_types ADD CONSTRAINT no_kiln CHECK (name <> 'Kiln Week')});
     my ( $result, $warned ) = $make->('Kiln Week');
     $db->query('ALTER TABLE program_types DROP CONSTRAINT no_kiln');
-    is_deeply $result, { errors => ['This program type could not be saved.'] }, 'any other failure has none of the error in it';
+    is_deeply $result->{errors}, ['This program type could not be saved.'], 'any other failure has none of the error in it';
     like $warned, qr/a program type of run [0-9a-f-]{36} could not be saved: .*no_kiln/s, 'and the log has it';
     is $count->(), $was, 'nothing was made';
 };

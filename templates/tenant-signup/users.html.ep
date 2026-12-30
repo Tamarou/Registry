@@ -7,7 +7,7 @@
     % if (my @errors = @{ stash('errors') // [] }) {
         <div class="alert alert-error" role="alert">
             % for my $error (@errors) {
-                <p><%= $error %></p>
+                <p><%= ref $error ? $error->{message} : $error %></p>
             % }
         </div>
     % }

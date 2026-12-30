@@ -234,9 +234,8 @@ subtest 'validation: curriculum-details requires name and description' => sub {
     my $curriculum_url = $redirect;
     $t->post_ok($curriculum_url => form => { name => '', description => '' });
 
-    # The redirect location should still be curriculum-details (validation error redirect)
-    my $redirect2 = $t->tx->res->headers->location || '';
-    like $redirect2, qr/curriculum-details/, 'still at curriculum-details after validation failure';
+    # The page itself is the answer, with what was typed
+    $t->status_is(200)->element_exists( 'form[action$="/curriculum-details"]', 'still at curriculum-details after validation failure' );
 };
 
 # ============================================================

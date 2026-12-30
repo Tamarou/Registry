@@ -5,7 +5,7 @@
 % my $not_moved = stash('not_moved');
 % my $is_off = stash('change_refused') || defined stash('change_declined');
 % title stash('has_moved') ? 'Booking changed' : $not_moved || $is_off ? 'Booking not changed' : 'Confirm your change';
-%= include 'entitlement-change/_errors'
+%= include 'errors/_of_step'
 
 % if (stash('has_moved') || $is_off) {
 <section class="card">

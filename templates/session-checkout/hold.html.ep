@@ -4,7 +4,7 @@
 % title 'Hold your seats';
 % stash description => 'Each child\'s seat is held for a few minutes while you pay.';
 % my $lines = stash('lines') // [];
-%= include 'in-studio-booking/_errors'
+%= include 'errors/_of_step'
 
 % if (stash('errors') && @{ stash('errors') }) {
 <p><a href="<%= url_for('workflow_step', workflow => $workflow, run => $run->id, step => 'cart') %>">Back to your cart to choose again</a></p>

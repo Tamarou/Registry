@@ -2,7 +2,7 @@
 %# ABOUTME: Nothing is held, charged or moved until then; the person is emailed when it is decided.
 % extends 'layouts/workflow';
 % title 'Waiting for approval';
-%= include 'entitlement-change/_errors'
+%= include 'errors/_of_step'
 
 <section class="card">
   <h2>Waiting for the tenant</h2>

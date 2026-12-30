@@ -12,11 +12,13 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
     use Registry::DAO::Resource;
     use Registry::DAO::WorkflowSteps::GenerateOccurrences;
 
+    my $UUID = qr/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i;
+
     method link_may_carry () { return 'entitlement_id' }
 
     method process ( $db, $form_data, $run = undef ) {
         my $id = $form_data->{entitlement_id};
-        my $entitlement = defined $id && !ref $id && Registry::DAO::Entitlement->find( $db, { id => $id } );
+        my $entitlement = defined $id && !ref $id && $id =~ $UUID && Registry::DAO::Entitlement->find( $db, { id => $id } );
         return { stay => 1, errors => ['Choose a booking to change'] } unless $entitlement;
         if ( my $refusal = __PACKAGE__->stranger( $entitlement, $run && $run->data->{user} )
             // __PACKAGE__->refusal( $db, $entitlement ) ) {
@@ -36,7 +38,7 @@ class Registry::DAO::WorkflowSteps::ChooseChangeTarget :isa(Registry::DAO::Workf
     method run_to_resume ( $db, $run, $params ) {
         require Registry::DAO::UnfinishedChange;
         my $id = $params->{entitlement_id};
-        my $asked = defined $id && !ref $id && $id =~ /\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/i
+        my $asked = defined $id && !ref $id && $id =~ $UUID
             && Registry::DAO::Entitlement->find( $db, { id => $id } ) or return $run;
         my $about = $run && $run->data->{change_entitlement_id};
         return $run if $about && grep { $_->id eq $about } $asked->chain($db)->@*;

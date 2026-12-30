@@ -33,11 +33,11 @@ subtest 'what is no number and no time is refused in words' => sub {
         default_start_time => [ '24:00', '9:30', '09:60', "09:30\n" ] );
     for my $field ( sort keys %says ) {
         for my $bad ( 'five', '1.5', '-1', '5 ', "5\n", "\x{665}", '1e1', ['5'], $also{$field}->@* ) {
-            is_deeply answer( $field => $bad ), { errors => [ wrong( $field => $says{$field} ) ] }, "$field: " . ( ref $bad ? 'a list' : $bad =~ s/\n/\\n/r =~ s/[^ -~]/?/gr );
+            is_deeply answer( $field => $bad )->{errors}, [ wrong( $field => $says{$field} ) ], "$field: " . ( ref $bad ? 'a list' : $bad =~ s/\n/\\n/r =~ s/[^ -~]/?/gr );
         }
     }
-    is_deeply answer( min_age => 'five', default_start_time => 'noon' ), { errors => [ map { wrong( $_ => $says{$_} ) } qw( min_age default_start_time ) ] }, 'everything that is wrong is told at once';
-    is_deeply answer( min_age => '13' ), { errors => [ wrong( min_age => 'Minimum age cannot be greater than maximum age' ) ] }, 'and ages that are the wrong way round';
+    is_deeply answer( min_age => 'five', default_start_time => 'noon' )->{errors}, [ map { wrong( $_ => $says{$_} ) } qw( min_age default_start_time ) ], 'everything that is wrong is told at once';
+    is_deeply answer( min_age => '13' )->{errors}, [ wrong( min_age => 'Minimum age cannot be greater than maximum age' ) ], 'and ages that are the wrong way round';
 };
 
 subtest 'the review says an age of 0' => sub {

@@ -14,7 +14,7 @@ method process ($db, $form_data, $run = undef) {
     push @errors, { field => 'name', message => 'Program name is required' } unless $form_data->{name};
     push @errors, { field => 'description', message => 'Program description is required' } unless $form_data->{description};
 
-    return { errors => \@errors } if @errors;
+    return { errors => \@errors, typed => { $form_data->%{qw( name description learning_objectives materials_needed skills_developed )} } } if @errors;
 
     return {
         curriculum => {

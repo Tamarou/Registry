@@ -126,7 +126,6 @@ my @MOVED = (
 
     # The workflow step templates and the outcome form
     qw(
-      templates/entitlement-change/_errors.html.ep
       templates/entitlement-change/_outcome.html.ep
       templates/entitlement-change/await-approval.html.ep
       templates/entitlement-change/choose-destination.html.ep
@@ -137,17 +136,14 @@ my @MOVED = (
       templates/entitlement-change/hold-target.html.ep
       templates/entitlement-change/pay.html.ep
       templates/entitlement-decision/_change.html.ep
-      templates/entitlement-decision/_errors.html.ep
       templates/entitlement-decision/decide.html.ep
       templates/entitlement-decision/done.html.ep
-      templates/entitlement-refund/_errors.html.ep
       templates/entitlement-refund/apply.html.ep
       templates/entitlement-refund/await-approval.html.ep
       templates/entitlement-refund/choose.html.ep
       templates/entitlement-refund/decide.html.ep
       templates/entitlement-refund/done.html.ep
       templates/entitlement-stripe-move/apply-refund.html.ep
-      templates/in-studio-booking/_errors.html.ep
       templates/in-studio-booking/account.html.ep
       templates/in-studio-booking/complete.html.ep
       templates/in-studio-booking/done.html.ep
