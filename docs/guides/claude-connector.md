@@ -123,7 +123,8 @@ Below your connections, each app that did something as you has a list of its las
 50 steps, the newest first: when, in which task, at which step, and whether the
 task moved on, stayed at that step, or was refused. "Failed" means that something
 went wrong in Registry. The answers themselves are not in the list. You see only
-what was done as you, and nothing that you did in the browser.
+what was done as you, and nothing that you did in the browser. An app that you
+disconnect keeps its list, which then says **Disconnected**.
 
 ## What Claude does not see
 
