@@ -12,7 +12,7 @@
 % my %who = ( family_holds_entitlement => 'For a sibling of a child holding a place here', before => 'Only until' );
 % # Each answer by the name its step's screen gives it; an unknown one as stored.
 % my %named = (
-%     offered => 'Offered', declined => 'Not offered', none => 'None',
+%     offered => 'Offered', declined => 'Not offered', none => 'None', final => 'None: all sales are final',
 %     full_until_cutoff => 'Full refund until a cutoff',
 %     keep_fee_with_admin_exception => 'Keep the fee, unless an administrator makes an exception',
 %     window => 'A change window', optional_attendance => 'Optional attendance',
@@ -40,7 +40,7 @@
   <h2><%= $basics->{offer_name} %></h2>
   <dl>
     <dt>Sessions</dt>
-    <dd><%= join ', ', map { $_->name } @{ stash('sessions') // [] } %></dd>
+    <dd><%= join '; ', @{ stash('sessions') // [] } %></dd>
     <dt>Price</dt>
     <dd><%= stash('price_display') %></dd>
     <dt>Units per acceptance</dt>
@@ -51,7 +51,7 @@
     <dd><%= $name->( ( stash('one_time_payment') // {} )->{one_time} ) %></dd>
     <dt>Who may choose it</dt>
     % my @conditions = @{ stash('conditions') // [] };
-    <dd><%= @conditions ? join( '; ', map { $who{ $_->{kind} } . ( $_->{at} ? ' ' . ( stash('early_bird_local') // $_->{at} ) . q{ in the location's time} : '' ) } @conditions ) : 'Anyone' %></dd>
+    <dd><%= @conditions ? join( '; ', map { $who{ $_->{kind} } . ( $_->{at} ? ' ' . ( stash('early_bird_local') // $_->{at} ) . q{ in the location's time} . ( stash('early_bird_is_past') ? ', which is in the past' : '' ) : '' ) } @conditions ) : 'Anyone' %></dd>
     <dt>Instalments</dt>
     <dd><%= $parts ? "$parts->{count} $parts->{cadence} payments" . ( $parts->{surcharge_pct} ? ", with a $parts->{surcharge_pct}% surcharge" : '' ) : 'Not offered' %></dd>
     % if ($parts) {
@@ -59,7 +59,7 @@
     <dd><%= $name->( $missed->{kind} ) %><%= $missed->{days} ? " of $missed->{days} days" : '' %></dd>
     % }
     <dt>Refund policy</dt>
-    <dd><%= $name->( $refund->{kind} ) %><%= defined $refund->{cutoff_hours} ? ", until $refund->{cutoff_hours} hours before the first day" : '' %><%= $reviewed->($refund) %></dd>
+    <dd><%= $name->( ( $refund->{kind} // '' ) eq 'none' ? 'final' : $refund->{kind} ) %><%= defined $refund->{cutoff_hours} ? ", until $refund->{cutoff_hours} hours before the first day" : '' %><%= $reviewed->($refund) %></dd>
     <dt>Change policy</dt>
     <dd><%= $name->( $change->{kind} ) %><%= defined $change->{window_hours} ? ", up to $change->{window_hours} hours before the first day, for a fee of " . stash('change_fee_display') : '' %><%= $moves{ ref $change->{targets} ? 'offer_ids' : $change->{targets} // '' } // '' %><%= $difference{ $change->{price_difference} // '' } // '' %><%= $reviewed->($change) %></dd>
     <dt>Use policy</dt>

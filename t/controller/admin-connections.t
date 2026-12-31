@@ -183,6 +183,24 @@ subtest 'what each app did as you' => sub {
     $did->( admin => $one, 'moved' ) for 1 .. 50;
     $rows = $lists->('admin')->{ grant_of($one) };
     is_deeply [ map { $_->[3] } @$rows ], [ ('Moved on') x 50 ], 'the last 50';
+
+    # An app that is disconnected keeps its list, under the others, and only for the person that it acted for.
+    my $gone = sub ($who) {
+        return as( $p->{$who} )->get_ok( '/admin/connections' => $h )->status_is(200)->tx->res->dom->find('section[data-client]')
+            ->map( sub { [ $_->attr('data-client'), $_->at('h2')->text, $_->at('p')->text =~ s/\s+/ /gr, $_->find('tbody tr')->size ] } )->to_array;
+    };
+    my $says = 'Disconnected. Its latest steps, the newest first, 50 at most.';
+    is_deeply $gone->('admin'), [], 'none is disconnected yet';
+    my @grants = map { grant_of($_) } $one, $two;
+    as( $p->{admin} )->post_ok( "/admin/connections/$grants[0]/revoke" => $h )->status_is(302);
+    is_deeply $gone->('admin'), [ [ $one->{client_id}, 'What Claude did as you', $says, 50 ] ], 'a disconnected app is still there with what it did';
+    is_deeply [ sort keys $lists->('admin')->%* ], [ $grants[1] ], '... and not among those that are connected';
+    is_deeply [ map { $_->[3] } $gone->('staff')->@* ], [1], 'who sees what it did as them, and no more';
+    is_deeply [ sort map { $_->{client_id} } Registry::DAO::WorkflowRunStep->clients_of( $db, $p->{staff}->id )->@* ], [ sort map { $_->{client_id} } $one, $theirs ], '... and nobody is even asked about the apps of another';
+    as( $p->{admin} )->post_ok( "/admin/connections/$_/revoke" => $h ) for map { $_->{grant_id} } Registry::DAO::OAuthToken->grants_for_user( $db, $p->{admin}->id )->@*;
+    is_deeply [ map { $_->[0] } $gone->('admin')->@* ], [ $one->{client_id}, $two->{client_id} ], 'also when none is connected, the last to do something first';
+    $db->query( 'UPDATE oauth_clients SET client_name = ? WHERE id = ?', 'An <app>', $two->{client_id} );
+    is $gone->('admin')->[1][1], 'What An <app> did as you', 'by the name that it registered with, as text';
 };
 
 subtest 'parents are refused the screen' => sub {

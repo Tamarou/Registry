@@ -34,6 +34,10 @@ my $here  = 'http://talks.localhost';
 my $NONE     = 'There is no run of yours with this id here. run_status without a run lists those that you can go on with.';
 my $DIED     = 'Something went wrong in Registry at this step. Ask run_status where the run stands.';
 my $MOVED_ON = 'Nothing was submitted: these answers are for another step or state than the one at which the run stands now. Look at what is told here, and answer that if it is still needed.';
+sub passed ($label) {
+    return qq{Nothing was submitted: the run has passed the step "$label", and what was answered there cannot be changed from here. An earlier call may have given these answers already. }
+        . 'To give others, the task has to be started again and this run left as it is. Check with the person before you go on.';
+}
 my $USE      = { 'registry.metering_events' => 1 };    # an answer is a use of the tool, and a sentence alone is none
 my $NEW_TYPE = 'Create New Program Type';
 
@@ -144,6 +148,7 @@ subtest 'an answer that does not fit changes nothing' => sub {
     } );
 
     $try->( 'a step that is not the one', { %$at, step => 'offer-price' }, { price_cents => 5 }, 'waiting', [$MOVED_ON] );
+    $try->( 'an earlier step, with the state of this one', { %$at, step => 'program' }, { program_mode => 'create' }, 'waiting', [ passed('Program') ] );
     $try->( 'no step at all', { %$at, step => 'nowhere' }, {}, 'waiting', [$MOVED_ON] );
     $try->( 'a state that is over', { %$at, state => $at->{state} - 1 }, $week, 'waiting', [$MOVED_ON] );
     $try->( 'with answers that do not fit either', { %$at, state => $at->{state} - 1 }, { nope => 1 }, 'waiting', [$MOVED_ON] );
@@ -153,10 +158,10 @@ subtest 'an answer that does not fit changes nothing' => sub {
     $talks->in_browser( admin => $at, $week )->status_is(200);
     $try->( 'a run that the browser added something to', $at, $week, 'waiting', [$MOVED_ON] );
     $talks->in_browser( admin => $at, { action => 'continue' } )->status_is(302);
-    is $try->( 'one that it moved on', $at, $week, 'waiting', [$MOVED_ON] )->{step}, 'offer-basics', 'it waits further on';
+    is $try->( 'one that it moved on', $at, $week, 'waiting', [ passed('Sessions') ] )->{step}, 'offer-basics', 'it waits further on';
 
     my $type = at_type_details();
-    $try->( 'another choice from the list that a run began with', $list = { %$type, step => 'list-or-create', state => 1 }, {}, 'waiting', [$MOVED_ON], option => $NEW_TYPE );
+    $try->( 'another choice from the list that a run began with', $list = { %$type, step => 'list-or-create', state => 1 }, {}, 'waiting', [ passed('Program type') ], option => $NEW_TYPE );
     $talks->in_browser( admin => $type, { name => 'Unfit Type' } )->status_is(302);
     my $over = ['Nothing was submitted: this is finished.'];
     $try->( 'one that rests on its last page', $type, { name => 'Unfit Type' }, 'finished', $over );

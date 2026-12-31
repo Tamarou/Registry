@@ -4,10 +4,21 @@
 % title 'Price published';
 % my $basics = stash('offer_basics') // {};
 % my $program = stash('session_program') // {};
+% my $state = price_state($program->{project_id}, $basics->{resource_ids} // []);
+% my $named = $state->{program} ? $state->{program}->name : '';
 
 <section class="card">
   <h2><%= $basics->{offer_name} %> is published</h2>
-  <p>This version of the price cannot be changed. Families can choose it for the sessions it covers.</p>
+  <p>It covers <%= join '; ', @{ $state->{sessions} } %>.</p>
+  <p>This version of the price cannot be changed.</p>
+  % if ($state->{program} && $state->{program}->status eq 'published') {
+  <p>The program "<%= $named %>" is published, so families can choose this price, under its terms, for each session it covers that is published and has not begun.</p>
+  % } else {
+  <p>Families cannot choose it yet: the program "<%= $named %>" is not published. A person publishes it on <a href="/admin-dashboard">the dashboard</a>: under Program Overview, choose All, then Publish at that program.</p>
+  % }
+  % if (!$state->{payments_ready}) {
+  <p>Families can pay only once your Stripe account is ready. A person sets that up under <a href="/offer-publishing">Payments</a>.</p>
+  % }
   %# A new run each time: the session's run is not complete until this step is.
   <form method="POST" action="<%= url_for('workflow_start', workflow => 'session-setup') %>">
     <input type="hidden" name="program_mode" value="existing">

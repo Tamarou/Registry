@@ -547,6 +547,13 @@ sub _write ( $out, $node ) {
             _end_line($out);
             delete $out->{mark} if defined $mark;
         }
+        elsif ( $out->{is_plain} && $out->{is_flat} && ( $tag eq 'small' || ( $attr->{class} // '' ) =~ /(?<!\S)item-meta(?!\S)/ ) ) {
+            # What a choice says of itself stands under its name on the screen, and after a dash in a label.
+            my $said = { %$out, buffer => '' };
+            _write( $said, $child );
+            $out->{buffer} .= ' - ' if $out->{buffer} =~ /\S/ && $said->{buffer} =~ /\S/;
+            $out->{buffer} .= $said->{buffer};
+        }
         else { _write( $out, $child ) }
     }
     return;

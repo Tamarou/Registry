@@ -514,6 +514,18 @@ class Registry :isa(Mojolicious) {
             return Registry::DAO::Resource->range_words( $first, $last );
         } );
 
+        # A price of the program $id for the sessions @$sessions, as things are: { program, payments_ready, sessions }, the names of
+        # those, for the page that a finished run stays on. Asked when that page is shown, since a person changes them after it.
+        $self->helper( price_state => sub ( $c, $id, $sessions ) {
+            my $db     = $c->dao->db;
+            my $tenant = Registry::DAO::Tenant->find( $db, { slug => $c->tenant } );
+            return {
+                program        => scalar Registry::DAO::Project->find( $db, { id => $id } ),
+                payments_ready => $tenant && $tenant->stripe_connect_ready,
+                sessions       => [ map { my $session = Registry::DAO::Resource->find( $db, { id => $_ } ); $session ? $session->name_with_days($db) : () } @$sessions ],
+            };
+        } );
+
         # What the step had against the answer to $field, for a page that is written by hand: error_marks goes inside the tag of
         # the field, and error_of after it. Both are empty when nothing was wrong there. The list at the top is errors/_of_step.
         my $wrong_with = sub ( $c, $field ) {

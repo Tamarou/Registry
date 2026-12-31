@@ -139,7 +139,8 @@ class Registry::DAO::WorkflowSteps::OfferBasics :isa(Registry::DAO::WorkflowStep
     method prepare_template_data ( $db, $run, $params = {} ) {
         if ( my $program = $run->data->{session_program} ) {
             my $basic = $run->data->{offer_basics} // {};
-            return { sessions => Registry::DAO::Resource->sessions_of( $db, $program->{project_id} ),
+            my $sessions = Registry::DAO::Resource->sessions_of( $db, $program->{project_id} );
+            return { sessions => $sessions, name_of => { map { $_->id => $_->name_with_days($db) } @$sessions },
                 chosen => { map { $_ => 1 } ( $basic->{resource_ids} // [] )->@* }, offer_name => $basic->{offer_name} };
         }
         my $choice = $run->data->{resource_choice} // {};

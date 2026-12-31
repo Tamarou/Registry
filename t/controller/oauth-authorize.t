@@ -261,7 +261,7 @@ subtest 'the scopes a person is asked for' => sub {
 my @reading  = qw( registry:pages registry:read );
 my @all      = ( @reading, 'registry:write' );
 my $nothing  = 'It cannot change anything in Registry.';
-my $changes  = 'It can set up programs, classes, sessions, locations and offers in your name, and publish them. It cannot take payments, make refunds, add people or accept terms.';
+my $changes  = 'It can set up programs, classes, sessions, locations and offers in your name, and publish offers. Publishing a program stays with a person. It cannot take payments, make refunds, add people or accept terms.';
 sub consent_page ( $t, %asked ) { $t->get_ok( '/oauth/authorize?' . query( %params, %asked ) => $h )->status_is(200)->tx->res->dom }
 sub words_of ($dom) { $dom->all_text =~ s/\s+/ /gr =~ s/\A | \z//gr }
 
