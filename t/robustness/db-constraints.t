@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 # ABOUTME: Tests for database constraint error handling.
-# ABOUTME: Verifies that duplicate usernames, emails, and FK violations produce clear errors.
+# ABOUTME: Verifies that duplicate emails, duplicate waitlist entries and FK violations produce clear errors.
 
 use 5.42.0;
 use warnings;
@@ -19,30 +19,25 @@ my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 
 # ============================================================
-# Test: Duplicate username produces error, not crash
+# Test: Duplicate email produces error, not crash
 # ============================================================
-subtest 'duplicate username gives clear error' => sub {
-    Registry::DAO::User->create($dao->db, {
-        username => 'unique_user', name => 'First',
-        email => 'first@test.com', user_type => 'parent',
-    });
+subtest 'duplicate email gives clear error' => sub {
+    my %first = ( username => 'same_user', name => 'First', email => 'first@test.com', user_type => 'parent' );
+    Registry::DAO::User->create( $dao->db, {%first} );
 
     my $dup;
     my @warnings;
     eval {
         local $SIG{__WARN__} = sub { push @warnings, @_ };
-        $dup = Registry::DAO::User->create($dao->db, {
-            username => 'unique_user', name => 'Second',
-            email => 'second@test.com', user_type => 'parent',
-        });
+        $dup = Registry::DAO::User->create( $dao->db, {%first} );
     };
 
-    like "@warnings", qr/Error creating Registry::DAO::User.*users_username_key/s,
-        'Duplicate username failure is logged';
-    ok $@, 'Duplicate username throws error';
-    like $@, qr/duplicate|unique|constraint|already exists/i,
-        'Error message indicates uniqueness violation';
+    like "@warnings", qr/Error creating Registry::DAO::User.*already exists/s,
+        'Duplicate email failure is logged';
+    like $@, qr/An account with this email address already exists/, 'and thrown';
     ok !$dup, 'No duplicate user created';
+
+    ok( Registry::DAO::User->create( $dao->db, { %first, email => 'second@test.com' } ), 'the same username is no error' );
 };
 
 # ============================================================
@@ -91,26 +86,6 @@ subtest 'waitlist entry for a nonexistent session gives clear error' => sub {
 
     ok $@, 'FK violation throws error';
     like $@, qr/foreign key|violates|constraint/i, 'Error indicates FK violation';
-};
-
-# ============================================================
-# Test: User creation with missing required fields
-# ============================================================
-subtest 'user creation with missing username fails clearly' => sub {
-    my $bad;
-    my @warnings;
-    eval {
-        local $SIG{__WARN__} = sub { push @warnings, @_ };
-        $bad = Registry::DAO::User->create($dao->db, {
-            name => 'No Username', email => 'nousername@test.com',
-            user_type => 'parent',
-        });
-    };
-
-    like "@warnings", qr/Error creating Registry::DAO::User.*null value in column "username"/s,
-        'Missing username failure is logged';
-    ok $@, 'Missing username throws error';
-    like $@, qr/null|not-null|required|username/i, 'Error indicates missing field';
 };
 
 done_testing;
