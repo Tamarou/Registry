@@ -24,18 +24,17 @@ class Registry::DAO::WorkflowSteps::AccountCheck :isa(Registry::DAO::WorkflowSte
             return { redirect => '/auth/login' };
         }
         elsif ($action eq 'create_account') {
-            my $username = trim( $form_data->{username} // '' );
-            # One answer, which does not say which of the two it is.
-            my $exists = { errors => ['An account with that username or email already exists. Please log in instead.'] };
-            return $exists if Registry::DAO::User->email_taken( $db, $form_data->{email} ) || Registry::DAO::User->username_taken( $db, $username );
+            my $wrong = $self->validate( $db, $form_data );
+            return $wrong if $wrong;
+            my $exists = { errors => ['An account with that email already exists. Please log in instead.'] };
+            return $exists if Registry::DAO::User->email_taken( $db, $form_data->{email} );
 
             # Create a new user without a password (passwordless system).
             my $user;
             try {
                 $user = Registry::DAO::User->create($db, {
-                    username  => $username,
                     email     => $form_data->{email},
-                    name      => $form_data->{name},
+                    name      => $form_data->{name} // '',
                     user_type => 'parent',
                 });
                 require Registry::DAO::Tenant;
@@ -137,10 +136,7 @@ class Registry::DAO::WorkflowSteps::AccountCheck :isa(Registry::DAO::WorkflowSte
         my $action = $form_data->{action} // '';
 
         if ($action eq 'create_account') {
-            my @errors;
-            push @errors, 'Email is required'    unless trim( $form_data->{email} // '' );
-            push @errors, 'Username is required'  unless length trim( $form_data->{username} // '' );
-            return { errors => \@errors } if @errors;
+            return { errors => ['Email is required'] } unless length trim( $form_data->{email} // '' );
         }
 
         return undef;

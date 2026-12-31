@@ -25,8 +25,8 @@ subtest 'users.html.ep has no password field' => sub {
         'users.html.ep does not have any password input');
     like($content, qr/admin_email/,
         'users.html.ep still has admin_email field');
-    like($content, qr/admin_username/,
-        'users.html.ep still has admin_username field');
+    unlike($content, qr/username/i,
+        'users.html.ep asks for no username');
 };
 
 subtest 'complete.html.ep has passkey registration prompt' => sub {

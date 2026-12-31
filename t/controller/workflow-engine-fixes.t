@@ -102,12 +102,11 @@ subtest 'stay: POST with stay result redirects back to same step' => sub {
     my $acct_step = $reg_run->next_step($dao->db);
     $t->post_ok(workflow_process_step_url($reg_workflow, $reg_run, $acct_step) => form => {
         action => 'create_account',
-        username => 'stay_test_user',
         email => 'stay_test@example.com',
         name => 'Stay Test',
     })->status_is(302);
 
-    my $user = Registry::DAO::User->find($dao->db, { username => 'stay_test_user' });
+    my $user = Registry::DAO::User->find($dao->db, { email => 'stay_test@example.com' });
     ok $user, 'User created by create_account';
 
     # Simulate login so continue_logged_in works

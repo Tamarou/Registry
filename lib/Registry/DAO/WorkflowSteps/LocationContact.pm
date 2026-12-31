@@ -55,7 +55,6 @@ method process ($db, $form_data, $run = undef) {
                 my $user = eval {
                     Registry::DAO::User->create($db, {
                         name      => $name,
-                        username  => Registry::DAO::User->username_for_email( $db, $email ),
                         email     => $email,
                         user_type => 'staff',
                     });

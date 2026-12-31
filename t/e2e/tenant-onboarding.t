@@ -112,12 +112,11 @@ subtest 'parent checks out through session-checkout' => sub {
 
     $t->post_ok(workflow_process_step_url($reg_wf, $run, $step) => form => {
         action   => 'create_account',
-        username => 'nancy.martinez',
         email    => 'nancy@example.com',
         name     => 'Nancy Martinez',
     })->status_is(302);
 
-    my $user = Registry::DAO::User->find($dao->db, { username => 'nancy.martinez' });
+    my $user = Registry::DAO::User->find($dao->db, { email => 'nancy@example.com' });
     ok $user, 'Parent account created';
 
     # Simulate magic-link login and advance via continue_logged_in
@@ -175,7 +174,7 @@ subtest 'parent checks out through session-checkout' => sub {
 # ============================================================
 
 subtest "the child's seat is held" => sub {
-    my $user = Registry::DAO::User->find($dao->db, { username => 'nancy.martinez' });
+    my $user = Registry::DAO::User->find($dao->db, { email => 'nancy@example.com' });
     my $children = Registry::DAO::Family->list_children($dao->db, $user->id);
     ok scalar @$children >= 1, 'Child exists for parent';
 

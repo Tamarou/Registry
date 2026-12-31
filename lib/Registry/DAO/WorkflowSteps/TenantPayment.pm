@@ -297,26 +297,25 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         return @missing ? 'Missing required information: ' . join( ', ', @missing ) : undef;
     }
 
-    # The people a signup names, the administrator first, as { name, email, username, role, invite_pending },
+    # The people a signup names, the administrator first, as { name, email, role, invite_pending },
     # and what is wrong with them. It looks nobody up, so what it says is about what was typed.
     # The names are in the admin_* fields and team_members.
     method _people ($data) {
         my $team  = $data->{team_members};
-        my @typed = ( { map { $_ => $data->{"admin_$_"} } qw( name email username ) },
+        my @typed = ( { map { $_ => $data->{"admin_$_"} } qw( name email ) },
             grep { ref eq 'HASH' && length( _text( $_->{name} ) . _text( $_->{email} ) ) } ref $team eq 'ARRAY' ? @$team : () );
 
         my ( @people, @wrong );
         for my $typed (@typed) {
             my $is_admin = !@people;
-            my %person   = map { $_ => _text( $typed->{$_} ) } qw( name email username );
+            my %person   = map { $_ => _text( $typed->{$_} ) } qw( name email );
             my $who      = $is_admin ? 'the administrator' : length $person{name} ? substr( $person{name}, 0, 50 ) : substr( $person{email}, 0, 50 );
             $person{role} = $is_admin ? 'admin' : _text( $typed->{user_type} ) || 'staff';
             $person{invite_pending} = $is_admin ? 0 : 1;
             push @wrong, "Give a name for $who."           unless length $person{name};
             push @wrong, "Give an email address for $who." unless length $person{email};
             push @wrong, "Choose Staff or Administrator as the role of $who." unless $person{role} =~ /\A(?:staff|admin)\z/;
-            push @wrong, map {"The $_ of $who is too long: 255 characters at most."} grep { length $person{$_} > 255 } qw( name email username );
-            $person{username} = Registry::DAO::User->username_wanted( $person{email} ) unless length $person{username};
+            push @wrong, map {"The $_ of $who is too long: 255 characters at most."} grep { length $person{$_} > 255 } qw( name email );
             push @people, \%person;
         }
         return ( \@people, \@wrong );
@@ -389,7 +388,7 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
         return { next_step => $self->id, errors => $wrong } if @$wrong;
 
         # Signups take turns from here, as they do in provision: one that names the
-        # same address, or gets the same username, finds what the one before made.
+        # same address finds what the one before made.
         $db->query('LOCK TABLE registry.tenants IN SHARE ROW EXCLUSIVE MODE');
 
         # Checked again: the address may have been edited since process() did, or taken by the signup before.
@@ -397,16 +396,15 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             return { next_step => $self->id, errors => [$why] };
         }
 
-        # Whoever has the address is meant, whatever username was typed beside it.
-        # Anyone else gets a new account. A username that is taken gets a number, so
-        # the answer is the same for both. Someone named twice, as the admin and in
-        # the team, is one person, as named first.
+        # Whoever has the address is meant, whatever name was typed beside it.
+        # Anyone else gets a new account, and the answer is the same for both.
+        # Someone named twice, as the admin and in the team, is one person, as
+        # named first.
         my ( @user_objects, %told );
         for my $person (@$people) {
             my ($user) = Registry::DAO::User->find( $db, { email => $person->{email} } );
             $user //= Registry::DAO::User->create( $db, {
                 $person->%{qw( name email invite_pending )},
-                username       => Registry::DAO::User->free_username( $db, $person->{username} ),
                 user_type      => $person->{role},
                 beside_similar => 1,
             } );
@@ -537,9 +535,8 @@ class Registry::DAO::WorkflowSteps::TenantPayment :isa(Registry::DAO::WorkflowSt
             },
             team => {
                 admin => {
-                    name     => $raw->{admin_name},
-                    email    => $raw->{admin_email},
-                    username => $raw->{admin_username},
+                    name  => $raw->{admin_name},
+                    email => $raw->{admin_email},
                 },
                 team_members => $raw->{team_members} || [],
             },

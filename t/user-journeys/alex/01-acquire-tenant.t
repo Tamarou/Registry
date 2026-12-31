@@ -80,7 +80,7 @@ $t->app->helper(dao => sub { $dao });
 #                 to 'Organization' without it); 'description' is accepted
 #                 empty but displayed on review; 'billing_email' displayed on
 #                 review if non-empty.  Realistic data tests all three.
-#   users       — 'admin_name', 'admin_email', 'admin_username' accumulated in
+#   users       — 'admin_name' and 'admin_email' accumulated in
 #                 run data and rendered on review; 'admin_user_type' must be
 #                 'admin' to avoid the invite-pending warn() path in
 #                 _provision_tenant (pristine-output hazard noted in spec).
@@ -96,7 +96,6 @@ $t->app->helper(dao => sub { $dao });
 my $org_name     = "Cascadia Maker Camp $$";
 my $admin_name   = "Jordan Cascadia $$";
 my $admin_email  = "jordan_$$\@cascadiamakers.example";
-my $admin_user   = "jordan_$$";
 my $billing_email = "billing_$$\@cascadiamakers.example";
 my $description  = 'Maker education for youth and adults in the Pacific Northwest';
 
@@ -134,12 +133,11 @@ $t->get_ok($users_url)->status_is(200);
 # -- Step: users ------------------------------------------------------------
 # Realistic admin-only team.  'admin_user_type => admin' avoids the
 # invite-pending warn() path in _provision_tenant (pristine output).
-# Full fields (admin_name/email/username) are rendered on the review page.
+# Full fields (admin_name/email) are rendered on the review page.
 # Expected: 302 -> /tenant-signup/<run-id>/review
 $t->post_ok($users_url => form => {
     admin_name      => $admin_name,
     admin_email     => $admin_email,
-    admin_username  => $admin_user,
     admin_user_type => 'admin',
 })->status_is(302)
   ->header_like(Location => qr{/tenant-signup/[^/]+/review$},
@@ -162,8 +160,6 @@ $t->get_ok($review_url)
       'review page shows admin name from users step')
   ->content_like(qr/\Q$admin_email\E/,
       'review page shows admin email from users step')
-  ->content_like(qr/\Q$admin_user\E/,
-      'review page shows admin username from users step')
   ->content_like(qr/Solo/,
       'review page names the plan the tenant is about to be put on');
 
@@ -242,12 +238,12 @@ subtest 'tenant row, schema, and workflows exist' => sub {
 # ---------------------------------------------------------------------------
 subtest 'admin user is dual-resident in registry and tenant schemas' => sub {
     # The admin user was created/looked up by _provision_tenant using the
-    # admin_username field from the funnel.
+    # admin_email field from the funnel.
     my $registry_user = $db->query(
-        q{SELECT id FROM registry.users WHERE username = ?},
-        $admin_user
+        q{SELECT user_id AS id FROM registry.user_profiles WHERE email = ?},
+        $admin_email
     )->hash;
-    ok $registry_user, "admin user '$admin_user' exists in registry.users"
+    ok $registry_user, "admin user '$admin_email' exists in registry.users"
         or return;    # guard: later assertions would warn on undef $user_id
 
     my $user_id = $registry_user->{id};

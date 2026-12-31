@@ -368,7 +368,7 @@ subtest 'contact step surfaces friendly error when email already exists' => sub 
     ok(!$result->{errors}, 'a new address with capitals is taken') or diag(explain($result));
     my $capital = Registry::DAO::User->find($db, { email => 'capital.person@test.local' });
     is($capital->email, 'Capital.Person@Test.local', 'and kept as typed');
-    is($capital->username, 'capital.person', 'with a username made from what is before the @');
+    is($capital->username, 'Capital', 'and goes by the first name');
 };
 
 subtest 'contact step rejects new-user without required fields' => sub {

@@ -323,7 +323,6 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
 
         if ( !$admin ) {
             my $user = Registry::DAO::User->create( $db, {
-                username  => Registry::DAO::User->username_for_email( $db, $email, schema => 'registry' ),
                 user_type => 'admin',
                 email     => $email,
                 name      => 'Platform Admin',
@@ -1351,7 +1350,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
     # $data must contain: name (required), slug (optional), users (arrayref of
     # Registry::DAO::User objects or hashrefs with {id}, the first the primary admin),
     # people (optional, user id => what this tenant was told of them: name, email,
-    # username, role, invite_pending).
+    # role, invite_pending).
     sub provision($class, $db, $data) {
         $db = $db->db if $db isa Registry::DAO;    # its transaction check needs the database handle
         my $users    = delete $data->{users} // [];
@@ -1446,7 +1445,7 @@ class Registry::DAO::Tenant :isa(Registry::DAO::Object) {
             my $told    = ( $data->{people} // {} )->{$user_id};
             if ($told) {
                 $db->query( qq{INSERT INTO ${schema}.users (id, username, user_type, invite_pending) VALUES (?, ?, ?, ?)},
-                    $user_id, Registry::DAO::User->free_username( $db, $told->{username}, schema => $tenant->slug ),
+                    $user_id, Registry::DAO::User->username_for( $told->@{qw( name email )} ),
                     $told->{role}, $told->{invite_pending} ? 1 : 0 );
                 $db->query( qq{INSERT INTO ${schema}.user_profiles (user_id, email, name) VALUES (?, ?, ?)},
                     $user_id, $told->@{qw( email name )} );

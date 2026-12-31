@@ -86,18 +86,3 @@ subtest 'Team setup with admin and team members' => sub {
     my ($tenant_manager) = $db->find('Registry::DAO::User' => { username => 'bobmanager' });
     is $tenant_manager->user_type, 'admin', 'Manager user type correct';
 };
-
-subtest 'Username generation from email' => sub {
-    # Test email processing for username generation logic
-    my $email1 = 'test.user@example.com';
-    my $username1 = $email1;
-    $username1 =~ s/@.*$//;  # Remove domain
-    $username1 =~ s/[^a-zA-Z0-9]//g;  # Remove special characters
-    is $username1, 'testuser', 'Username generated correctly from email with dots';
-    
-    my $email2 = 'john-doe@company.org';
-    my $username2 = $email2;
-    $username2 =~ s/@.*$//;
-    $username2 =~ s/[^a-zA-Z0-9]//g;
-    is $username2, 'johndoe', 'Username generated correctly from email with hyphens';
-};

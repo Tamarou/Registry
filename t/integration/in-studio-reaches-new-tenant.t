@@ -43,7 +43,7 @@ sub sign_up ($slug) {
     my $processor = Registry::WorkflowProcessor->new( dao => $db );
     my $run       = $processor->new_run( $signup, {
         name           => "Studio $slug", subdomain => $slug, admin_name => "Admin $slug",
-        admin_email    => "${slug}_admin\@test.example", admin_username => "${slug}_admin",
+        admin_email    => "${slug}_admin\@test.example",
         admin_user_type => 'admin', profile => { name => "Studio $slug", slug => $slug },
     } );
     $processor->process_workflow_run_step( $run, $signup->get_step( $db, { slug => $_ } ), {} ) for qw( profile users );
@@ -132,7 +132,7 @@ sub submit ( $t, %fields ) {
 subtest 'its admin sets up and schedules a class and a visitor reaches booking' => sub {
     my $tdb   = Registry::DAO->new( url => $test_db->uri, schema => 'clay_new' )->db;
     my $room  = Test::Registry::Fixtures::create_location( $tdb, { name => 'Wheel room', slug => 'wheel-room' } );
-    my $admin = Registry::DAO::User->find( $db, { username => 'clay_new_admin' } );
+    my $admin = Registry::DAO::User->find( $db, { email => 'clay_new_admin@test.example' } );
 
     my $t = client($admin);
     $t->get_ok( '/in-studio-class-setup' => \%HOST )->status_is(200);

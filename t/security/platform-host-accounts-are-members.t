@@ -34,10 +34,10 @@ sub workflow_with ( $db, $slug, $class ) {
 subtest 'a parent who signs up on the platform host is a platform member as parent' => sub {
     my ( $wf, $step ) = workflow_with( $db, 'platform-account-check', 'Registry::DAO::WorkflowSteps::AccountCheck' );
     $wf->new_run($db);
-    $step->process( $db, { action => 'create_account', username => 'platform_signup_parent',
+    $step->process( $db, { action => 'create_account',
                            email => 'platform-parent@example.com', name => 'Platform Parent' } );
 
-    my $user = Registry::DAO::User->find( $db, { username => 'platform_signup_parent' } );
+    my $user = Registry::DAO::User->find( $db, { email => 'platform-parent@example.com' } );
     ok $user, 'the account exists';
     is Registry::DAO::Tenant->role_in( $db, 'registry', $user->id ), 'parent', 'and is a parent of the platform';
 };
@@ -48,7 +48,7 @@ subtest 'staff the platform creates through user-creation are platform staff' =>
     $run->update_data( $db, { name => 'New Staff', email => 'platform_new_staff@test.com', user_type => 'staff', __tenant_slug => 'registry' } );
     $step->process( $db, {}, $run );
 
-    my $user = Registry::DAO::User->find( $db, { username => 'platform_new_staff' } );
+    my $user = Registry::DAO::User->find( $db, { email => 'platform_new_staff@test.com' } );
     ok $user, 'the account exists';
     is Registry::DAO::Tenant->role_in( $db, 'registry', $user->id ), 'staff', 'and is staff of the platform';
 };
@@ -58,11 +58,11 @@ subtest 'an account created in a studio schema stays that studio own and needs n
     my $studio_db = Registry::DAO->new( url => $test_db->uri, schema => 'local_studio' )->db;
     my ( $wf, $step ) = workflow_with( $studio_db, 'studio-account-check', 'Registry::DAO::WorkflowSteps::AccountCheck' );
     $wf->new_run($studio_db);
-    my $result = $step->process( $studio_db, { action => 'create_account', username => 'studio_local_parent',
+    my $result = $step->process( $studio_db, { action => 'create_account',
                                                email => 'studio-parent@example.com', name => 'Studio Parent' } );
 
     ok !$result->{errors}, 'signing up there still works' or diag explain $result;
-    my $user = Registry::DAO::User->find( $studio_db, { username => 'studio_local_parent' } );
+    my $user = Registry::DAO::User->find( $studio_db, { email => 'studio-parent@example.com' } );
     is Registry::DAO::Tenant->role_in( $db, 'local_studio', $user->id ), 'parent', 'with the role the studio recorded';
     ok !$db->query( 'SELECT 1 FROM registry.tenant_users WHERE user_id = ?', $user->id )->rows,
         'and no registry membership, which it could not hold';

@@ -75,7 +75,7 @@ my ($signup) = Registry::DAO::Workflow->find( $db, { slug => 'tenant-signup' } )
 my $processor = Registry::WorkflowProcessor->new( dao => $db );
 my $run       = $processor->new_run( $signup, {
     name => 'Super Awesome Cool Pottery', subdomain => 'sacp', admin_name => 'Victoria',
-    admin_email => 'victoria@sacp.test', admin_username => 'victoria', admin_user_type => 'admin',
+    admin_email => 'victoria@sacp.test', admin_user_type => 'admin',
     profile => { name => 'Super Awesome Cool Pottery', slug => 'sacp' },
 } );
 $processor->process_workflow_run_step( $run, $signup->get_step( $db, { slug => $_ } ), {} ) for qw( profile users );
@@ -95,7 +95,7 @@ my $sdao = Registry::DAO->new( url => $test_db->uri, schema => 'sacp' );
 my $sdb  = $sdao->db;
 my %SACP = ( Host => 'sacp.localhost' );
 
-my $victoria = Registry::DAO::User->find( $db, { username => 'victoria' } );
+my $victoria = Registry::DAO::User->find( $db, { email => 'victoria@sacp.test' } );
 my $teacher  = staff_in( $dao, 'sacp', username => 'ms_okoye', name => 'Ms Okoye', email => 'okoye@sacp.test' );
 my $studio = Registry::DAO::Location->find( $sdb, { slug => 'sacp_studio' } );
 
@@ -772,14 +772,14 @@ subtest 'another tenant sees none of it' => sub {
     my $processor = Registry::WorkflowProcessor->new( dao => $db );
     my $orun      = $processor->new_run( $other_signup, {
         name => 'Clay Other', subdomain => $OTHER_SLUG, admin_name => 'Other Admin', admin_email => 'admin@clay-other.test',
-        admin_username => 'clay_other_admin', admin_user_type => 'admin', profile => { name => 'Clay Other', slug => $OTHER_SLUG },
+        admin_user_type => 'admin', profile => { name => 'Clay Other', slug => $OTHER_SLUG },
     } );
     $processor->process_workflow_run_step( $orun, $other_signup->get_step( $db, { slug => $_ } ), {} ) for qw( profile users );
     $processor->process_workflow_run_step( $orun, $other_signup->get_step( $db, { slug => 'review' } ),
         { terms_accepted => 1, offer_version => Registry::PriceOps::PlatformTerms::platform_offers_to_tenants($db)->[0]{id} } );
     $processor->process_workflow_run_step( $orun, $other_signup->get_step( $db, { slug => 'complete' } ), {} );
     $db->query('SET search_path = registry, public');
-    my $other_admin = Registry::DAO::User->find( $db, { username => 'clay_other_admin' } );
+    my $other_admin = Registry::DAO::User->find( $db, { email => 'admin@clay-other.test' } );
     my $other_staff = staff_in( $dao, $OTHER_SLUG, username => 'clay_other_staff', name => 'Other Staff', email => 'staff@clay-other.test' );
     my %OTHER = ( Host => "$OTHER_SLUG.localhost" );
     my $odb   = Registry::DAO->new( url => $test_db->uri, schema => $OTHER_SLUG )->db;
