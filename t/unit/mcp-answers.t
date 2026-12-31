@@ -438,7 +438,7 @@ subtest 'a hostile size costs no more than its length' => sub {
         my ( $inside, $answers ) = $case{$what}->@*;
         my $form = form_of( $inside . $SAVE );
         my $laid;
-        my $time = least_cpu_time( 3, sub { $laid = Registry::MCP::Answers->lay( $form, $answers ) } );
+        my $time = least_cpu_time( 1, sub { $laid = Registry::MCP::Answers->lay( $form, $answers ) } );
         ok $time < 1, "$what: in time" or diag "$time s";
         next if $laid->{data};
         cmp_ok length( join '', $laid->{refused}->@* ), '<', 60 * keys(%$answers) + 2_000, 'and a refusal of a length that fits';

@@ -6,6 +6,14 @@ package Test::Registry::Mojo {
     use parent 'Test::Mojo';
     use Mojo::DOM;
 
+    # No connection is kept. The server lets go of one that was idle for five seconds, and a request sent at that very
+    # moment gets no answer ("Premature connection close"), as happens to a slow machine that asks as several people.
+    sub new {
+        my $self = shift->SUPER::new(@_);
+        $self->ua->max_connections(0);
+        return $self;
+    }
+
     # Read the CSRF token from the most recently rendered response DOM.
     # Checks both hidden form inputs (server-injected) and the csrf-token meta tag.
     # Returns undef if no token is present (e.g., before any GET request).

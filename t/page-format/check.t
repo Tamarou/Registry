@@ -654,7 +654,7 @@ subtest 'an error can quote its line' => sub {
     is_deeply [ map { $_->{quote} } @{ Registry::PageFormat::Mistakes->with_quotes( check($source, {}), $source ) } ], ['<b>Bold</b>'], 'as check tells them';
 
     my $long = "\n" x 100_000;
-    cmp_ok least_cpu_time( 2, sub { $quotes->( $long, map { +{ line => $_, to => 100_000 } } 1 .. 101 ) } ), '<', 1, 'a hundred errors over many blank lines take little time';
+    cmp_ok least_cpu_time( 1, sub { $quotes->( $long, map { +{ line => $_, to => 100_000 } } 1 .. 101 ) } ), '<', 1, 'a hundred errors over many blank lines take little time';
 };
 
 # What a person typed is cut in a message, and no page takes long, however many
