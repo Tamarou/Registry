@@ -291,9 +291,9 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
         };
     }
     
-    # What an account is called where it has no name: the first word of $name, else the part of $email before
-    # the @. Nobody is asked for one and several may have the same, so it says nothing about who somebody is:
-    # an account is found for a person by its email address (or its id).
+    # The username of a new account: the first word of $name, else the part of $email before the @. Nobody is
+    # asked for one and several may have the same, so it says nothing about who somebody is: an account is found
+    # for a person by its email address (or its id).
     sub username_for ( $class, $name, $email ) {
         my ($first) = split ' ', $name // '';
         $first //= trim( ( $email // '' ) =~ s/\@.*\z//sr );
