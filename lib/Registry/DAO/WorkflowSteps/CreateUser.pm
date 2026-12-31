@@ -44,7 +44,6 @@ class Registry::DAO::WorkflowSteps::CreateUser :isa(Registry::DAO::WorkflowStep)
             __tenant_slug  => $data->{__tenant_slug},
             name           => $name,
             email          => $email,
-            username       => Registry::DAO::User->username_for_email( $db, $email, schema => $data->{__tenant_slug} ),
             invite_pending => 1,
         );
 

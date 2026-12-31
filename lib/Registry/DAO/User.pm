@@ -249,6 +249,7 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
             if (exists $user_data{username} && defined $user_data{username} && length($user_data{username}) > 255) {
                 croak "Username is too long (maximum 255 characters)";
             }
+            $user_data{username} //= $class->username_for( @profile_data{qw( name email )} );
             
             # Atomic insert, joining the caller's transaction (signup's) if any
             my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
@@ -290,29 +291,14 @@ class Registry::DAO::User :isa(Registry::DAO::Object) {
         };
     }
     
-    # A username says nothing about who somebody is: an account is found for a person
-    # by its email address (or its id), never by a username that was typed or made.
-    # Whether somebody has $username: in the tenant whose schema is given, else in
-    # the one $db is in.
-    sub username_taken ( $class, $db, $username, %in ) {
-        $db = $db->db if $db isa Registry::DAO;
-        my $table = join '.', map { $db->dbh->quote_identifier($_) } grep { defined } $in{schema}, 'users';
-        return !!$db->query( "SELECT 1 FROM $table WHERE username = ?", $username )->rows;
+    # The username of a new account: the first word of $name, else the part of $email before the @. Nobody is
+    # asked for one and several may have the same, so it says nothing about who somebody is: an account is found
+    # for a person by its email address (or its id).
+    sub username_for ( $class, $name, $email ) {
+        my ($first) = split ' ', $name // '';
+        $first //= trim( ( $email // '' ) =~ s/\@.*\z//sr );
+        return length $first ? substr( $first, 0, 255 ) : 'user';
     }
-
-    # $wanted when nobody has it, else $wanted with a number. %in is that of username_taken.
-    sub free_username ( $class, $db, $wanted, %in ) {
-        my ( $name, $n ) = ( $wanted, 1 );
-        while ( $class->username_taken( $db, $name, %in ) ) { $n++; $name = substr( $wanted, 0, 255 - length $n ) . $n }
-        return $name;
-    }
-
-    # A username from the part of $email before the @, and one that nobody has.
-    sub username_wanted ( $class, $email ) {
-        my $wanted = lc( $email =~ s/\@.*\z//sr ) =~ s/[^a-z0-9._-]//gr;
-        return length $wanted ? $wanted : 'user';
-    }
-    sub username_for_email ( $class, $db, $email, %in ) { return $class->free_username( $db, $class->username_wanted($email), %in ) }
 
     # Whether this account may be used at all.
     #

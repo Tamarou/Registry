@@ -85,13 +85,13 @@ sub sign_up ( $t, $name, $start = {} ) {
     $t->get_ok($url)->status_is(200);
     my $user = lc( $name =~ s/\W+/_/gr );
     $t->post_ok( $url => form => { admin_name => "Admin $name", admin_email => "$user\@acceptance.example",
-        admin_username => $user, admin_user_type => 'admin' } )->status_is(302);
+        admin_user_type => 'admin' } )->status_is(302);
     my $review = $t->tx->res->headers->location;
     $t->get_ok($review)->status_is(200);
     $t->post_ok( $review => form => { terms_accepted => 1, offer_version => platform_solo_offer_version_id($db) } )->status_is(302);
     return $review;
 }
-sub admin_of ($tenant) { Registry::DAO::User->find( $db, { username => lc( $tenant->name =~ s/\W+/_/gr ) } ) }
+sub admin_of ($tenant) { Registry::DAO::User->find( $db, { email => lc( $tenant->name =~ s/\W+/_/gr ) . '@acceptance.example' } ) }
 
 # A studio's own signed-in client, speaking on its own host.
 my %studio;    # name => { tenant, admin, host, db, t }

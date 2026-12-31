@@ -30,9 +30,9 @@ test.describe.configure({ mode: 'serial', timeout: 180000 });
 const RUN = String(Date.now());
 const state = {
   orgName: `Lifecycle Arts ${RUN}`,
-  morganUsername: `morgan_${RUN}`, morganEmail: `morgan_${RUN}@test.com`,
-  amaraUsername: `amara_${RUN}`,   amaraEmail: `amara_${RUN}@test.com`,
-  nancyUsername: `nancy_${RUN}`,   nancyEmail: `nancy_${RUN}@test.com`,
+  morganEmail: `morgan_${RUN}@test.com`,
+  amaraEmail: `amara_${RUN}@test.com`,
+  nancyEmail: `nancy_${RUN}@test.com`,
   childName: `Kid ${RUN}`,
 };
 
@@ -66,7 +66,6 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     await expect(registryPage.locator('input[name="admin_name"]')).toBeVisible({ timeout: 5000 });
     await registryPage.fill('input[name="admin_name"]', 'Morgan Admin');
     await registryPage.fill('input[name="admin_email"]', state.morganEmail);
-    await registryPage.fill('input[name="admin_username"]', state.morganUsername);
 
     // Click "Add Team Member" to inject the dynamic card for Amara
     await registryPage.click('#add-member-btn');
@@ -424,9 +423,8 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     const createForm = page.locator('form:has(input[name="action"][value="create_account"])');
     await expect(createForm).toBeVisible({ timeout: 5000 });
     await captureScreens(page, 'session-checkout/account-new-parent', testInfo);
-    await createForm.locator('input[name="name"]').fill(`Nancy Parent ${state.nancyUsername}`);
+    await createForm.locator('input[name="name"]').fill(`Nancy Parent ${RUN}`);
     await createForm.locator('input[name="email"]').fill(state.nancyEmail);
-    await createForm.locator('input[name="username"]').fill(state.nancyUsername);
     await createForm.locator('button[type="submit"]').click();
     await page.waitForLoadState('networkidle');
     // Account creation redirects to /auth/magic-link-sent (not the next workflow step).
@@ -439,7 +437,7 @@ test.describe('Lifecycle: Morgan -> Nancy -> Amara', () => {
     // workflow can resume with her session active.
     // -----------------------------------------------------------------------
     const nancyRows = queryJson(testDB, state.slug,
-      'SELECT id FROM users WHERE username = ?', state.nancyUsername);
+      'SELECT user_id AS id FROM user_profiles WHERE email = ?', state.nancyEmail);
     expect(nancyRows.length, 'Nancy user row in tenant schema').toBeGreaterThan(0);
     state.nancyId = nancyRows[0].id;
 

@@ -44,11 +44,17 @@ subtest 'there are no passwords' => sub {
     is($db->db->query('SELECT passhash FROM users WHERE id = ?', $user->id)->array->[0], undef, 'and one offered is not stored');
 };
 
-subtest 'a username is made from the email address' => sub {
-    my $made = sub ($email) { Registry::DAO::User->username_for_email($db, $email) };
-    is($made->('Alex.Smith+work@example.com'), 'alex.smithwork', 'from the part before the @, in lower case');
-    is($made->('password_user@elsewhere.test'), 'password_user2', 'numbered when someone has it');
-    is($made->('+++@example.com'), 'user', 'and never empty');
+subtest 'a username is the first name, and nobody is asked for one' => sub {
+    my sub made (@of) { Registry::DAO::User->username_for(@of) }
+    is(made( " Maria  Lopez ", 'x@example.com' ), 'Maria', 'the first word of the name, as typed');
+    is(made( "\x{c9}lodie Dup\x{e9}", 'x@example.com' ), "\x{c9}lodie", 'in any letters');
+    is(made( '0 Cool', 'x@example.com' ), '0', 'even one that Perl takes for false');
+    is(made( $_, 'Alex.Smith+work@example.com' ), 'Alex.Smith+work', 'without a name, the part of the address before the @') for undef, '', '  ';
+    is(made( undef, $_ ), 'user', 'and never empty') for undef, '', ' ', '@example.com', ' @example.com';
+    is(length made( @$_ ), 255, 'nor longer than one may be') for [ 'x' x 300, undef ], [ undef, 'x' x 300 . '@example.com' ];
+
+    my @two = map { Registry::DAO::User->create( $db, { name => "Maria $_", email => "\L$_\E\@example.com" } ) } qw( Lopez Keller );
+    is_deeply([ map { $_->username } @two ], [ 'Maria', 'Maria' ], 'which create makes, for two people alike');
 };
 
 subtest 'User passkeys accessor' => sub {

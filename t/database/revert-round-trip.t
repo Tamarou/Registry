@@ -130,6 +130,7 @@ my @CHANGES = qw(
     solo-grants-offer-withdrawal
     workflow-step-labels
     workflow-runs-starter-index
+    usernames-need-not-be-unique
 );
 
 # One tenant schema per change piles up, and drop-old-after-school-tables drops ten

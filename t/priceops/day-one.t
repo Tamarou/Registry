@@ -72,7 +72,7 @@ sub sign_up ( $slug, $name ) {
     my $processor = Registry::WorkflowProcessor->new( dao => $db );
     my $run       = $processor->new_run( $signup, {
         name => $name, subdomain => $slug, admin_name => "Admin $slug", admin_email => "${slug}_admin\@test.example",
-        admin_username => "${slug}_admin", admin_user_type => 'admin', profile => { name => $name, slug => $slug },
+        admin_user_type => 'admin', profile => { name => $name, slug => $slug },
     } );
     $processor->process_workflow_run_step( $run, $signup->get_step( $db, { slug => $_ } ), {} ) for qw( profile users );
     $processor->process_workflow_run_step( $run, $signup->get_step( $db, { slug => 'review' } ),
@@ -128,7 +128,7 @@ my $booker  = Test::Registry::Fixtures::create_user( $sdao,
 my ( $occurrence, $run );
 
 subtest 'booking holds seats and quotes the solo fee' => sub {
-    my $admin = Registry::DAO::User->find( $db, { username => 'sacp_admin' } );
+    my $admin = Registry::DAO::User->find( $db, { email => 'sacp_admin@test.example' } );
     ok $studio, 'the seed gave sacp its studio';
 
     # An SACP admin sets up a class and its one-seat offer under SACP's policies.
@@ -283,7 +283,7 @@ subtest 'other tenant cannot see sacp booking' => sub {
 
     # A string: a Mojo::URL is made absolute by the first client to use it.
     my $url = Mojo::URL->new('/in-studio-day-view')->query( location_id => $studio->id, day => $day )->to_string;
-    my $mine = client( Registry::DAO::User->find( $db, { username => 'sacp_admin' } ) );
+    my $mine = client( Registry::DAO::User->find( $db, { email => 'sacp_admin@test.example' } ) );
     $mine->get_ok( $url => \%SACP )->status_is(200)->content_like( qr/Day One Booker/, "sacp's admin sees the booking" );
     ok $mine->tx->res->dom->at(qq{[data-entitlement="${\ $booking->id }"]}), 'its entitlement is listed';
     my $form = $mine->tx->res->dom->at(qq{[data-occurrence="${\ $occurrence->id }"] form})
@@ -294,7 +294,7 @@ subtest 'other tenant cannot see sacp booking' => sub {
         { username => 'clay_other_staff', name => 'Other Staff', email => 'staff@clay-other.test', user_type => 'staff' } );
     join_tenant( $dao, $staff, 'staff', 'clay_other' );
     my %OTHER = ( Host => 'clay_other.localhost' );
-    for ( [ admin => Registry::DAO::User->find( $db, { username => 'clay_other_admin' } ) ], [ staff => $staff ] ) {
+    for ( [ admin => Registry::DAO::User->find( $db, { email => 'clay_other_admin@test.example' } ) ], [ staff => $staff ] ) {
         my ( $role, $user ) = @$_;
         my $c = client($user);
         $c->get_ok( $url => \%SACP )->status_is( 403, "the other tenant's $role is refused sacp's day view" )
@@ -306,7 +306,7 @@ subtest 'other tenant cannot see sacp booking' => sub {
     }
     # On its own host each passes the role check (so each really is the other
     # tenant's admin or staff), and naming SACP's studio finds nothing.
-    for ( [ admin => Registry::DAO::User->find( $db, { username => 'clay_other_admin' } ) ], [ staff => $staff ] ) {
+    for ( [ admin => Registry::DAO::User->find( $db, { email => 'clay_other_admin@test.example' } ) ], [ staff => $staff ] ) {
         my ( $role, $user ) = @$_;
         client($user)->get_ok( $url => \%OTHER )
             ->status_is( 400, "its $role's own day view does not know sacp's studio" )

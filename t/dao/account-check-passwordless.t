@@ -110,7 +110,6 @@ subtest 'create_account creates user without password and generates magic link t
     my $result = $step->process($db, {
         action   => 'create_account',
         email    => 'newuser@example.com',
-        username => 'newuser_passwordless',
         name     => 'New User',
     });
 
@@ -118,9 +117,9 @@ subtest 'create_account creates user without password and generates magic link t
     like $result->{redirect}, qr{magic-link-sent}, 'redirect goes to magic-link-sent page';
 
     # Verify user was created in the database
-    my $user = Registry::DAO::User->find($db, { username => 'newuser_passwordless' });
+    my $user = Registry::DAO::User->find($db, { email => 'newuser@example.com' });
     ok $user, 'user was created in database';
-    is $user->email, 'newuser@example.com', 'user has correct email';
+    is $user->username, 'New', 'and goes by the first name';
 
     # Verify user has no password hash
 
@@ -142,7 +141,6 @@ subtest 'create_account does not require password in form data' => sub {
     my $result = $step->process($db, {
         action   => 'create_account',
         email    => 'another@example.com',
-        username => 'another_user',
         name     => 'Another User',
     });
 
@@ -202,18 +200,17 @@ subtest 'validate() does not require any fields for login action' => sub {
     ok !$errors, 'no validation errors for login action without any fields';
 };
 
-subtest 'validate() requires email and username for create_account action' => sub {
+subtest 'validate() requires only an email for create_account action' => sub {
     my $step = get_step();
 
     my $errors = $step->validate($db, { action => 'create_account' });
-    ok $errors && $errors->{errors}, 'validation errors returned for empty create_account';
+    is_deeply $errors, { errors => ['Email is required'] }, 'an empty create_account lacks an email';
 
     my $valid = $step->validate($db, {
         action   => 'create_account',
         email    => 'test@example.com',
-        username => 'testuser',
     });
-    ok !$valid, 'no validation errors when email and username provided';
+    ok !$valid, 'and with one nothing is missing';
 };
 
 subtest 'first visit with no action stays on step' => sub {

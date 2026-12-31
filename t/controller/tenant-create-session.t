@@ -42,7 +42,6 @@ END {
             billing_country  => 'US',
             admin_name       => 'Alice',
             admin_email      => 'alice@example.com',
-            admin_username   => 'Alice',
             terms_accepted   => '1',
             offer_version    => platform_solo_offer_version_id($dao),
         }
@@ -84,9 +83,9 @@ END {
             },
             { 'X-As-Tenant' => $tenant->slug }
         );
-        ok $tenant_dao->find( User => { username => 'bob' } ),
+        ok $tenant_dao->find( User => { username => 'Bob' } ),
           'found bob in the tenant schema';
-        is $dao->find( User => { username => 'bob' } ), undef,
+        is $dao->find( User => { username => 'Bob' } ), undef,
           'Bob not in the main schema';
     }
 

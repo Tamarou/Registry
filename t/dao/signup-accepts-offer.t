@@ -42,7 +42,6 @@ sub signup_data ($slug) {
         subdomain       => $slug,
         admin_name      => 'Accept Admin',
         admin_email     => "${slug}_admin\@test.example",
-        admin_username  => "${slug}_admin",
         admin_user_type => 'admin',
         profile         => { name => "Studio $slug", slug => $slug },
     };
@@ -69,7 +68,7 @@ sub held ($slug) {
 
 sub entitlement_count { $db->query('SELECT count(*) FROM registry.entitlements')->array->[0] }
 
-sub user_exists ($slug) { !!Registry::DAO::User->find( $db, { username => "${slug}_admin" } ) }
+sub user_exists ($slug) { !!Registry::DAO::User->find( $db, { email => "${slug}_admin\@test.example" } ) }
 
 # A tenant row with no platform entitlement: a holder to accept for.
 sub bare_tenant ($slug) { Registry::DAO::Tenant->create( $db, { name => "Bare $slug", slug => $slug } ) }
@@ -137,7 +136,7 @@ subtest 'provisioning and acceptance commit together' => sub {
     signup_run($slug)->process( $db, $review, { terms_accepted => 1, offer_version => $SOLO_CURRENT } );
     my ($e) = held($slug)->@* or return fail 'no entitlement';
     my $xid = sub ( $table, $id ) { $db->query( "SELECT xmin::text FROM registry.$table WHERE id = ?", $id )->array->[0] };
-    my $admin = Registry::DAO::User->find( $db, { username => "${slug}_admin" } );
+    my $admin = Registry::DAO::User->find( $db, { email => "${slug}_admin\@test.example" } );
     is $xid->( entitlements => $e->id ), $xid->( tenants => tenant_id($slug) ),
         'the entitlement was written in the transaction that wrote the tenant';
     is $xid->( users => $admin->id ), $xid->( tenants => tenant_id($slug) ),

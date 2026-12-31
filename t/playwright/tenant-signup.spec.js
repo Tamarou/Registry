@@ -99,7 +99,6 @@ test.describe('Tenant signup workflow', () => {
       await captureScreens(registryPage, 'tenant-signup/users', testInfo);
       await registryPage.fill('input[name="admin_name"]', 'Jordan Owner');
       await registryPage.fill('input[name="admin_email"]', 'jordan@pottery.com');
-      await registryPage.fill('input[name="admin_username"]', 'jordan.owner');
       await registryPage.click('button[type="submit"]');
       await registryPage.waitForLoadState('networkidle');
     }
@@ -138,7 +137,6 @@ test.describe('Tenant signup workflow', () => {
     if (await adminName.isVisible({ timeout: 2000 }).catch(() => false)) {
       await registryPage.fill('input[name="admin_name"]', 'Admin User');
       await registryPage.fill('input[name="admin_email"]', 'admin@test.com');
-      await registryPage.fill('input[name="admin_username"]', 'admin.user');
       await registryPage.click('button[type="submit"]');
       await registryPage.waitForLoadState('networkidle');
     }
@@ -169,7 +167,6 @@ test.describe('Tenant signup workflow', () => {
     if (await adminName.isVisible({ timeout: 2000 }).catch(() => false)) {
       await registryPage.fill('input[name="admin_name"]', 'Pay Admin');
       await registryPage.fill('input[name="admin_email"]', 'payadmin@test.com');
-      await registryPage.fill('input[name="admin_username"]', 'pay.admin');
       await registryPage.click('button[type="submit"]');
       await registryPage.waitForLoadState('networkidle');
     }
@@ -225,7 +222,6 @@ test.describe('Tenant signup workflow', () => {
     if (await adminNameInput.isVisible({ timeout: 3000 }).catch(() => false)) {
       await registryPage.fill('input[name="admin_name"]', 'E2E Admin');
       await registryPage.fill('input[name="admin_email"]', 'e2eadmin@test.com');
-      await registryPage.fill('input[name="admin_username"]', 'e2eadmin');
       await registryPage.click('button[type="submit"]');
       await registryPage.waitForLoadState('networkidle');
     }

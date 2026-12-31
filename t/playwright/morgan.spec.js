@@ -45,7 +45,7 @@ test.describe.configure({ mode: 'serial', timeout: 300000 });
 const RUN = String(Date.now());
 const state = {
   orgName: `Morgan Arts ${RUN}`,
-  adminName: 'Morgan Admin', adminUsername: `morgan_${RUN}`, adminEmail: `morgan_${RUN}@test.com`,
+  adminName: 'Morgan Admin', adminEmail: `morgan_${RUN}@test.com`,
   staffName: 'Amara Teacher', staffEmail: `amara_${RUN}@test.com`,
 };
 

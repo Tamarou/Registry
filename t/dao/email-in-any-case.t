@@ -132,11 +132,11 @@ subtest 'signing up a tenant' => sub {
     }
     make( 'owner', 'owner@example.com', user_type => 'admin' );
     make( 'pat', 'pat@elsewhere.example' );
-    is_deeply sign_up( 'firsthouse', admin_email => 'Owner@Example.com', admin_username => 'another_name' ), ['owner'],
+    is_deeply sign_up( 'firsthouse', admin_email => 'Owner@Example.com' ), ['owner'],
         'whoever has the address in other capitals is its admin';
     is how_many('owner@example.com'), 1, 'and gets no second account';
-    is_deeply sign_up( 'secondhouse', admin_email => 'fresh@example.com', admin_username => 'fresh',
-        team_members => [ { name => 'Fresh', email => ' FRESH@example.com' }, { name => 'Tim', email => 'tim@example.com' } ] ), [ 'fresh', 'tim' ],
+    is_deeply sign_up( 'secondhouse', admin_email => 'fresh@example.com',
+        team_members => [ { name => 'Fresh', email => ' FRESH@example.com' }, { name => 'Tim', email => 'tim@example.com' } ] ), [ 'Owner', 'Tim' ],
         'the admin named again as a team member is there once';
 };
 

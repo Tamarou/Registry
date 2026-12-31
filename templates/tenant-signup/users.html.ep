@@ -33,15 +33,6 @@
                 </div>
             </div>
 
-            <div class="form-row">
-                <div class="form-field">
-                    <label for="admin_username">Username *</label>
-                    <input type="text" id="admin_username" name="admin_username"
-                           value="<%= stash('admin_username') // '' %>" required
-                           placeholder="jsmith">
-                </div>
-            </div>
-
             <input type="hidden" name="admin_user_type" value="admin">
         </section>
 

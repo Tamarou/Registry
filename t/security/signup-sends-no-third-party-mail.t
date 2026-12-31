@@ -54,7 +54,6 @@ subtest 'a signup naming a stranger sends them nothing' => sub {
     $t->post_ok( $url => form => {
         admin_name                    => 'Relay Owner',
         admin_email                   => 'owner@relay.example',
-        admin_username                => 'relayowner',
         admin_user_type               => 'admin',
         'team_members[0][name]'       => 'Innocent Bystander',
         'team_members[0][email]'      => $victim,
@@ -90,7 +89,7 @@ subtest 'the person exists, and the screen can tell they have not been invited' 
 subtest 'a signed-in admin can send it, and that clears the flag' => sub {
     my $tenant_dao = Registry::DAO->new( url => $dao->url, schema => $slug );
 
-    my $admin = Registry::DAO::User->find( $tenant_dao->db, { username => 'relayowner' } );
+    my $admin = Registry::DAO::User->find( $tenant_dao->db, { email => 'owner@relay.example' } );
     ok $admin, 'the owner account exists' or return;
 
     my $person = Registry::DAO::User->find( $tenant_dao->db, { email => $victim } )

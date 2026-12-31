@@ -117,9 +117,9 @@ my $acting_user = $dao->create(
     ($run) = $dao->find( WorkflowRun => { id => $run->id } );
     ok $run->completed( $dao->db ), 'workflow run is completed';
 
-    my ($user) = $dao->find( User => { username => 'alex.instructor' } );
+    my ($user) = $dao->find( User => { email => 'alex.instructor@test.com' } );
     ok $user, 'teacher account created in database';
-    is $user->username, 'alex.instructor', 'teacher username is correct';
+    is $user->username, 'Alex', 'teacher username is the first name';
     is $user->user_type, 'staff',
       'and it is a staff account -- which is what makes it a teacher';
 
@@ -129,7 +129,7 @@ my $acting_user = $dao->create(
 }
 
 {    # Journey: Assign the teacher to a session via its days
-    my ($user) = $dao->find( User => { username => 'alex.instructor' } );
+    my ($user) = $dao->find( User => { email => 'alex.instructor@test.com' } );
     ok $user, 'teacher found for session assignment';
 
     my $assigned = 0;
@@ -141,7 +141,7 @@ my $acting_user = $dao->create(
     # Verify the session now lists this teacher
     my @teachers = session_teachers();
     is scalar @teachers, 1, 'session has one teacher';
-    is $teachers[0]->username, 'alex.instructor',
+    is $teachers[0]->username, 'Alex',
       'session teacher username is correct';
 }
 
@@ -157,7 +157,7 @@ my $acting_user = $dao->create(
      # The role is chosen on the form now, so there is nothing left to set. What
      # remains untested is changing a role AFTER creation, which no screen or
      # route offers at all -- see #424.
-    my ($user) = $dao->find( User => { username => 'alex.instructor' } );
+    my ($user) = $dao->find( User => { email => 'alex.instructor@test.com' } );
     is $user->user_type, 'staff',
       'the account is still staff, with nothing having patched it';
 }
@@ -197,7 +197,7 @@ my $acting_user = $dao->create(
 
     $t->post_ok( $next_url => form => {} )->status_is(302)->header_is( Location => '/admin-dashboard', 'the finished run sends Morgan home' );
 
-    my ($sarah) = $dao->find( User => { username => 'sarah.instructor' } );
+    my ($sarah) = $dao->find( User => { email => 'sarah.instructor@test.com' } );
     ok $sarah, 'second teacher account created';
     is $sarah->user_type, 'staff', 'and she is staff too';
 
@@ -209,6 +209,6 @@ my $acting_user = $dao->create(
     is scalar @teachers, 2, 'session now has two teachers';
 
     my %teacher_names = map { $_->username => 1 } @teachers;
-    ok $teacher_names{'alex.instructor'}, 'alex is assigned to session';
-    ok $teacher_names{'sarah.instructor'}, 'sarah is assigned to session';
+    ok $teacher_names{Alex}, 'alex is assigned to session';
+    ok $teacher_names{Sarah}, 'sarah is assigned to session';
 }

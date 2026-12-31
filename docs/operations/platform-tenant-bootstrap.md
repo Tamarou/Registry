@@ -318,7 +318,8 @@ a boot failed.
    ```
 
    Expect a row whose `email` is `PLATFORM_ADMIN_EMAIL`. An admin the bootstrap
-   created has `username` equal to the address and `is_primary` true.
+   created has `is_primary` true and the `username` `Platform`, the first word of
+   its name; an admin made by an older release keeps the username it has.
 
 5. Sign in as the platform admin. Go to `<BASE_URL>/auth/login`, enter
    `PLATFORM_ADMIN_EMAIL`, and follow the magic link sent to it.

@@ -17,7 +17,7 @@ const SCHEMES = ['light', 'dark'];
 const RUN = String(Date.now());
 const state = {
   orgName: `Shell Arts ${RUN}`,
-  adminName: 'Shell Admin', adminUsername: `shell_admin_${RUN}`, adminEmail: `shell_admin_${RUN}@test.com`,
+  adminName: 'Shell Admin', adminEmail: `shell_admin_${RUN}@test.com`,
   staffName: 'Shell Staff', staffEmail: `shell_staff_${RUN}@test.com`,
 };
 

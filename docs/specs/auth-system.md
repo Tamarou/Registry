@@ -169,7 +169,9 @@ The `tenants` table (or tenant config) needs:
 
 A signed-in person gets there by "Add a passkey", in the group Account of the
 menu. The passkey is named by their email address, which password managers show,
-or by the username where an account has no address.
+or by the username where an account has no address. Nobody is asked for a
+username: it is the person's first name, several people may have the same one, and
+nobody signs in with it.
 
 ### Authentication Flow
 
@@ -185,7 +187,7 @@ or by the username where an account has no address.
 ### Discoverable Credentials
 
 Require discoverable credentials (`residentKey: required`) so the user doesn't need to
-enter their email/username first. The browser's credential picker shows
+enter their email address first. The browser's credential picker shows
 available passkeys for the domain. This enables the ideal UX: visit site →
 biometric prompt → logged in.
 

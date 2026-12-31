@@ -566,7 +566,6 @@ test.describe('forms that change as they are filled in', () => {
       }
       await page.fill('input[name="admin_name"]', 'Row Admin');
       await page.fill('input[name="admin_email"]', `rows_${tag}@test.com`);
-      await page.fill('input[name="admin_username"]', `rows_${tag}`);
     }
 
     // Presses Add Team Member and fills in the row it adds.

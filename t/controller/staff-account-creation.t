@@ -90,7 +90,7 @@ subtest 'the chosen user_type reaches the account' => sub {
         }
     );
 
-    my ($user) = $dao->find( User => { username => 'jamie.instructor' } );
+    my ($user) = $dao->find( User => { email => 'jamie.instructor@test.com' } );
     ok $user, 'account created';
     is $user && $user->user_type, 'staff', 'account is staff, as chosen on the form';
 };
@@ -104,7 +104,7 @@ subtest 'a user_type the database forbids falls back to parent' => sub {
         }
     );
 
-    my ($user) = $dao->find( User => { username => 'mallory.wizard' } );
+    my ($user) = $dao->find( User => { email => 'mallory.wizard@test.com' } );
     ok $user, 'account created';
     is $user && $user->user_type, 'parent', 'unknown type ignored rather than sent to the database';
 };
@@ -152,7 +152,7 @@ subtest 'a staff member cannot create an administrator' => sub {
         'Only an administrator can create an administrator account.',
     );
 
-    my ($user) = $dao->find( User => { username => 'mallory.escalated' } );
+    my ($user) = $dao->find( User => { email => 'mallory.escalated@test.com' } );
     ok !( $user && $user->user_type eq 'admin' ),
         'a staff member posting user_type=admin did not mint an administrator';
 };
@@ -197,7 +197,7 @@ subtest 'a forged caller identity does not satisfy the gate' => sub {
         'Only an administrator can create an administrator account.',
     );
 
-    my ($user) = $dao->find( User => { username => 'mallory.forged' } );
+    my ($user) = $dao->find( User => { email => 'mallory.forged@test.com' } );
     ok !( $user && $user->user_type eq 'admin' ),
         'claiming to be an admin in the form did not mint an administrator';
 };

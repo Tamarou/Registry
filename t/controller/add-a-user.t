@@ -69,7 +69,7 @@ subtest 'a person added with an invitation' => sub {
     ok $tess, 'the button creates the account' or return;
     is $tess->name,      'Tess Teacher', 'with the name given';
     is $tess->user_type, 'staff',        'and the type chosen';
-    is $tess->username,  'tess',         'and a username from the address';
+    is $tess->username,  'Tess',         'and goes by the first name';
     is scalar( mail_to('tess@add.test') ), 1, 'the invitation is sent, once';
     ok !$tess->invite_pending, 'and the account is marked as invited';
 };
