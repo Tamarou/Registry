@@ -71,6 +71,7 @@ subtest 'what is changed at an earlier step is what is made' => sub {
     is_deeply [ now_of($run)->data->{requirements}->@{qw( min_age max_age )} ], [ 7, 11 ], 'and that counts';
     $t->element_exists_not( $NOTICE, 'there is nothing to say' );
 
+    $t->get_ok( "/program-creation/${\ $run->id }/program-type-selection" )->element_exists( 'input[name="program_type_slug"][checked]', 'the type is chosen on its page' );
     is answer( $t, $run, 'curriculum-details', %TEXTS, name => 'Clay Crew' ), 'requirements-and-patterns', 'from further back the way leads through the steps after it';
     $t->element_exists( 'input[name="min_age"][value="7"]', 'which have what was answered' );
     is answer( $t, $run, 'requirements-and-patterns', %AGES, min_age => 7, max_age => 11 ), 'review-and-create', 'up to the review';

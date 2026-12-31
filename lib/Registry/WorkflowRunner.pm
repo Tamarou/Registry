@@ -102,7 +102,7 @@ class Registry::WorkflowRunner :strict(params) {
         check_options( submit => $opt, ['page'], ['is_return'] );
         $self->_needs_admitted($run);
         my $is_return = $opt->{is_return} && $step && $step->can('handle_payment_callback');
-        my $not_taken = $is_return ? undef : $self->_not_taken( $run, $step );
+        my $not_taken = $is_return ? undef : $self->_not_taken( $run, $step, $opt->{is_return} );
         return $self->_result( $run, 'stayed', {}, not_taken => $not_taken ) if $not_taken;
 
         # Before anything is stored: _ready writes the person into the run.
@@ -161,8 +161,8 @@ class Registry::WorkflowRunner :strict(params) {
     }
 
     # Why answers to $step are given to no step, as Registry::WorkflowRunner::Result->not_taken has it, or undef when the
-    # run takes them: it waits for them, or a person goes back (may_go_back), which an app does not.
-    method _not_taken ( $run, $step ) {
+    # run takes them: it waits for them, or a person goes back (may_go_back), which neither an app nor a return from paying does.
+    method _not_taken ( $run, $step, $is_return = 0 ) {
         my $db      = $dao->db;
         my $last    = $run->completed($db) && $run->latest_step($db);
         my $at      = $last || $run->next_step($db) || die 'No step found';
@@ -174,7 +174,7 @@ class Registry::WorkflowRunner :strict(params) {
         return undef if $is_here;
         return 'another_choice' if $step && $step->is_list;
         return 'saved_before' if ( $last || $run->rests($db) ) && $run->workflow($db)->first_step($db)->is_list;
-        return undef if $step && !$last && !defined $client_id && $self->may_go_back( $at, $step );
+        return undef if $step && !$last && !$is_return && !defined $client_id && $self->may_go_back( $at, $step );
         return 'elsewhere';
     }
 
