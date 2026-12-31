@@ -4,6 +4,7 @@
 use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
+use List::Util qw(sum0);
 use Test::More;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
@@ -40,7 +41,7 @@ refund_of( $db, $made[0][0], $made[0][1], 1000 );
     my $s = make_session( $db, time_zone => 'America/Chicago', capacity => 20 );
     my ( $parent, $child ) = family_with_child($db);
     paid_booking( $db, $s, session_offer( $db, $s ), $parent, $child, 77700, ends_at => '2099-01-01T00:00:00Z',
-        completed_at => DateTime->now( time_zone => 'UTC' )->truncate( to => 'month' )->subtract( days => 3 )->iso8601 . 'Z' );
+        completed_at => $today->clone->truncate( to => 'month' )->set_time_zone('UTC')->subtract( days => 3 )->iso8601 . 'Z' );
 }
 
 my $m = Test::Registry::Mojo->new('Registry');
@@ -57,6 +58,9 @@ sub uses () { scalar events_for( $db, meter_key => 'connector_tool_calls' )->@* 
 my $first = $today->clone->truncate( to => 'month' )->ymd;
 my $end   = $today->clone->add( days => 2 )->ymd;    # past the Auckland date too
 
+# The dollars collected in all of $periods. On the last day of a month it is the next one in Auckland already.
+sub dollars ($periods) { return sum0 map { $_->{cents} } grep { $_->{currency} eq 'USD' } map { $_->{collected}->@* } @$periods }
+
 subtest 'revenue_summary\'s current month agrees with the dashboard' => sub {
     my $r = tool( $admin_at, { period => 'month', from => $first, to => $end } )->{result};
     ok !$r->{isError}, 'answered' or diag explain $r;
@@ -65,8 +69,7 @@ subtest 'revenue_summary\'s current month agrees with the dashboard' => sub {
     is_deeply [ map { { currency => $_, cents => $net{$_} } } sort keys %net ],
         Registry::DAO::AdminDashboard->get_overview_stats($db)->{monthly_revenue}, 'the same money';
     is_deeply [ @{$r->{structuredContent}}{qw( period from to )} ], [ 'month', $first, $end ], 'and it echoes the request';
-    my ($usd) = grep { $_->{currency} eq 'USD' } $r->{structuredContent}{periods}[0]{collected}->@*;
-    is $usd && $usd->{cents}, 4000 + 2500, 'collected is this month only, apart from refunds, and not last month\'s payment';
+    is dollars( $r->{structuredContent}{periods} ), 4000 + 2500, 'collected is this month only, apart from refunds, and not last month\'s payment';
 };
 
 subtest 'a range starting mid-period returns only the money from that date on, and says so' => sub {
@@ -76,8 +79,7 @@ subtest 'a range starting mid-period returns only the money from that date on, a
     is_deeply $r->{periods}, [], 'nothing in March 2031 yet';
     my $day = DateTime->now( time_zone => 'America/Chicago' );
     my $r2  = tool( $admin_at, { period => 'month', from => $day->ymd, to => $end } )->{result}{structuredContent};
-    my ($usd) = grep { $_->{currency} eq 'USD' } map { $_->{collected}->@* } $r2->{periods}->@*;
-    is $usd && $usd->{cents}, 4000 + 2500, 'a month from today keeps today\'s payments';
+    is dollars( $r2->{periods} ), 4000 + 2500, 'a month from today keeps today\'s payments';
     my $r3 = tool( $admin_at, { period => 'month', from => $day->clone->add( days => 1 )->ymd, to => $end } )->{result}{structuredContent};
     ok !grep( { $_->{currency} eq 'USD' && $_->{cents} == 4000 } map { $_->{collected}->@* } $r3->{periods}->@* ), 'from tomorrow leaves today\'s Chicago payment out';
 };
