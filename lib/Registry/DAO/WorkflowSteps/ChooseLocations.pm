@@ -67,6 +67,7 @@ method prepare_data ($db, $run) {
     
     return {
         locations => $locations,
+        chosen => { map { $_->{id} => 1 } @{ $run->data->{selected_locations} // [] } },
         project_name => $run->data->{project_name}
     };
 }

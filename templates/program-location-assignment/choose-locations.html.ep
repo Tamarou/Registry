@@ -19,7 +19,7 @@
         <% my $locations = stash('step_data')->{locations} || []; %>
         <% for my $location (@$locations) { %>
             <label class="choice-card">
-                <input type="checkbox" name="location_ids" value="<%= $location->id %>">
+                <input type="checkbox" name="location_ids" value="<%= $location->id %>"<%= ( stash('step_data')->{chosen} // {} )->{ $location->id } ? ' checked' : '' %>>
                 <span class="choice-body">
                     <strong><%= $location->name %></strong>
                     <% if ( length( my $address = location_address( $location->address_line( $location->address_info ), $location->address_info ) ) ) { %>

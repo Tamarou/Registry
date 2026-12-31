@@ -314,7 +314,9 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                 $self->flash( validation_errors => $errors );
                 $show = $asked->slug;
             }
-            elsif ( $revised->not_taken && $asked->steps_before( $self->dao->db, $at ) && !$run->has_just_processed( $self->dao->db, $asked ) ) {
+            # A button alone, such as that of a first page, changes nothing that could be missed.
+            elsif ( $revised->not_taken && ( grep { !/\A(?:csrf_token|_page_note)\z/ } $self->req->params->names->@* )
+                && $asked->steps_before( $self->dao->db, $at ) && !$run->has_just_processed( $self->dao->db, $asked ) ) {
                 $self->flash( step_not_changed => $asked->label || Registry::WorkflowScreen::step_name( $asked->slug ) );
             }
         }

@@ -152,19 +152,19 @@ subtest 'an address edited after it was checked is checked again before the tena
     like "@{ $result->{errors} // [] }", qr/reserved for the platform/, 'the person is told why';
 };
 
-subtest 'a post to any other step behind the run changes nothing' => sub {
+subtest 'a post to a step behind the run that review does not edit' => sub {
     my ( $t, $to ) = at_review();
     $t->post_ok( $to->('landing') => form => { name => 'Replayed' } )->status_is(302)->header_is( Location => $to->('review') );
     is run_data( $to->('review') )->{name}, 'First Name', 'the first page is not one review edits';
 
-    # At the users step nothing offers an edit yet: a second press of the profile's button is a replay.
+    # Before review a person may go back: the profile only keeps its answers.
     $t = Test::Registry::Mojo->new('Registry');
     answer( $t, '/tenant-signup' );
     my $profile = $t->tx->res->headers->location;
     answer( $t, $profile, \%PROFILE );
     my $users = $t->tx->res->headers->location;
     $t->post_ok( $profile => form => { %PROFILE, name => 'Replayed' } )->status_is(302)->header_is( Location => $users );
-    is run_data($users)->{name}, 'First Name', 'and is not saved';
+    is run_data($users)->{name}, 'Replayed', 'and is saved';
 };
 
 done_testing;

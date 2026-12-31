@@ -13,7 +13,7 @@
     <legend>Program type</legend>
     % for my $type (@$program_types) {
         <label>
-            <input type="radio" name="program_type_slug" value="<%= $type->slug %>" required>
+            <input type="radio" name="program_type_slug" value="<%= $type->slug %>" required<%= $type->slug eq ( stash('chosen') // '' ) ? ' checked' : '' %>>
             <strong><%= $type->name %></strong>
             % if ($type->config->{description}) {
                 <br><small><%= $type->config->{description} %></small>

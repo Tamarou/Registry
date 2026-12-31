@@ -20,7 +20,7 @@
         <legend>Program</legend>
         <% for my $project (@$projects) { %>
             <label class="choice-card">
-                <input type="radio" name="project_id" value="<%= $project->id %>" required>
+                <input type="radio" name="project_id" value="<%= $project->id %>" required<%= $project->id eq ( stash('step_data')->{chosen} // '' ) ? ' checked' : '' %>>
                 <span class="choice-body">
                     <strong><%= $project->name %></strong>
                     <% if ($project->description) { %>

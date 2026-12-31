@@ -88,6 +88,8 @@ method prepare_data ($db, $run) {
         selected_locations => $data->{selected_locations},
         program_type_config => $program_type_config,
         standard_times => $standard_times,
+        # What was answered here before, for whoever comes back.
+        typed => { map { $_->{id} => { $_->%{qw( capacity schedule notes )} } } @{ $data->{configured_locations} // [] } },
         max_capacity => Registry::DAO::Resource->MAX_CAPACITY,
     };
 }

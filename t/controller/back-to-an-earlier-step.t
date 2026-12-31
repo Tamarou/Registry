@@ -6,7 +6,9 @@ BEGIN { $ENV{EMAIL_SENDER_TRANSPORT} = 'Test' }
 use 5.42.0;
 use warnings;
 use lib qw(lib t/lib);
+use Mojo::JSON ();
 use Test::More;
+use Test::Registry::Conversation;
 use Test::Registry::Mojo;
 use Test::Registry::DB;
 use Test::Registry::Fixtures;
@@ -22,6 +24,8 @@ my $test_db = Test::Registry::DB->new;
 my $dao     = $test_db->db;
 my $db      = $dao->db;
 $ENV{DB_URL} = $test_db->uri;
+local $ENV{REGISTRY_BASE_DOMAINS}        = 'localhost';
+local $ENV{REGISTRY_RATE_LIMIT_DISABLED} = 1;
 import_all_workflows($dao);
 
 my $admin = $dao->create( User => { username => 'back_admin', name => 'Back Admin', email => 'back@admin.test', user_type => 'admin' } );
@@ -122,6 +126,114 @@ subtest 'a step that made something is not answered again, and that is said' => 
     is_deeply now_of($run)->data, $before, 'as it was not';
     ok !$dao->find( Project => { name => 'Day camp' } ), 'nor was anything made';
     $t->get_ok( "/session-setup/${\ $run->id }/sessions" )->element_exists_not( $NOTICE, 'it is said once' );
+};
+
+# The form on the page that $t shows, as a browser would send it untouched.
+sub form_of ($t) {
+    my %sent;
+    for my $input ( $t->tx->res->dom->at('#workflow-content form')->find('input, select, textarea')->each ) {
+        my $type = $input->{type} // '';
+        next if $type eq 'submit' || $type =~ /\A(?:radio|checkbox)\z/ && !exists $input->{checked};
+        my $value = $input->val // '';
+        $sent{ $input->{name} } = exists $sent{ $input->{name} } ? [ $sent{ $input->{name} }, $value ] : $value;
+    }
+    delete $sent{csrf_token};
+    return %sent;
+}
+
+subtest 'another program takes nothing of the first, and the rest is as it was answered' => sub {
+    my ( $typed, $plain ) = map { Registry::DAO::Project->create( $db, { name => $_, metadata => {} } ) } 'Typed', 'Plain';
+    my $config = { standard_times => { monday => '15:00' } };
+    $db->query( q{INSERT INTO program_types (slug, name, config) VALUES ('back-type', 'Back type', ?::jsonb)}, Mojo::JSON::to_json($config) );
+    $db->query( q{UPDATE projects SET program_type_slug = 'back-type' WHERE id = ?}, $typed->id );
+
+    my $t = browser($admin);
+    $t->post_ok( '/program-location-assignment' => form => {} )->status_is(302);
+    my $run = $dao->find( Workflow => { slug => 'program-location-assignment' } )->latest_run($db);
+    is answer( $t, $run, 'select-program', project_id => $typed->id ), 'choose-locations';
+    is answer( $t, $run, 'choose-locations', location_ids => $room->id ), 'configure-location';
+    my $id = $room->id;
+    is answer( $t, $run, 'configure-location', "location_configs[$id][capacity]" => 7, "location_configs[$id][notes]" => 'Bring aprons' ), 'generate-events';
+    is_deeply now_of($run)->data->{program_type_config}, $config, 'the program has the times of its type';
+
+    $t->get_ok( "/program-location-assignment/${\ $run->id }/select-program" )->status_is(200)
+        ->element_exists( sprintf( 'input[name="project_id"][value="%s"][checked]', $typed->id ), 'the program is chosen on its page' );
+    is answer( $t, $run, 'select-program', project_id => $plain->id ), 'choose-locations', 'another is chosen';
+    is now_of($run)->data->{program_type_config}, undef, 'which has no times';
+    my %as_it_was = form_of($t);
+    is $as_it_was{location_ids}, $id, 'the location is still chosen';
+    is answer( $t, $run, 'choose-locations', %as_it_was ), 'configure-location';
+    %as_it_was = form_of($t);
+    is_deeply \%as_it_was, { "location_configs[$id][capacity]" => 7, "location_configs[$id][notes]" => 'Bring aprons' }, 'and its capacity and notes are there';
+};
+
+subtest 'an offer is of the class that its page showed' => sub {
+    my %of;
+    for my $name (qw( Kiln Raku )) {
+        my $class = Registry::DAO::Project->create( $db, { name => $name, seats_per_occurrence => 6, metadata => { location_id => $room->id } } );
+        $of{version} //= Registry::DAO::Offer->create( $db, { name => "$name seat" } )->draft( $db, offer_terms( undef, class_project_id => $class->id, price_cents => 4500 ) )->publish($db);
+        $of{class}   //= $class;
+        my $event = $db->query( q{INSERT INTO events (project_id, location_id, teacher_id, time, duration, capacity, status)
+            VALUES (?, ?, ?, now() + ?::interval, 90, 6, 'published') RETURNING id}, $of{class}->id, $room->id, $admin->id, $name eq 'Kiln' ? '7 days' : '9 days' )->array->[0];
+        $of{$name} = Registry::DAO::Resource->for_occurrence( $db, $event )->id;
+    }
+    my $t = browser();
+    $t->get_ok('/in-studio-booking')->status_is(200);
+    my ($id) = $t->tx->res->dom->at('#workflow-content form')->attr('action') =~ m{([0-9a-f-]{36})/occurrence\z};
+    my $run  = Registry::DAO::WorkflowRun->find( $db, { id => $id } );
+    is answer( $t, $run, 'occurrence', occurrence_id => $of{Kiln} ), 'offer', 'one day is chosen in one tab';
+    my %first = ( form_of($t), offer_version_id => $of{version}->id, count => 1, agree_to_terms => 1 );
+    is answer( $t, $run, 'occurrence', occurrence_id => $of{Raku} ), 'offer', 'and another day in a second';
+    my %second = ( form_of($t), offer_version_id => $of{version}->id, count => 1, agree_to_terms => 1 );
+
+    my $offers = "/in-studio-booking/$id/offer";
+    $t->post_ok( $offers => form => \%first )->status_is(302);
+    $t->get_ok( $t->tx->res->headers->location )->content_like( qr/Another class was chosen since you opened this page/, 'the first tab is told' );
+    is now_of($run)->data->{booking_offer_version_id}, undef, 'and books nothing';
+    $t->post_ok( $offers => form => \%second )->status_is(302);
+    is now_of($run)->data->{booking_offer_version_id}, $of{version}->id, 'the second is taken';
+};
+
+subtest 'a price is published as it was changed on the way' => sub {
+    my $c = Test::Registry::Conversation->new( dao => $dao );
+    my $t = $c->browser('admin');
+    my $T = $c->db;
+    my @all = $c->program('Back week');
+    my $at  = $c->talk( admin => $c->start( admin => 'session-setup' ), @all[ 0 .. $#all - 1 ] );
+    is $at->{step}, 'publish', 'all is answered';
+    my $post = sub ( $step, %answers ) {
+        $t->post_ok( "/session-setup/$at->{run}/$step" => $c->host('admin') => form => \%answers )->status_is(302);
+        $t->get_ok( $t->tx->res->headers->location => $c->host('admin') )->status_is(200);
+        return $t->tx->req->url->path->parts->[-1];
+    };
+    my ($session) = $T->query(q{SELECT id FROM resources WHERE name = 'Back week'})->array->[0];
+    my $to = $post->( 'offer-basics', offer_name => 'Early price', resource_ids => $session );
+    is $to, 'offer-price', 'the offer has another name';
+    while ( $to ne 'publish' ) {
+        my %form = form_of($t);
+        ok %form, "$to shows what was answered";
+        $form{price_cents} = 25000 if $to eq 'offer-price';
+        my $next = $post->( $to, %form );
+        isnt $next, $to, 'and that is taken as it is' or return;
+        $to = $next;
+    }
+    is $post->( 'refund-policy', refund => 'full_until_cutoff', cutoff_hours => 24 ), 'change-policy', 'from the review back to a rule';
+    is $post->( $_->[0], form_of($t) ), $_->[1] for [ 'change-policy', 'use-policy' ], [ 'use-policy', 'expiry-policy' ], [ 'expiry-policy', 'publish' ];
+    $t->post_ok( "/session-setup/$at->{run}/publish" => $c->host('admin') => form => { form_of($t) } );
+    my $sold = $T->query( q{SELECT o.name, v.price_cents, v.policies->'refund'->>'kind' AS refund FROM offer_versions v JOIN offers o ON o.id = v.offer_id WHERE o.name = 'Early price'} )->hash;
+    is_deeply $sold, { name => 'Early price', price_cents => 25000, refund => 'full_until_cutoff' }, 'and that is what is on sale';
+};
+
+subtest 'signup and people: a plain step, and a button alone' => sub {
+    my $t = browser($admin);
+    $t->post_ok( '/user-creation' => form => {} )->status_is(302);
+    my $run = $dao->find( Workflow => { slug => 'user-creation' } )->latest_run($db);
+    is answer( $t, $run, 'info', name => 'Ana', email => 'ana@back.test' ), 'complete';
+    is answer( $t, $run, 'info', name => 'Anna', email => 'ana@back.test' ), 'complete', 'the details are answered again';
+    is now_of($run)->data->{name}, 'Anna', 'and that counts';
+    $db->query( q{UPDATE workflow_run_steps SET processed_at = processed_at - interval '1 minute' WHERE run_id = ?}, $run->id );
+    answer( $t, $run, 'landing' );
+    $t->element_exists_not( $NOTICE, 'a button without answers is nothing to miss' );
 };
 
 done_testing;

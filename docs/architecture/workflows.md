@@ -572,7 +572,7 @@ Somebody who uses the Back button, or a link in the progress bar, and sends an e
 
 - **The answer counts** when that step, and each one after it up to where the run waits, only keeps its answers in the run.
   The run goes on from there, through the steps after it, which show what was answered before. A class says so with
-  `method only_keeps_answers () { 1 }`. Do not say it for a step that makes, holds or charges for something.
+  `method only_keeps_answers () { 1 }`, and a plain step needs not say it. Its page has to show what was answered before. Do not say it for a step that makes, holds or charges for something.
 - **The step where the run waits revises it** (`revises`). The answer is saved, and the run stays where it is.
 - **Nothing is changed**, and the page says so. A form that comes within ten seconds of the last one for that step is taken
   for a double click, and nothing is said.

@@ -4,7 +4,8 @@
 % title 'Instalments';
 % stash description => 'Say whether the sessions may be paid in instalments.';
 % my $plan   = stash('instalment_payment') // {};
-% my $chosen = %$plan ? 'offered' : '';
+%# Declined is kept as an answer of nothing.
+% my $chosen = %$plan ? 'offered' : exists $run->data->{instalment_payment} ? 'declined' : '';
 % my $cadence = $plan->{cadence} // '';
 
 % if (my @errors = @{ stash('errors') // [] }) {
@@ -25,7 +26,7 @@
       <label for="instalments-offered">Offered: the first payment at checkout, the rest on a schedule</label>
     </div>
     <div>
-      <input type="radio" id="instalments-declined" name="instalments" value="declined" required>
+      <input type="radio" id="instalments-declined" name="instalments" value="declined" required<%= $chosen eq 'declined' ? ' checked' : '' %>>
       <label for="instalments-declined">Not offered</label>
     </div>
   </fieldset>

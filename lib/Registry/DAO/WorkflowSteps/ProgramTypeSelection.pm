@@ -37,6 +37,7 @@ method prepare_template_data ($db, $run, $params = {}) {
     my $program_types = Registry::DAO::ProgramType->list($db);
     return {
         program_types => $program_types,
+        chosen => $run->data->{program_type_slug},
     };
 }
 

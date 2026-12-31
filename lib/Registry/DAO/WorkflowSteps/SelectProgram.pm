@@ -34,6 +34,8 @@ method process ($db, $form_data, $run = undef) {
         # Capture the program type config (e.g. standard_times) so the
         # configure-location and generate-events steps can default the per-
         # location schedule. The project metadata does not carry this.
+        # One without a type has none, also when another program was chosen here before.
+        $run->data->{program_type_config} = undef;
         if ($project->program_type_slug) {
             my $program_type = Registry::DAO::ProgramType->find_by_slug(
                 $db, $project->program_type_slug
@@ -58,7 +60,7 @@ method process ($db, $form_data, $run = undef) {
 # Render contract: templates read stash('step_data'), so wrap prepare_data
 # under that key for the controller's GET render path.
 method prepare_template_data ($db, $run, $params = {}) {
-    return { step_data => $self->prepare_data($db) };
+    return { step_data => { $self->prepare_data($db)->%*, chosen => $run->data->{project_id} } };
 }
 
 method prepare_data ($db) {

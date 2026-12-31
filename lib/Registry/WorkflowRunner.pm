@@ -153,7 +153,9 @@ class Registry::WorkflowRunner :strict(params) {
 
     # Whether a person may still answer $step again, which comes before $at, where the run waits: nothing but answers was
     # kept since. The run then goes on from $step, through the steps after it, which may depend on what is changed.
+    # Where $at says itself what may still be changed (revises), that alone counts.
     method may_go_back ( $at, $step ) {
+        return 0 if $at->can('revises');
         my @since = $step->steps_before( $dao->db, $at );
         return @since && !grep { !$_->only_keeps_answers } @since;
     }

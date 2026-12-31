@@ -69,8 +69,8 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
 
     # Whether the step only keeps its answers in the run. Then somebody who goes back to it may answer it again, as long
     # as all steps between it and the one where the run waits say so too. One that makes, holds or charges for something
-    # does not say it, because that is done already.
-    method only_keeps_answers () { 0 }
+    # does not say it, because that is done already. A plain step can do nothing else.
+    method only_keeps_answers () { ref $self eq __PACKAGE__ }
 
     # This step and those after it that come before $at, or none when it does not come before $at.
     method steps_before ( $db, $at ) {
