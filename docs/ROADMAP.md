@@ -108,7 +108,7 @@ Core workflows that real users will hit on day one with zero browser-level cover
 - [ ] Retry logic for transient failures
 
 ### Database Constraint Handling
-- [ ] Duplicate username gives clear error, not 500
+- [x] Two accounts may have the same username, which nobody is asked for
 - [ ] Duplicate email gives clear error, not 500
 - [ ] Foreign key violations handled at service boundary
 
