@@ -159,7 +159,6 @@ async function signUpTenant(page, testDB, state = {}, { onStep = async () => {} 
   state.orgName ??= `Tenant ${tag}`;
   state.adminName ??= 'Tenant Admin';
   state.adminEmail ??= `admin_${tag}@test.com`;
-  state.adminUsername ??= `admin_${tag}`;
   state.staffName ??= 'Tenant Staff';
   state.staffEmail ??= `staff_${tag}@test.com`;
 
@@ -178,7 +177,6 @@ async function signUpTenant(page, testDB, state = {}, { onStep = async () => {} 
   await expect(page.locator('input[name="admin_name"]')).toBeVisible({ timeout: 5000 });
   await page.fill('input[name="admin_name"]', state.adminName);
   await page.fill('input[name="admin_email"]', state.adminEmail);
-  await page.fill('input[name="admin_username"]', state.adminUsername);
   await page.click('#add-member-btn');
   await page.fill('input[name="team_members[0][name]"]', state.staffName);
   await page.fill('input[name="team_members[0][email]"]', state.staffEmail);

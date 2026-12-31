@@ -20,8 +20,8 @@ test.describe.configure({ mode: 'serial', timeout: 180000 });
 const RUN = String(Date.now());
 const state = {
   orgName: `Team Arts ${RUN}`,
-  jordanUsername: `jordan_${RUN}`, jordanEmail: `jordan_${RUN}@test.com`,
-  morganUsername: `morgan_${RUN}`, morganEmail: `morgan_${RUN}@test.com`,
+  jordanEmail: `jordan_${RUN}@test.com`,
+  morganEmail: `morgan_${RUN}@test.com`,
 };
 
 test.describe('Alex to Jordan to Morgan: an acquired tenant is a workable one', () => {
@@ -53,7 +53,6 @@ test.describe('Alex to Jordan to Morgan: an acquired tenant is a workable one', 
     await expect(registryPage.locator('input[name="admin_name"]')).toBeVisible({ timeout: 5000 });
     await registryPage.fill('input[name="admin_name"]', 'Jordan Owner');
     await registryPage.fill('input[name="admin_email"]', state.jordanEmail);
-    await registryPage.fill('input[name="admin_username"]', state.jordanUsername);
 
     // Click "Add Team Member" to inject the dynamic card for Amara
     await registryPage.click('#add-member-btn');
@@ -98,16 +97,15 @@ test.describe('Alex to Jordan to Morgan: an acquired tenant is a workable one', 
 
     // ----------------------------------------------------------------
     // Both people the funnel was told about must exist in the tenant: the
-    // owner who filled the form, and the person he named on it. Told apart by
-    // username, because email lives on user_profiles and not on users.
+    // owner who filled the form, and the person he named on it.
     // ----------------------------------------------------------------
     const admins = queryJson(testDB, state.slug,
-      'SELECT id, username FROM users WHERE user_type = ?', 'admin');
+      'SELECT u.id, p.email FROM users u JOIN user_profiles p ON p.user_id = u.id WHERE u.user_type = ?', 'admin');
     expect(admins.length, 'the owner and the person he invited').toBe(2);
 
-    const jordan = admins.find(u => u.username === state.jordanUsername);
-    const morgan = admins.find(u => u.username !== state.jordanUsername);
-    expect(jordan, 'the owner, by the username he chose').toBeTruthy();
+    const jordan = admins.find(u => u.email === state.jordanEmail);
+    const morgan = admins.find(u => u.email !== state.jordanEmail);
+    expect(jordan, 'the owner, by his address').toBeTruthy();
     expect(morgan, 'and the invited member beside him').toBeTruthy();
 
     state.jordanId = jordan.id;

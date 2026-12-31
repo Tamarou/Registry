@@ -86,7 +86,6 @@ for (const isWhole of [false, true]) {
     await next();
     await page.fill('#admin_name', 'Ann');
     await page.fill('#admin_email', 'ann@test.com');
-    await page.fill('#admin_username', `ann${Date.now()}`);
     const rows = () => page.locator('[data-row-item]').evaluateAll((all) => all.map((row) =>
       [...row.querySelectorAll('input, select')].map((field) => `${field.name}=${field.value}`)));
     for (const [i, name] of ['Gone', 'Sam', 'Bea'].entries()) {
@@ -121,7 +120,6 @@ for (const isWhole of [false, true]) {
     // Loaded from the refusal it is another page of the tab's history, and has none of them.
     await page.fill('#admin_name', 'Ann');
     await page.fill('#admin_email', 'ann@test.com');
-    await page.fill('#admin_username', `ann${Date.now()}`);
     await page.click('#add-member-btn');
     await page.fill('#member_name_0', 'Again');
     await page.fill('#member_email_0', 'again@test.com');
@@ -135,7 +133,6 @@ for (const isWhole of [false, true]) {
     // Once a form is taken, its rows are not brought back.
     await page.fill('#admin_name', 'Ann');
     await page.fill('#admin_email', 'ann@test.com');
-    await page.fill('#admin_username', `ann${Date.now()}`);
     await page.click('#add-member-btn');
     await page.fill('#member_name_0', 'Taken');
     await page.fill('#member_email_0', 'taken@test.com');
