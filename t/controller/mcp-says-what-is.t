@@ -71,7 +71,10 @@ subtest 'dates are told, and that they lie in the past' => sub {
     my $at = $c->talk( admin => $c->start( admin => 'session-setup' ), @all[ 0 .. 2 ] );
     like $at->{text}, qr/^- Old week: 2026-01-05 to 2026-01-09, .*no waitlist\. Some of these days are in the past\.$/m, 'the list of sessions says it of the one';
     like $at->{text}, qr/^- Next week: 2099-06-01 to 2099-06-05, .*no waitlist$/m, 'and not of the other';
-    $at = $c->talk( admin => $at, @all[ 3 .. $#all - 1 ] );
+    $at = $c->submit( admin => $at, $all[3] );
+    my ($covers) = grep { $_->{name} eq 'resource_ids' } $at->{fields}->@*;
+    like $covers->{choices}[0]{label}, qr/^Old week, 2026-01-05 to 2026-01-09 \(\d+ places\)$/, 'where sessions are chosen each has its days, as two may have one name';
+    $at = $c->talk( admin => $at, @all[ 4 .. $#all - 1 ] );
     my $both = 'Old week, 2026-01-05 to 2026-01-09; Next week, 2099-06-01 to 2099-06-05';
     like $at->{text}, qr/^\Q$both\E$/m, 'the review names the sessions with their days';
     like $at->{text}, qr/^Only until 2026-01-02 00:00 in the location's time, which is in the past$/m, 'and says of an early-bird price that it is over';

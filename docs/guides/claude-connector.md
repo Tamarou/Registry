@@ -94,6 +94,9 @@ name and goes through its steps, one at a time.
 - Before a price is published, Claude should tell you the price, what is sold
   and the refund rule. A price that is published cannot be changed.
 
+A class has nothing more to publish: families can book it as soon as its price is
+published and it has dates.
+
 Two things you must do yourself, in Registry:
 
 - **Publish a program.** Claude sets it up and publishes its prices, but families
