@@ -104,6 +104,22 @@ subtest 'an earlier step that a later page corrects' => sub {
     is $db->query( q{SELECT data->'location_pending'->>'capacity' FROM workflow_runs WHERE id = ?}, $at->{run} )->array->[0], 7, 'and changes it';
 };
 
+subtest 'an earlier step that only kept its answers' => sub {
+    my %texts = ( name => 'Clay Club', description => 'Pots' );
+    my $type  = $db->query('SELECT slug FROM program_types ORDER BY slug LIMIT 1')->array->[0];
+    my $first = $c->submit( admin => $c->start( admin => 'program-creation' ), { program_type_slug => $type } );
+    my $at    = $c->submit( admin => $first, \%texts );
+    is $at->{step}, 'requirements-and-patterns', 'the texts are given';
+    my $told  = $c->submit( admin => $first, { %texts, name => 'Clay Crew' } );
+    my $path  = "/program-creation/$at->{run}/curriculum-details";
+    like $told->{errors}[0], qr{The person can still change it in Registry, before they answer the step .*: http://talks\.localhost\Q$path\E\.}, 'an app is told that the person can change it';
+    my $name = sub { $db->query( q{SELECT data->'curriculum'->>'name' FROM workflow_runs WHERE id = ?}, $at->{run} )->array->[0] };
+    is $name->(), 'Clay Club', 'and does not change it itself';
+    $c->browser('admin')->post_ok( $path => $c->host('admin') => form => { %texts, name => 'Clay Crew' } )->status_is(302);
+    is $name->(), 'Clay Crew', 'the person does';
+    is $c->submit( admin => $c->status( admin => $at ), { min_age => 6, max_age => 10 } )->{step}, 'review-and-create', 'and the app goes on from there';
+};
+
 subtest 'a refusal keeps nothing' => sub {
     my $at   = $c->submit( admin => $c->start( admin => 'program-type-management' ), {}, option => 'Create New Program Type' );
     my $told = $c->submit( admin => $at, { name => 'Refused type', description => 'One afternoon', default_capacity => 0 } );

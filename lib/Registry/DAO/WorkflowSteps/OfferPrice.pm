@@ -7,6 +7,7 @@ use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::OfferPrice :isa(Registry::DAO::WorkflowStep) {
     use constant CONNECTOR => 'open';
+    method only_keeps_answers () { 1 }
     use Registry::DAO::Resource;
 
     # Nine digits at most, so every accepted value fits the integer columns.

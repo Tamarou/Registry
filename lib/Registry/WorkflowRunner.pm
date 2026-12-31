@@ -151,8 +151,15 @@ class Registry::WorkflowRunner :strict(params) {
     # Steps that talk to Stripe give a promise, and the others what came of them.
     method _once_given ( $given, $code ) { return $given isa Mojo::Promise ? $given->then($code) : $code->($given) }
 
+    # Whether a person may still answer $step again, which comes before $at, where the run waits: nothing but answers was
+    # kept since. The run then goes on from $step, through the steps after it, which may depend on what is changed.
+    method may_go_back ( $at, $step ) {
+        my @since = $step->steps_before( $dao->db, $at );
+        return @since && !grep { !$_->only_keeps_answers } @since;
+    }
+
     # Why answers to $step are given to no step, as Registry::WorkflowRunner::Result->not_taken has it, or undef when the
-    # run waits for them. An earlier step that is answered again would take the run back, or change what it is about.
+    # run takes them: it waits for them, or a person goes back (may_go_back), which an app does not.
     method _not_taken ( $run, $step ) {
         my $db      = $dao->db;
         my $last    = $run->completed($db) && $run->latest_step($db);
@@ -165,6 +172,7 @@ class Registry::WorkflowRunner :strict(params) {
         return undef if $is_here;
         return 'another_choice' if $step && $step->is_list;
         return 'saved_before' if ( $last || $run->rests($db) ) && $run->workflow($db)->first_step($db)->is_list;
+        return undef if $step && !$last && !defined $client_id && $self->may_go_back( $at, $step );
         return 'elsewhere';
     }
 

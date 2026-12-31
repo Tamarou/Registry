@@ -6,6 +6,7 @@ use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::RequirementsAndPatterns :isa(Registry::DAO::WorkflowStep) {
 use constant CONNECTOR => 'open';
+method only_keeps_answers () { 1 }
 
 # The numbers that the form asks for: what each is called, and the least and the most it may be.
 my @NUMBERS = (

@@ -7,6 +7,7 @@ use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::InstalmentPaymentPlan :isa(Registry::DAO::WorkflowStep) {
     use constant CONNECTOR => 'open';
+    method only_keeps_answers () { 1 }
     use Registry::PriceOps::Instalments qw( fits parts );
     use Registry::DAO::Resource;
 

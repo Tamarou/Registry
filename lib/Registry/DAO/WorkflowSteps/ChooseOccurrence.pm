@@ -7,6 +7,7 @@ use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::ChooseOccurrence :isa(Registry::DAO::WorkflowStep) {
     use constant CONNECTOR => 'people';
+    method only_keeps_answers () { 1 }
     use Registry::DAO::Event;
     use Registry::DAO::OfferVersion;
     use Registry::DAO::Resource;

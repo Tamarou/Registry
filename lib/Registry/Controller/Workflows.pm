@@ -301,8 +301,8 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
         my $at = $result->step // $run->latest_step( $self->dao->db );
         return $self->render( template => 'saved-before', last_step => $at->slug ) if $why eq 'saved_before';
 
-        # A step behind the run: an edit when the run's step offers one there, else a
-        # replay (back button, double submit), which changes nothing. Both go to where the run is.
+        # A step behind the run that cannot be answered again: an edit when the run's step offers one there, else
+        # nothing is changed, and that is said. Both go to where the run is.
         my $show = $at->slug;
         if ($asked) {
             my $page    = $self->_page_posted_from;
@@ -313,6 +313,9 @@ class Registry::Controller::Workflows :isa(Registry::Controller) {
                 return $self->_render_typed( $revised->run, $asked, $errors, $typed ) if $typed;
                 $self->flash( validation_errors => $errors );
                 $show = $asked->slug;
+            }
+            elsif ( $revised->not_taken && $asked->steps_before( $self->dao->db, $at ) && !$run->has_just_processed( $self->dao->db, $asked ) ) {
+                $self->flash( step_not_changed => $asked->label || Registry::WorkflowScreen::step_name( $asked->slug ) );
             }
         }
         return $self->redirect_to( $self->url_for(
