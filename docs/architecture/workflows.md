@@ -444,11 +444,13 @@ returned all the same. The step is processed again from the start, so whatever i
 `revise` has no retry: a step that needs one must not be named by `revises`.
 
 A step whose page shows a refusal in any other way than `errors` returns `step_outcome => 'refused'`, as `SignupPlace`
-and `PageEditor` do. No form can send that name, no run stores it, and a step that returns another word dies.
+and `PageEditor` do. A step that takes answers but makes something else of a part, and says so only through
+`template_data`, returns `registry_says` with its `stay` too: a list of sentences in Registry's own words, which hold no
+typed text but dates and times. An app gets these as `notice`, and never `template_data`. No form can send either name, no run stores it, and a step that returns another word dies.
 
 `WorkflowRun->process( $db, $step, $data, $by )` and `->revise( $db, $at, $slug, $data, $by )` write the row. `$by` is
 who does it: `{ person => $id, client => $id, job => $name }`, each optional. Pass ids and names there, never what
-somebody typed. `Registry::WorkflowRunner` passes the person who is signed in. `continue_workflow_run` passes itself, not the person
+somebody typed. `Registry::WorkflowRunner` passes the person who is signed in, and the app that acts for them. `continue_workflow_run` passes itself and the app that queued it, not the person
 whose run it is, because it does not act as them. `revise` writes the slug of the earlier step: `refused` when it returns
 `errors` or `_validation_errors`, and then its answer is not saved. Any other answer is saved and recorded as `stayed`, or
 as `refused` when the step says so by `step_outcome` or `template_data.errors` alone.
@@ -497,7 +499,7 @@ promise. Its `kind` follows the outcome above:
 | `refused` | Something is wrong. `errors` and `field_errors` say what, unless the step says it on its page only |
 | `redirected` | The person has to go to `given->{redirect}` first |
 | `finished` | The run is over. `parent` is the run that waited for it, with its workflow and step, or undef |
-| `stopped` | The step was not processed, and `stop` says why. Nothing stops a caller yet |
+| `stopped` | An app acts for the person, and `step` is closed to it. That step was not processed, and `stop` says why. The answers to an open step before it are taken |
 
 Look at `not_taken` first. When it is filled, no step got the answers and nothing has changed:
 
@@ -507,6 +509,62 @@ Look at `not_taken` first. When it is filled, no step got the answers and nothin
 | `another_choice` | It is a choice from the list that the run began with. Each choice begins a run of its own |
 | `saved_before` | It is a form of a record from such a list, and that record is saved |
 | `elsewhere` | The run waits at another step. `revise` may still take the answers |
+
+**When an app acts for the person**, the runner is made with its `client_id`. It then asks `Registry::MCP::Stops` before each
+step, also before one that is passed over, and so does the job that it queues. Three things differ from the browser:
+
+- It is stopped before a closed step.
+- What goes wrong after the answers were saved is told and is no error. `not_passed` is `{ step, errors }` when a step that
+  was passed over refused, or died, which the log explains. `kind` is then what came of the answers.
+- When only the last page is left, the runner submits it, and the run is `finished`. In the browser it stays on that page.
+
+`WorkflowRun->unfinished_for( $db, $person_id, $limit )` finds the runs that a person can go on with, wherever they were begun.
+
+### What the connector may do
+
+An app such as Claude works on runs through five tools at `/mcp`, in `Registry::MCP::Workflows`. It acts as the person who
+allowed it, goes through the same runner as the browser, and may do less than that person:
+
+| Tool | Does | Needs |
+|---|---|---|
+| `list_workflows`, `read_page`, `run_status` | Say which tasks there are, what a page shows, and where a run stands | `registry:read registry:pages` |
+| `start_run`, `submit_step` | Start a run, and give answers to the step at which it waits | also `registry:write`, which only an admin can give and which is worth nothing once they are no admin |
+
+- `may_start_workflow` is asked on every call, so a right that is taken away ends at once.
+- The run stops before a step that is closed, for one of the five reasons [below](#what-the-claude-connector-may-do-with-a-step):
+  `money`, `access`, `agreement`, `people` and `not yet`. The app gets the reason and a link. The person goes on in the
+  browser, and the app from there.
+- A step whose page is longer than an answer holds (`Registry::MCP::PageText->part`) is left to the person too: nobody
+  can agree here to what the app was not shown. No class is excepted.
+- The app names fields, never hidden values. What it leaves out keeps the value that the page has.
+
+**An answer is taken once.** Each step comes with its `state`, which is how often a step of this run was processed.
+`submit_step` sends it back, and answers to another step or an older state are not submitted: the app is told where the run
+stands now. So answers that are sent again, because the answer to them was lost, change nothing once the row of the step is
+saved. For the time of one call the run is locked too (`WorkflowRun->alone`), and a second call of `submit_step` at that
+moment is told to ask `run_status` first.
+
+**What can still be done twice:**
+
+- *A start.* `start_run` sent twice makes two runs. Its description says to ask `run_status` first.
+- *An option that starts a task.* Sent again, it gives the run that it started, but only while nobody has answered that one.
+  Afterwards it starts another.
+- *A step whose work was stored, when the connection was lost before the row was saved.* `WorkflowRun->process` saves the row
+  after the step has done its work, so the run still waits at the step. This is so in the browser too.
+
+**What the lock does not shut out.** It is between calls of `submit_step`. A browser and a job do not take it:
+
+- *A browser and an app.* The app looks at `state` once more just before it submits. What is left is the time of the step
+  itself: both may then be processed, but only the first moves the run on. The data of both is merged.
+- *Two tabs of a browser* have no `state`. A form for a step that the run has left is not taken, but two of the same step at
+  the same moment are both processed.
+- *A job* that drives a run has a lock of its own, which keeps out other drivers only.
+
+So a step that must not do something twice has to see to it itself, as those that charge money or publish do.
+
+**The last page.** In the browser a run stays on a page that only says what was done, until its button is pressed. For an app
+the runner closes such a run, because nobody is there to press it: the app gets the text of the page, `finished`, the tasks
+that may follow, and where the run stands that waited for this one.
 
 ### Step Navigation
 
@@ -532,7 +590,10 @@ of a change, a move Stripe reports, an expiry. The Minion task
 `continue_workflow_run` (`lib/Registry/Job/ContinueWorkflowRun.pm`) drives those.
 It takes `{ tenant => <schema slug>, run_id => <uuid> }`, connects to that
 tenant's schema, and processes the run's next step, then the next, from
-`latest_step_id`, until the run completes or a step needs a person. A step's
+`latest_step_id`, until the run completes or a step needs a person. With
+`client_id` among the arguments an app queued it, and a step that is closed to
+apps needs a person too. Such a job never keeps one from being queued for
+anybody else, and gives way to it while it waits. A step's
 result and the advance of `latest_step_id` are written in one statement, so a
 step whose result was persisted is never run again.
 
@@ -823,22 +884,24 @@ class Registry::DAO::WorkflowSteps::OfferPrice :isa(Registry::DAO::WorkflowStep)
 
 It is `'open'` or the reason why the step is closed:
 
-| Reason | The step | May a run be brought to it? |
-|---|---|---|
-| `money` | charges or refunds, or decides or asks for it | yes, and the person goes on in the browser |
-| `access` | gives somebody an account | yes, and the person goes on in the browser |
-| `agreement` | takes agreement to terms | yes, and the person goes on in the browser |
-| `people` | shows or takes details of children, families or account holders | no |
-| `not yet` | nobody has judged, or its part of the connector is not built | no |
+| Reason | The step |
+|---|---|
+| `money` | charges or refunds, or decides or asks for it |
+| `access` | gives somebody an account |
+| `agreement` | takes agreement to terms |
+| `people` | shows or takes details of children, families or account holders |
+| `not yet` | nobody has judged, or its part of the connector is not built |
 
-- **Where two reasons apply, the stricter one counts**: `people` before `money`, `access` and `agreement`, because no run may be brought there.
+- A run stops before a closed step in the same way for each reason: the app gets the reason and a link, and nothing of the page.
+- **Where two reasons apply**, state `people` before `money`, `access` and `agreement`, so that the app says that families are shown there.
 - Judge what the class does, and what the engine or a job runs after it. When in doubt, leave it closed.
 - A page that shows children, parents or payers is `people` until its templates hold them in `private_details` (below).
-- `user-creation/info` is open although the new person may be a parent or student: whoever asks gives the name and address themselves, the page shows nothing that is stored, and the step that makes the account is closed.
+- `user-creation/info` is open although the new person may be a parent or student: whoever asks gives the name and address themselves, the page shows only what this run was given, and the step that makes the account is closed.
 - What a class inherits does not count. One that extends an open class is closed until it states `CONNECTOR` itself, and an empty `CONNECTOR` is `not yet`.
 - A step of the plain base class cannot say what it is for. `%BASE_STEP` in `lib/Registry/MCP/Stops.pm` does, by workflow and step.
 - Only shipped workflows are open. One that a tenant or the platform's admin built is `not yet`, whatever its classes say, and nothing in a database row can open a step.
 - Add the step to the table in `t/security/connector-stops.t`. That test also searches open classes for words that reach money, accounts, roles, terms or people, and asks for a reason where it finds some. It cannot see what a called DAO does, so it does not replace reading the class.
+- A new workflow whose first step is open needs answers in `t/lib/Test/Registry/Walks.pm`. `t/e2e/connector-walks-every-workflow.t` carries out every task there through `/mcp`, and fails for one that has none. It also looks for fields without a label, radio buttons without a legend, and answers that are lost when nothing is submitted.
 
 ### What the Claude connector may not read on a page
 

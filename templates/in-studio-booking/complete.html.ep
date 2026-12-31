@@ -3,7 +3,7 @@
 % extends 'layouts/workflow';
 % title 'Your booking';
 % my $not_booked = stash('not_booked');
-%= include 'in-studio-booking/_errors'
+%= include 'errors/_of_step'
 
 % if ($not_booked && !@{ stash('errors') // [] }) {
 <section class="card">

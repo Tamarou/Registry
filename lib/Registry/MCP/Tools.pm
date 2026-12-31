@@ -7,6 +7,7 @@ use experimental qw( signatures );
 package Registry::MCP::Tools;
 
 use Mojo::JSON qw( true false );
+use Mojo::Promise ();
 use List::Util ();
 use Time::HiRes qw( time );
 use Time::Piece ();
@@ -22,10 +23,13 @@ my %READ_ONLY = ( readOnlyHint => true, destructiveHint => false, idempotentHint
 
 # Unless %def has scopes of its own, registry:read is enough for the tool.
 # $def{code}->( $args, { c, db, user, finances, tool } ) returns the structured result, or a refusal built with
-# $x->{tool}->text_result( $sentence, 1 ), which is passed on as it is and is not a metered use. One info line per call, never the
-# arguments or the token; a die is logged here, without its text, and replaced by a fixed one for the SDK to answer 'Internal error'.
+# $x->{tool}->text_result( $sentence, 1 ), which is passed on as it is and is not a metered use, or a promise of either. One
+# info line per call, never the arguments or the token; a die is logged here, without its text, and replaced by a fixed one
+# for the SDK to answer 'Internal error'. $def{changes} says that the tool may have changed something: then a use that cannot
+# be metered goes to the log, and the answer stands.
 sub tool ( $server, %def ) {
-    my $code = delete $def{code};
+    my $code    = delete $def{code};
+    my $changes = delete $def{changes};
     $server->tool(
         scopes      => ['registry:read'],
         annotations => {%READ_ONLY},
@@ -44,20 +48,36 @@ sub tool ( $server, %def ) {
             }
             my $call_id = _uuid4();
             $c->stash( 'mcp.call_id' => $call_id );
-            # The use is recorded after the tool answers, so a refusal or a failure is never one; a record that dies fails the call like any tool.
-            my $data = eval {
-                my $data = $code->( $args, { c => $c, db => $c->dao->db, user => $user, finances => $c->stash('mcp.finances'), tool => $tool } );
-                return $data if ref $data eq 'HASH' && $data->{isError};
+
+            # The use is recorded after the tool answers, so a refusal or a failure is never one.
+            my $record = sub () {
                 Registry::DAO::MeteringEvent->record( $c->dao->db, {
                     meter_key => 'connector_tool_calls', resource => 'claude connector', source_kind => 'mcp_tool_call',
                     source_id => $call_id, labels => { tool => $def{name} } } );
-                $data;
+                return;
             };
+            my $answer = sub ($data) {
+                return ( $log->('refused'), $data )[1] if ref $data eq 'HASH' && $data->{isError};
+                if   ($changes) { eval { $record->(); 1 } or $c->app->log->error("mcp $def{name}: this use could not be metered: $@") }
+                else            { $record->() }
+                my $result = $tool->structured_result($data);
+                $log->('ok');
+                return $result;
+            };
+
             # The error text can echo argument values, so it is not logged here nor passed on.
-            if ( my $e = $@ ) { $log->('error'); die "tool failed\n" }
-            return ( $log->('refused'), $data )[1] if ref $data eq 'HASH' && $data->{isError};
-            $log->('ok');
-            return $tool->structured_result($data);
+            my $fail = sub (@) { $log->('error'); die "tool failed\n" };
+            my $given;
+            eval {
+                $given = $code->( $args, { c => $c, db => $c->dao->db, user => $user, finances => $c->stash('mcp.finances'), tool => $tool } );
+                $given = $answer->($given) unless $given isa Mojo::Promise;
+                1;
+            } or $fail->();
+            return $given unless $given isa Mojo::Promise;
+
+            # The controller holds its transaction weakly, and an app that has left would take it away.
+            my $tx = $c->tx;
+            return $given->then($answer)->catch($fail)->finally( sub { undef $tx } );
         },
     );
 }

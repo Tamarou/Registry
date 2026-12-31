@@ -13,6 +13,18 @@ class Registry::DAO::WorkflowSteps::CreateUser :isa(Registry::DAO::WorkflowStep)
     use constant CONNECTOR => 'access';
     use experimental 'keyword_any';
 
+    # What is wrong with this name and address, each a text, or nothing. Sign-in is by a link sent to the
+    # address, so an account without one is an account nobody can use.
+    my sub wrong ( $name, $email ) {
+        return 'Give their name.' if !length $name;
+        return 'Give an email address they can sign in with.' if $email !~ /\A[^\s\@]+\@[^\s\@]+\.[^\s\@]+\z/;
+        return;
+    }
+    my sub given ($data) { return map { ref $_ ? '' : trim( $_ // '' ) } $data->@{qw( name email )} }
+
+    # The page that asks for them is a plain step.
+    method refuse_answers ( $slug, $data ) { return $slug eq 'info' ? wrong( given($data) ) : () }
+
     method process ( $db, $form_data, $run = undef ) {
         $run //= do { my ($w) = $self->workflow($db); $w->latest_run($db) };
 
@@ -20,15 +32,13 @@ class Registry::DAO::WorkflowSteps::CreateUser :isa(Registry::DAO::WorkflowStep)
         # account type is the one the earlier page asked for.
         my $data = { $run->data->%* };
         !ref $form_data->{$_} && length( $form_data->{$_} // '' ) and $data->{$_} = $form_data->{$_} for qw( name email );
-        my ( $name, $email ) = map { ref $_ ? '' : trim( $_ // '' ) } $data->@{qw( name email )};
+        my ( $name, $email ) = given($data);
 
-        # Sign-in is by a link sent to this address, so an account without one is
-        # an account nobody can use.
-        my $why = !length $name                              ? 'Give their name.'
-            : $email !~ /\A[^\s\@]+\@[^\s\@]+\.[^\s\@]+\z/ ? 'Give an email address they can sign in with.'
-            : Registry::DAO::User->email_taken( $db, $email, schema => $data->{__tenant_slug} ) ? "Someone here already has the address $email."
-            :                                                  undef;
-        return { stay => 1, errors => [$why] } if $why;
+        my ($why) = wrong( $name, $email );
+        $why //= "Someone here already has the address $email." if Registry::DAO::User->email_taken( $db, $email, schema => $data->{__tenant_slug} );
+        # What the review page shows again. An invitation that was unticked stays so.
+        my %typed = ( typed => { $form_data->%{qw( name email )}, send_invitation => $form_data->{send_invitation} ? 1 : 0 } );
+        return { stay => 1, errors => [$why], %typed } if $why;
 
         my %user_data = (
             __tenant_slug  => $data->{__tenant_slug},
@@ -63,6 +73,7 @@ class Registry::DAO::WorkflowSteps::CreateUser :isa(Registry::DAO::WorkflowStep)
                 return {
                     next_step => $self->id,
                     errors    => ['Only an administrator can create an administrator account.'],
+                    %typed,
                 };
             }
 

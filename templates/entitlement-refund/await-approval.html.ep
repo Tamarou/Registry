@@ -2,7 +2,7 @@
 %# ABOUTME: Nothing is refunded and nothing is cancelled until then; the note, once decided, is the admin's own words and is escaped.
 % extends 'layouts/workflow';
 % title 'Waiting for approval';
-%= include 'entitlement-refund/_errors'
+%= include 'errors/_of_step'
 
 <section class="card">
   <h2>Waiting for the tenant</h2>

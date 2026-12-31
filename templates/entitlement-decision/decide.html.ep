@@ -6,7 +6,7 @@
 % my $policy  = stash('policy') // {};
 % my $outcome = $request ? ( $request->{outcome} // {} ) : {};
 % my $dollars = sub { sprintf q{$%.2f}, ( $_[0] // 0 ) / 100 };
-%= include 'entitlement-decision/_errors'
+%= include 'errors/_of_step'
 
 % if (stash('change')) {
 %= include 'entitlement-decision/_change'

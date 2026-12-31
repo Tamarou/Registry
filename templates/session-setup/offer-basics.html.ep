@@ -25,7 +25,7 @@
     % for my $session (@$sessions) {
     <div>
       <input type="checkbox" id="session-<%= $session->id %>" name="resource_ids" value="<%= $session->id %>"<%= $chosen->{ $session->id } ? ' checked' : '' %>>
-      <label for="session-<%= $session->id %>"><%= $session->name %> (<%= $session->capacity %> places)</label>
+      <label for="session-<%= $session->id %>"><%= stash('name_of')->{ $session->id } %> (<%= $session->capacity %> places)</label>
     </div>
     % }
   </fieldset>

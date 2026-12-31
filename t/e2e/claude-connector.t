@@ -87,7 +87,7 @@ subtest 'authorization-server metadata offers S256, registration and revocation'
     ( $registration, $authorization_endpoint, $token_endpoint, $revocation_endpoint ) =
       @$doc{qw( registration_endpoint authorization_endpoint token_endpoint revocation_endpoint )};
     @scopes = $doc->{scopes_supported}->@*;
-    is_deeply \@scopes, [qw( registry:pages registry:read )], 'and the scopes there are';
+    is_deeply \@scopes, [qw( registry:pages registry:read registry:write )], 'and the scopes there are';
     ok $_, 'has one' for $registration, $authorization_endpoint, $token_endpoint, $revocation_endpoint;
 };
 
@@ -140,13 +140,14 @@ subtest "consent shows Registry's tenant and her name" => sub {
     $laptop->text_like( '[data-test=consent-tenant]' => qr/Connector sacp/ )
       ->text_like( '[data-test=consent-client]' => qr/Claude \(unverified/ )
       ->text_like( '.card li:last-child' => qr/\ARead the pages you can open here/ )
-      ->content_like( qr/\Q@{[ $jordan->name ]}\E/ )->content_like( qr/\Q@{[ $jordan->email ]}\E/ );
+      ->content_like( qr/\Q@{[ $jordan->name ]}\E/ )->content_like( qr/\Q@{[ $jordan->email ]}\E/ )
+      ->element_count_is( 'input[type=radio][name=access]' => 2 )->element_exists_not( 'input[type=radio][checked]', 'and asks her whether it may make changes' );
 };
 
 subtest 'she approves and the redirect carries a code and the state' => sub {
     my %fields = map { $_->attr('name') => $_->attr('value') } $laptop->tx->res->dom->find('form[action="/oauth/authorize"] input[type=hidden]')->each;
     is $fields{state}, $state, 'the form carries the state';
-    $laptop->post_ok( '/oauth/authorize' => { Host => 'sacp.localhost' } => form => { %fields, decision => 'approve' } )->status_is(302);
+    $laptop->post_ok( '/oauth/authorize' => { Host => 'sacp.localhost' } => form => { %fields, access => 'read', decision => 'approve' } )->status_is(302);
     my $to = Mojo::URL->new( $laptop->tx->res->headers->location );
     like $to->to_string, qr{^\Q$callback\E\?}, 'to claude.ai\'s callback';
     is $to->query->param('state'), $state, 'with the state';
@@ -158,7 +159,7 @@ subtest 'the code and the PKCE verifier buy a token pair' => sub {
     my ( $path, $h ) = at($token_endpoint);
     $claude->post_ok( $path => $h => form => { grant_type => 'authorization_code', code => $code, redirect_uri => $callback,
         client_id => $client_id, code_verifier => $verifier, resource => $mcp_url } )
-      ->status_is(200)->json_is( '/token_type' => 'Bearer' );
+      ->status_is(200)->json_is( '/token_type' => 'Bearer' )->json_is( '/scope' => 'registry:pages registry:read', 'for reading, as she chose' );
     ( $access, $refresh ) = map { $claude->tx->res->json("/$_") } qw( access_token refresh_token );
     ok $access && $refresh, 'an access and a refresh token';
 };
@@ -191,8 +192,8 @@ subtest 'initialize, tools/list and tools/call as a 2025-11-25 client' => sub {
     $claude->post_ok( $mcp_path => \%next => json => { jsonrpc => '2.0', id => 2, method => 'tools/list' } )->status_is(200);
     my @names = sort map { $_->{name} } $claude->tx->res->json('/result/tools')->@*;
     is_deeply \@names, [ sort qw( tenant_overview revenue_summary outstanding_instalments booked_revenue capacity_and_pricing
-        list_programs get_program enrollment_trends waitlists upcoming_events list_workflows read_page ) ],
-        'for Jordan, who may see the money, the ten tools of figures and the two that read pages';
+        list_programs get_program enrollment_trends waitlists upcoming_events list_workflows read_page run_status ) ],
+        'for Jordan, who may see the money, the ten tools of figures and the three that read pages and runs';
 
     $claude->post_ok( $mcp_path => \%next => json => { jsonrpc => '2.0', id => 3, method => 'tools/call', params => { name => 'tenant_overview', arguments => {} } } )
       ->status_is(200);
@@ -240,7 +241,7 @@ subtest 'refresh rotates, the old access token stops working and the new one wor
     isnt $new_refresh, $refresh, 'the refresh token rotated';
     $claude->post_ok( $mcp_path => { %$mcp, Authorization => "Bearer $access", 'MCP-Protocol-Version' => '2025-11-25' } => json => { jsonrpc => '2.0', id => 4, method => 'tools/list' } )->status_is(401);
     $claude->post_ok( $mcp_path => { %$mcp, Authorization => "Bearer $new_access", 'MCP-Protocol-Version' => '2025-11-25' } => json => { jsonrpc => '2.0', id => 5, method => 'tools/list' } )->status_is(200);
-    is scalar $claude->tx->res->json('/result/tools')->@*, 12, 'and offers what it did';
+    is scalar $claude->tx->res->json('/result/tools')->@*, 13, 'and offers what it did';
 };
 
 subtest 'revoke ends the connection: /mcp answers 401 and /admin/connections lists nothing' => sub {

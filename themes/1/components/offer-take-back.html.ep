@@ -26,9 +26,8 @@
   % }
   % if ($does) {
   <form method="POST" action="<%= $action %>">
-    <input type="hidden" name="action" value="<%= $does %>">
     <div class="form-actions">
-      <button type="submit" class="btn btn-danger"><%= $does eq 'remove' ? 'Remove this offer' : 'Take it off sale' %></button>
+      <button type="submit" name="action" value="<%= $does %>" class="btn btn-danger"><%= $does eq 'remove' ? 'Remove this offer' : 'Take it off sale' %></button>
     </div>
   </form>
   % }

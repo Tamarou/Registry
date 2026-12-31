@@ -4,7 +4,7 @@
 % title 'Your account';
 % stash description => 'Sign in or create an account to hold your seats.';
 % my $data = $run ? $run->data // {} : {};
-%= include 'in-studio-booking/_errors'
+%= include 'errors/_of_step'
 
 % if ($data->{user_id}) {
 <p>Signed in as <%= $data->{user_name} // '' %>.</p>

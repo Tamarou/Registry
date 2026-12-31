@@ -209,12 +209,13 @@ subtest 'a form is the one that submits the step' => sub {
 };
 
 subtest 'each kind of field' => sub {
-    for my $type (qw( text number date time email )) {
-        is_deeply field_of(qq{<label for="x">What</label><input id="x" type="$type" name="n" value="5" min="1" max="9" required aria-describedby="h none"><p id="h">Some help</p>}),
-            { name => 'n', label => 'What', type => $type, required => 1, value => '5', min => '1', max => '9', help => 'Some help' }, $type;
+    my %value = ( text => 'x', number => '5', date => '2027-06-07', time => '09:30', email => 'a@example.test' );
+    for my $type ( sort keys %value ) {
+        is_deeply field_of(qq{<label for="x">What</label><input id="x" type="$type" name="n" value="$value{$type}" min="1" max="9" required aria-describedby="h none"><p id="h">Some help</p>}),
+            { name => 'n', label => 'What', type => $type, required => 1, value => $value{$type}, min => '1', max => '9', help => 'Some help' }, $type;
     }
     is field_of(qq{<input type="$_->[0]" name="n">})->{type}, $_->[1], "$_->[0] is $_->[1]"
-        for [ range => 'number' ], [ tel => 'text' ], [ url => 'text' ], [ 'datetime-local' => 'text' ], [ NUMBER => 'number' ], [ odd => 'text' ];
+        for [ range => 'number' ], [ tel => 'text' ], [ url => 'text' ], [ 'datetime-local' => 'datetime' ], [ NUMBER => 'number' ], [ odd => 'text' ];
     is_deeply field_of(qq{<textarea name="n" aria-label="Notes">\nOne\n  two</textarea>}),
         { name => 'n', label => 'Notes', type => 'text', required => 0, value => "One\n  two" }, 'a textarea, named by aria-label';
     is field_of('<h2 id="a">First</h2><b id="b">name</b><input name="n" aria-labelledby="a b">')->{label}, 'First name', 'aria-labelledby';
@@ -234,6 +235,11 @@ subtest 'each kind of field' => sub {
     is_deeply field_of('<label>Days <select name="n" multiple><option selected>1<option>2<option selected>3</select></label>'), {
         name => 'n', label => 'Days', type => 'choices', required => 0, value => [ 1, 3 ], choices => [ map { { value => $_, label => $_ } } 1 .. 3 ],
     }, 'one that takes several';
+
+    for my $html ( '<strong>Clay</strong><br><small>For an hour</small>', '<span class="choice-body"><strong>Clay</strong> <span class="item-meta">For an hour</span> <span class="item-meta"> </span></span>' ) {
+        is field_of( qq{<fieldset><legend>Which?</legend><label><input type="radio" name="n" value="a"> $html</label><label><input type="radio" name="n" value="b"> <small>Other</small></label></fieldset>} )->{choices}[$_]{label},
+            ( 'Clay - For an hour', 'Other' )[$_], 'a name and what it says of itself stay apart' for 0, 1;
+    }
 
     my $radios = '<label><input type="radio" name="n" value="a"> First</label><input type="radio" id="b" name="n" value="b" checked required><label for="b">Second</label>';
     my %radios = ( name => 'n', type => 'choice', required => 1, value => 'b', choices => [ { value => 'a', label => 'First' }, { value => 'b', label => 'Second' } ] );
@@ -259,6 +265,11 @@ subtest 'each kind of field' => sub {
         [ { %buttons, required => 1 } ], 'named buttons are a choice, and none is pressed yet';
     is_deeply fields_of("<h2>Go on</h2>$buttons<button>Save</button>"), [ { %buttons, required => 0 } ], 'which is not needed where another button has no name';
 
+    my $choices = fields_of('<input name="a" required><button name="action" value="add">Add</button><button name="action" value="continue" formnovalidate>Continue</button>')->[1]{choices};
+    is_deeply $choices, [ { value => 'add', label => 'Add' }, { value => 'continue', label => 'Continue', skips_required => 1 } ], 'a button that sends the form as it is says so';
+
+    is_deeply [ @{ form_of("$buttons<button name=\"b\"></button><textarea name=\"t\"></textarea>") }{qw( buttons multiline )} ], [ [qw( action b )], ['t'] ],
+        'the form has the names of its buttons, and of what takes several lines';
     is fields_of('<h2>Schedule</h2><button name="confirm" value="1">Create program</button>')->[0]{label}, 'Create program', 'one named button alone is called by its own words';
 
     is_deeply [ map { $_->{label} } @{ fields_of( '<fieldset><legend>Which?</legend>' . join '', map { qq{<input type="radio" name="$_" value="1">} } qw( a b ) ) } ],
@@ -268,6 +279,8 @@ subtest 'each kind of field' => sub {
     is field_of('<label for="other">Of another <input name="n"></label>')->{label}, undef, 'a label that names another control is not that of the one in it';
     is_deeply [ map { $_->{label} } @{ fields_of( join '', map { qq{<fieldset><legend>$_</legend><label>Seats <input name="$_"></label><label>Notes $_ <input name="n$_"></label></fieldset>} } qw( Hall Annex ) ) } ],
         [ 'Hall: Seats', 'Notes Hall', 'Annex: Seats', 'Notes Annex' ], 'fields with the same label take their legend too';
+    is_deeply [ map { $_->{label} } @{ fields_of( join '', map { qq{<fieldset><legend>$_</legend><fieldset><legend>Schedule</legend><input type="radio" name="$_" value="1"></fieldset></fieldset>} } qw( Hall Annex ) ) } ],
+        [ 'Hall: Schedule', 'Annex: Schedule' ], 'and radio buttons, whose own legend is their label, that of the group around';
 };
 
 subtest 'a value is what a browser would send' => sub {
@@ -286,6 +299,21 @@ subtest 'a value is what a browser would send' => sub {
     is field_of('<input name="n" value="  a&amp;b &lt;i&gt;  # ">')->{value}, '  a&b <i>  # ', 'a value is not cleaned';
 
     is field_of(qq{<input name="n" value="a\r\nb\nc">})->{value}, 'abc', 'an input drops line breaks';
+
+    # As Chromium sends each: a value that an input of its type would not write is emptied, or written as it would.
+    for (
+        [ number => map { [ $_, $_ ] } qw( 5 .5 -.5 -0 1e3 1E+3 15.00 ) ], [ number => map { [ $_, '' ] } ' 5 ', '+5', '5.', '1e400', 'abc', '0x5', '-', '1,5', '٣' ],
+        [ date => map { [ $_, $_ ] } qw( 2027-06-07 2028-02-29 0001-01-01 12027-01-01 ) ],
+        [ date => map { [ $_, '' ] } '2027-6-7', '2027-02-29', '1900-02-29', '0000-01-01', '2027-06-07 00:00', '2027-13-01', '2027-04-31' ],
+        [ time => map { [ $_, $_ ] } qw( 09:30 09:30:15 09:30:15.123 09:30:00 ) ], [ time => map { [ $_, '' ] } qw( 9:30 24:00 09:30:15.1234 23:59:60 ) ],
+        [ 'datetime-local' => [ '2027-06-07T09:30', '2027-06-07T09:30' ], [ '2027-06-07 09:30:00', '2027-06-07T09:30' ], [ '2027-06-07T09:30:15', '2027-06-07T09:30:15' ],
+            [ '2027-06-07T09:30:15.120', '2027-06-07T09:30:15.12' ], map { [ $_, '' ] } '2027-06-07T09:30Z', '2027-02-30T09:30', '2027-06-07', 'x' ],
+        [ email => [ ' a@b.test ', 'a@b.test' ], [ 'x', 'x' ] ], [ tel => [ ' 5 ', ' 5 ' ] ],
+    ) {
+        my ( $type, @values ) = @$_;
+        is field_of(qq{<input type="$type" name="n" value="$_->[0]">})->{value}, $_->[1], "$type: '$_->[0]'" for @values;
+    }
+
     is_deeply [ map { $_->{name} } @{ fields_of( <<~'HTML' ) } ], [qw( one five six )], 'what a disabled fieldset holds is not sent, but for its first legend';
         <fieldset disabled><legend><input name="one"></legend><legend><input name="two"></legend><input name="three"></fieldset><fieldset disabled><div><legend><input name="four"></legend></div></fieldset>
         <div role="group" disabled><input name="five"></div><input name="six">
@@ -323,6 +351,9 @@ subtest 'several forms get names that tell them apart' => sub {
         [ 'Main Hall: Edit', 'Annex: Edit', 'Annex: Edit (2)', 'Annex: Edit (3)', 'Room 1: Edit', 'Room 1: Remove', 'Yoga: Edit', "$PRIVATE: Edit", 'Open', 'Create' ],
         'the first line of the item, row or article, and the button';
     is_deeply form_of('<button>Save</button>'), { fields => [], hidden => [] }, 'one alone has no name';
+    is page( form('Save <b>it</b>') )->{button}, 'Save it', 'but the page says what its button is called';
+    ok !exists page( form('One') . form('Two') )->{button}, 'which of several the names say';
+    ok !exists page(qq{<form method="POST" action="$ACTION">$_</form>})->{button}, "and nothing for $_" for '<button name="a" value="1">Save</button>', '<input name="a">';
     is_deeply [ map { $_->{option} } @{ page( "<ul><li>A" . form('Edit') . '</li><li>A' . form('Edit (2)') . '</li><li>A' . form('Edit') . '</li></ul>' )->{forms} } ],
         [ 'A: Edit', 'A: Edit (2)', 'A: Edit (3)' ], 'no two are the same, whatever they are called';
     is_deeply page( form('One') . qq{<form method="POST" action="$ACTION"><input type="file" name="f"><button>Two</button></form>} )->{forms}[1],

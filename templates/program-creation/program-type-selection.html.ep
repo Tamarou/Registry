@@ -1,11 +1,16 @@
 % layout 'workflow';
 % title 'Select Program Type';
 
+%= include 'errors/_of_step'
+
 <h2>Create New Program</h2>
 <p>Choose the type of program you want to create.</p>
 
 <form method="POST" action="<%= $action %>">
     % my $program_types = stash('program_types') || [];
+    % if (@$program_types) {
+    <fieldset>
+    <legend>Program type</legend>
     % for my $type (@$program_types) {
         <label>
             <input type="radio" name="program_type_slug" value="<%= $type->slug %>" required>
@@ -13,10 +18,10 @@
             % if ($type->config->{description}) {
                 <br><small><%= $type->config->{description} %></small>
             % }
-        </label><br>
+        </label>
     % }
-
-    % unless (@$program_types) {
+    </fieldset>
+    % } else {
         <p><em>No program types configured. Contact an administrator.</em></p>
     % }
 

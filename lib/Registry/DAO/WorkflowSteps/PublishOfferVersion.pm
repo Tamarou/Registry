@@ -238,7 +238,8 @@ class Registry::DAO::WorkflowSteps::PublishOfferVersion :isa(Registry::DAO::Work
             early_bird_local => $before
                 ? Registry::DAO::WorkflowSteps::OfferConditions->local_of( $db, $before->{at}, $data->{session_program}{location_id} )
                 : undef,
-            sessions      => [ map { Registry::DAO::Resource->find( $db, { id => $_ } ) // () } ( $basic->{resource_ids} // [] )->@* ],
+            early_bird_is_past => $before && $db->query( 'SELECT ?::timestamptz <= now()', $before->{at} )->array->[0],
+            sessions      => [ map { my $session = Registry::DAO::Resource->find( $db, { id => $_ } ); $session ? $session->name_with_days($db) : () } ( $basic->{resource_ids} // [] )->@* ],
             resource      => $id ? Registry::DAO::Resource->find( $db, { id => $id } ) : undef,
             class         => $class_id ? Registry::DAO::Project->find( $db, { id => $class_id } ) : undef,
             price_display => format_price( $price->{price_cents}, $price->{currency} ),

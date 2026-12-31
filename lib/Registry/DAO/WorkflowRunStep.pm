@@ -65,6 +65,19 @@ class Registry::DAO::WorkflowRunStep :isa(Registry::DAO::Object) {
             SQL
     }
 
+    # The apps that did something for the person $person_id, { client_id, client_name } each, the last to do so first,
+    # whether they are still connected or not.
+    sub clients_of ( $class, $db, $person_id ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( <<~'SQL', $person_id )->hashes->to_array;
+            SELECT c.id AS client_id, c.client_name
+              FROM workflow_run_steps d JOIN oauth_clients c ON c.id = d.client_id
+             WHERE d.person_id = ?
+             GROUP BY c.id
+             ORDER BY max(d.processed_at) DESC, c.id
+            SQL
+    }
+
     # What was recorded stays as it is.
     method update (@) { croak 'a processed step is never changed' }
 }

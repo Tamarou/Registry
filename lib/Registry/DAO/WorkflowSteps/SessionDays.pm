@@ -117,7 +117,9 @@ class Registry::DAO::WorkflowSteps::SessionDays :isa(Registry::DAO::WorkflowStep
         $run->update_data( $db, { sessions => [ @$made, $session->id ] } );
         $tx->commit if $tx;
 
-        return { stay => 1, template_data => { shifted => $shifted } };
+        return { stay => 1, template_data => { shifted => $shifted }, registry_says => [ map {
+            "The session is added. $_->{asked} does not exist at its location, because the clocks go forward then, so it starts at $_->{local_start} that day."
+        } @$shifted ] };
     }
 
     method prepare_template_data ( $db, $run, $params = {} ) {
@@ -128,7 +130,8 @@ class Registry::DAO::WorkflowSteps::SessionDays :isa(Registry::DAO::WorkflowStep
             my $days = $db->query( q{
                 SELECT } . Registry::DAO::Resource->title_sql . q{ AS title,
                        to_char(min(e.time AT TIME ZONE l.time_zone), 'YYYY-MM-DD') AS first_day,
-                       to_char(max(e.time AT TIME ZONE l.time_zone), 'YYYY-MM-DD') AS last_day, count(*) AS days
+                       to_char(max(e.time AT TIME ZONE l.time_zone), 'YYYY-MM-DD') AS last_day, count(*) AS days,
+                       bool_or( (e.time AT TIME ZONE l.time_zone)::date < (now() AT TIME ZONE l.time_zone)::date ) AS is_past
                   FROM events e JOIN locations l ON l.id = e.location_id
                   JOIN resources r ON r.id = e.session_resource_id
                  WHERE e.session_resource_id = ? GROUP BY r.id

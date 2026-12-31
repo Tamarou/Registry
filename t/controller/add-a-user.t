@@ -89,8 +89,7 @@ subtest 'a person added without one can still sign in' => sub {
 
 subtest 'an address someone here has is refused, and can be changed' => sub {
     my $url = review( name => 'Tess Two', email => 'TESS@add.test', user_type => 'staff' );
-    $t->post_ok( $url => $HOST => form => { name => 'Tess Two', email => 'TESS@add.test' } )->status_is(302);
-    $t->get_ok( $url => $HOST )->text_like( 'main .alert-error[role=alert] li', qr/already has the address/, 'says why' );
+    $t->post_ok( $url => $HOST => form => { name => 'Tess Two', email => 'TESS@add.test' } )->status_is(200)->text_like( 'main .alert-error[role=alert] li', qr/already has the address/, 'says why' );
     $t->post_ok( $url => $HOST => form => { name => 'Tess Two', email => 'tess2@add.test' } )->status_is(302);
     ok person('tess2@add.test'), 'another address, given on the same page, is accepted';
 };

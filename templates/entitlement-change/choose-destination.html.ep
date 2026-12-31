@@ -4,7 +4,7 @@
 % title 'Choose a new place';
 % stash description => 'Choose where to move this booking.';
 % my $targets = stash('change_targets') // [];
-%= include 'entitlement-change/_errors'
+%= include 'errors/_of_step'
 % if (!@{ stash('errors') // [] } and my $why = stash('change_again')) {
 <div class="alert alert-error" role="alert"><p><%= $why %></p></div>
 % }

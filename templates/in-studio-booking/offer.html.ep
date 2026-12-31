@@ -5,7 +5,7 @@
 % stash description => 'Choose how you would like to book, and how many.';
 % my $offers = stash('offers') // [];
 % my $occurrence = stash('occurrence');
-%= include 'in-studio-booking/_errors'
+%= include 'errors/_of_step'
 
 % if ($occurrence) {
 <p><%= $occurrence->{class} %>, <%= $occurrence->{start}{start} %> (<%= $occurrence->{start}{time_zone} %>), <%= $occurrence->{free} %> seats free</p>

@@ -39,6 +39,17 @@ class Registry::Controller::Connector :isa(Registry::Controller) {
         } );
     }
 
+    # The HTML of the page of $step in $run, as the person of this request would see it with these errors, a list of texts.
+    # It is undef when the step is closed to the connector or has nothing to show. Whose run it is and whether they may go
+    # on with it, the caller has asked.
+    method step_html ( $run, $step, $errors = [] ) {
+        my $workflow = $run->workflow( $self->dao->db );
+        return $self->written( $workflow->slug, {}, sub {
+            return undef if Registry::MCP::Stops->reason( $self->dao->db, $workflow, $step, $run );
+            return Registry::WorkflowScreen::of_step( $self, $self->runner, $run, $step, errors => $errors );
+        } );
+    }
+
     # The HTML of a page of the workflow $slug, written for the connector. $code gives the arguments for render, as
     # Registry::WorkflowScreen does. Without any, or with a Registry::Refusal, given or thrown, the answer is undef.
     #

@@ -47,9 +47,9 @@ method prepare_template_data ($db, $run, $params = {}) {
 
     # Formatted display values
     my $age_range = '';
-    if ($requirements->{min_age} || $requirements->{max_age}) {
-        my $min = $requirements->{min_age} || 'Any';
-        my $max = $requirements->{max_age} || 'Any';
+    if (defined $requirements->{min_age} || defined $requirements->{max_age}) {
+        my $min = $requirements->{min_age} // 'Any';
+        my $max = $requirements->{max_age} // 'Any';
         $age_range = "$min - $max years";
     }
 

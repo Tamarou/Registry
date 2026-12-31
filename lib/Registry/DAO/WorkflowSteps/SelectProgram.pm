@@ -45,10 +45,12 @@ method process ($db, $form_data, $run = undef) {
         return { next_step => 'choose-locations' };
     }
     
-    # Show selection form
+    # A form with nothing chosen sends nothing, as a run's start does.
+    my $data = $self->prepare_data($db);
     return {
         next_step => $self->id,
-        data => $self->prepare_data($db)
+        errors => [ $data->{projects}->@* ? 'Choose a program' : 'There is no program yet. Create one first.' ],
+        data => $data
     };
 }
 

@@ -1,0 +1,11 @@
+%# ABOUTME: Partial: what a step had against the answers that were sent to it, as a list at the top of its page.
+%# ABOUTME: An error is a text, or a hash with "field" and "message", which error_of shows beside that field too.
+% if (my @errors = @{ stash('errors') // [] }) {
+<div class="alert alert-error" role="alert">
+  <ul>
+  % for my $error (@errors) {
+    <li><%= ref $error ? $error->{message} : $error %></li>
+  % }
+  </ul>
+</div>
+% }

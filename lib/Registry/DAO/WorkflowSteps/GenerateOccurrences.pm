@@ -80,6 +80,7 @@ class Registry::DAO::WorkflowSteps::GenerateOccurrences :isa(Registry::DAO::Work
 
         my %on = map { $WEEKDAY{$_} => 1 } @days;
         my %report = ( created => 0, skipped => 0, shifted => [] );
+        my $today  = $db->query( q{SELECT to_char(now() AT TIME ZONE ?, 'YYYY-MM-DD')}, $location->time_zone )->array->[0];
 
         my $tx = $db->dbh->{AutoCommit} ? $db->begin : undef;
         # Locked, so the seats every occurrence gets are the class's as of
@@ -107,6 +108,9 @@ class Registry::DAO::WorkflowSteps::GenerateOccurrences :isa(Registry::DAO::Work
             if ($event_id) {
                 Registry::DAO::Resource->for_occurrence( $db, $event_id->[0] );
                 $report{created}++;
+                $report{first_day} //= $day->ymd;
+                $report{last_day} = $day->ymd;
+                $report{is_past}  = 1 if $day->ymd lt $today;
             }
             else {
                 $report{skipped}++;

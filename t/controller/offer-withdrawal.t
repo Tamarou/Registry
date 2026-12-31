@@ -68,10 +68,10 @@ my sub follow ( $t, $host, $what ) {
     return $t->get_ok( $t->tx->res->headers->location => { Host => $host } )->status_is(200);
 }
 
-# Sends the page's form with its own hidden fields and %more. The answer may be a page or a redirect.
+# Sends the page's form with its own hidden fields, that of its button, and %more. The answer may be a page or a redirect.
 my sub press ( $t, $host, %more ) {
     my $form = main_of($t)->at('form');
-    my %sent = map { $_->{name} => $_->{value} } $form->find('input[type=hidden]')->each;
+    my %sent = map { $_->{name} => $_->{value} } $form->find('input[type=hidden], button[name]')->each;
     return $t->post_ok( $form->{action} => { Host => $host } => form => { %sent, %more } );
 }
 

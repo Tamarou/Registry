@@ -4,7 +4,7 @@
 % title 'Hold your seats';
 % stash description => 'Once you continue, your seats are held for a few minutes while you pay.';
 % my $quote = stash('quote');
-%= include 'in-studio-booking/_errors'
+%= include 'errors/_of_step'
 
 % if ($quote) {
 <section class="card">

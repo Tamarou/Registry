@@ -1,4 +1,4 @@
-%# ABOUTME: Admin screen listing the apps the signed-in person has connected, with a Disconnect button for each.
+%# ABOUTME: Admin screen listing the apps the signed-in person has connected, with a Disconnect button for each, and the last steps that each did as them.
 %# ABOUTME: Client names are self-declared at registration, so they are escaped and marked unverified.
 % layout 'app';
 % title 'Connected apps';
@@ -10,7 +10,7 @@
         <div class="admin-header-content">
             <div class="admin-title-section">
                 <h1>Connected apps</h1>
-                <p class="form-help">Apps you have allowed to read this organization's data on your behalf</p>
+                <p class="form-help">Apps you have allowed to use this organization's data on your behalf</p>
             </div>
         </div>
     </div>
@@ -45,7 +45,10 @@
                         <td>
                             % my $has_pages = Registry::MCP::Scopes->has_pages($g->{scopes});
                             <%= $has_pages ? 'Figures and pages' : 'Figures only' %>
-                            <div class="item-meta">Read-only</div>
+                            <div class="item-meta"><%= Registry::MCP::Scopes->has_write($g->{scopes}) ? 'Can make changes' : 'Read-only' %></div>
+                            % if ($g->{writes_again}) {
+                            <div class="item-meta">It can make changes again if you become an admin.</div>
+                            % }
                             % if (!$has_pages) {
                             <div class="item-meta">Connect again to let this app read your pages.</div>
                             % }
@@ -59,5 +62,23 @@
                 % }
             </tbody>
         </table>
+    % }
+
+    % my %ended = ( moved => 'Moved on', stayed => 'Stayed', refused => 'Refused', failed => 'Failed' );
+    % for my $g (grep { @{ $_->{steps} } } @grants, @{ stash('gone') || [] }) {
+    %= tag section => (class => 'card', $g->{grant_id} ? ('data-grant' => $g->{grant_id}) : ('data-client' => $g->{client_id})) => begin
+        <h2>What <%= $g->{client_name} %> did as you</h2>
+        <p class="form-help"><%= $g->{grant_id} ? 'Connected ' . substr($g->{connected_at} // '', 0, 10) : 'Disconnected' %>. Its latest steps, the newest first, 50 at most.</p>
+        <table class="admin-table">
+            <thead>
+                <tr><th>When</th><th>Task</th><th>Step</th><th>What came of it</th></tr>
+            </thead>
+            <tbody>
+                % for my $step (@{ $g->{steps} }) {
+                <tr><td><%= substr($step->{processed_at}, 0, 16) %> UTC</td><td><%= $step->{workflow} %></td><td><%= $step->{label} %></td><td><%= $ended{ $step->{outcome} } %></td></tr>
+                % }
+            </tbody>
+        </table>
+    % end
     % }
 </div>

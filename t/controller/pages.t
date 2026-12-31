@@ -1032,7 +1032,7 @@ subtest 'what a step may return' => sub {
     my $page   = "# Page\n\n``` form made \"Send\"\n" . join( '', map {"text-input $_ \"\u$_\"\n"} @fields ) . "```\n";
     my $form   = { text => $page, contract => 'forms => { made => { fields => { ' . join( ', ', map {"$_ => {}"} @fields ) . ' } } }' };
     my %case   = (
-        'errors-alone' => [ 'WorkflowSteps::CurriculumDetails', { name => 'Clay' }, { description => 'Wheel' }, {}, 'Program description is required' ],
+        'errors-alone' => [ 'WorkflowSteps::CurriculumDetails', { name => 'Clay' }, { description => 'Wheel' }, { description => 'Program description is required' }, 'Program description is required' ],
         'field-errors' => [ 'WorkflowSteps::LocationDetails', { name => 'Of a step', capacity => 'x' }, undef,
             { capacity => $CAPACITY, time_zone => 'Choose the time zone this location is in' }, $CAPACITY, 'Choose the time zone this location is in' ],
         'the-base'     => [ 'WorkflowStep', { name => 'Clay' }, { agree => 1 }, { agree => 'Field is required' }, 'Field is required' ],
@@ -1099,12 +1099,12 @@ subtest 'a visitor cannot speak for a step' => sub {
 
 subtest 'an unconverted page still redirects' => sub {
     sign_in('platform');
-    my $address = open_type( Registry::DAO::ProgramType->create( $db, { name => 'Stored Type', config => {} } ) );
-    is $app->build_controller->page_for('program-type-management/type-details'), undef, 'the page is not converted';
+    is $app->build_controller->page_for('session-setup/program'), undef, 'the page is not converted, and its step keeps nothing that was typed';
     $t->ua->max_redirects(0);
-    $t->post_ok( $address => form => { name => 'Typed', default_capacity => '1e2' } )->status_is(302)->header_is( Location => $address, 'back to the step' );
-    $t->get_ok($address)->status_is(200)->content_like( qr/\Q$EP_REFUSAL\E/, 'which shows the error' )->content_unlike( qr/Typed/, 'and nothing that was typed' )
-        ->element_exists( 'input[name=name][value="Stored Type"]', 'but what is stored' );
+    $t->post_ok( '/session-setup' => form => {} )->status_is(302);
+    my $address = $t->tx->res->headers->location;
+    $t->post_ok( $address => form => { program_name => 'Typed' } )->status_is(302)->header_is( Location => $address, 'back to the step' );
+    $t->get_ok($address)->status_is(200)->content_like( qr/Choose one of your programs, or create one/, 'which shows the error' )->content_unlike( qr/Typed/, 'and nothing that was typed' );
 
     # What Stripe sends someone back with is a GET, and the page of its step is converted.
     make_workflow( 'returned', {}, { two => 'WorkflowSteps::OneTimePayment' } );

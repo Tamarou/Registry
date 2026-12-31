@@ -49,7 +49,10 @@ class Registry::DAO::WorkflowSteps::OfferConditions :isa(Registry::DAO::Workflow
 
     method process ( $db, $form_data, $run = undef ) {
         my %f = map { $_ => ( ref $form_data->{$_} ? '' : $form_data->{$_} // '' ) } qw( sibling early_bird_until );
-        return { stay => 1, errors => ['Say whether this price is for a sibling'] }
+        my $ids   = $form_data->{sibling_offer_ids};
+        my @ids   = grep { defined && length } ref $ids eq 'ARRAY' ? @$ids : $ids // ();
+        my %typed = ( typed => { %f, sibling_ids => { map { $_ => 1 } @ids } } );
+        return { stay => 1, errors => ['Say whether this price is for a sibling'], %typed }
             unless $f{sibling} =~ /\A(?:none|any|offers)\z/;
 
         my @conditions;
@@ -57,16 +60,15 @@ class Registry::DAO::WorkflowSteps::OfferConditions :isa(Registry::DAO::Workflow
             push @conditions, { kind => 'family_holds_entitlement' };
         }
         elsif ( $f{sibling} eq 'offers' ) {
-            my $ids = $form_data->{sibling_offer_ids};
             push @conditions, { kind => 'family_holds_entitlement',
-                offer_ids => [ grep { defined && length } ref $ids eq 'ARRAY' ? @$ids : $ids // () ] };
+                offer_ids => \@ids };
         }
 
         my ( $asked, $slot );
         my $until = trim( $f{early_bird_until} );
         if ( length $until ) {
             my @at = $until =~ /\A([0-9]{4})-([0-9]{2})-([0-9]{2})[T ]([0-9]{2}):([0-9]{2})\z/;
-            return { stay => 1, errors => ['The early-bird time is a date and time like 2027-03-01T00:00'] }
+            return { stay => 1, errors => ['The early-bird time is a date and time like 2027-03-01T00:00'], %typed }
                 # Postgres has no year 0; four digits keep it within its range.
                 unless @at && $at[0] > 0 && eval {
                     DateTime->new( year => $at[0], month => $at[1], day => $at[2], hour => $at[3], minute => $at[4] );
@@ -76,7 +78,7 @@ class Registry::DAO::WorkflowSteps::OfferConditions :isa(Registry::DAO::Workflow
             # time in the spring gap moved forward and shown to the admin.
             my $location = ( ( $run ? $run->data->{session_program} : undef ) // {} )->{location_id};
             my $zone     = $location && $db->select( 'locations', 'time_zone', { id => $location } )->array;
-            return { stay => 1, errors => ['Choose the program and its location again'] } unless $zone;
+            return { stay => 1, errors => ['Choose the program and its location again'], %typed } unless $zone;
             $asked = "$at[0]-$at[1]-$at[2] $at[3]:$at[4]";
             $slot  = Registry::DAO::WorkflowSteps::GenerateOccurrences->instant( $db, $asked, $zone->[0] );
             push @conditions, { kind => 'before', at => $db->query( q{
@@ -85,11 +87,13 @@ class Registry::DAO::WorkflowSteps::OfferConditions :isa(Registry::DAO::Workflow
         }
 
         my $why = __PACKAGE__->refusal( $db, $run ? $run->data : {}, \@conditions );
-        return { stay => 1, errors => [$why] } if $why;
+        return { stay => 1, errors => [$why], %typed } if $why;
         if ( $slot && $slot->{shifted} ) {
             # Recorded, and shown once before the run goes on.
             $run->update_data( $db, { conditions => \@conditions } );
-            return { stay => 1, template_data => { shifted => { asked => $asked, local_start => $slot->{local_start} } } };
+            return { stay => 1, template_data => { shifted => { asked => $asked, local_start => $slot->{local_start} } },
+                registry_says => ["$asked does not exist at the location, because the clocks go forward then, so the early-bird price ends at $slot->{local_start}. "
+                    . 'That is saved. To keep it, submit this step again without answers. To change it, answer with another time.'] };
         }
         return { conditions => \@conditions };
     }

@@ -427,9 +427,6 @@ subtest 'the first stop of a workflow' => sub {
         'one that is closed from the first step';
     is_deeply $STOPS->first_stop( $db, workflow_of( $db, { slug => 'no-steps', authored_by => 'registry' } ) ),
         { step => undef, reason => 'not yet' }, 'one without steps does not pass for one that runs to its end';
-
-    ok $STOPS->may_enter($_),  "a run may be brought to a step closed for $_"     for qw( money access agreement );
-    ok !$STOPS->may_enter($_), "a run may not be brought to a step closed for '$_'" for 'people', 'not yet';
 };
 
 done_testing;

@@ -4,6 +4,7 @@ use Object::Pad;
 class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
     use Mojo::JSON    qw(to_json);
     use Mojo::Promise ();
+    use Mojo::Util    qw( scope_guard );
     use Carp          qw( croak );
     use Registry::DAO::Entitlement;
     use Registry::DAO::MeteringEvent;
@@ -21,7 +22,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
 
     # This is our reference implementation for JSONB handling
     field $data :param //= {};
-    field $created_at :param;
+    field $created_at :param :reader;
 
     # How the step that this object processed last ended, as its row says, or undef when no step was processed or it is
     # not done yet.
@@ -129,6 +130,57 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         return $next && $next->only_tells($db) ? 1 : 0;
     }
 
+    # The runs of the person with this id, by what the data of a run says. user_id is empty, because an operator who acts
+    # for a tenant is not among its users. A run that also names somebody else as its user_id is nobody's. The first
+    # condition has an index.
+    my $OF_PERSON = q{r.data->'user'->>'id' = ? AND COALESCE( NULLIF( r.data->>'user_id', '' ), r.data->'user'->>'id' ) = r.data->'user'->>'id'};
+
+    # The runs that this person can go on with, begun in the browser or by an app, the newest $limit, newest first. Not
+    # those that are over or rest on their last page, those of a workflow of one step, and those that nobody answered,
+    # which opening a page in the browser makes. One that an app began counts at once. %opt may have:
+    #   among   given the ids of the workflows that they have runs of, a list, it gives those that count. The limit is of
+    #           the runs of these, so that newer ones of others hide none
+    #   failed  is told of a run at a place that cannot be read, and why. The others are still found. Without it that dies
+    sub unfinished_for ( $class, $db, $person_id, $limit = 20, %opt ) {
+        my ( $among, $failed ) = delete @opt{qw( among failed )};
+        croak "unfinished_for has no option $_" for sort keys %opt;
+        croak 'unfinished_for needs the id of a person' if ref $person_id || !length( $person_id // '' );
+        croak "limit must be a whole number above 0, not '@{[ $limit // '' ]}'" unless ( $limit // '' ) =~ /\A[1-9][0-9]*\z/;
+        $db = $db->db if $db isa Registry::DAO;
+
+        # Whether a run is over or rests depends on where it stands alone, so one run of each place is asked: a person
+        # may have thousands of runs, and there are only as many places as steps.
+        my @places = $db->query( "SELECT DISTINCT ON (workflow_id, latest_step_id) id, workflow_id, latest_step_id, created_at FROM workflow_runs r WHERE $OF_PERSON",
+            $person_id )->hashes->map( sub { $class->new( $_->%* ) } )->each;
+        if ($among) {
+            my %is_there = map { $_->workflow_id => 1 } @places;
+            my %counts   = map { $_ => 1 } $among->( sort keys %is_there );
+            @places = grep { $counts{ $_->workflow_id } } @places;
+        }
+        my ( @workflows, @steps );
+        for my $run (@places) {
+            try {
+                my $next = $run->next_step($db);
+                next if !$next || $run->rests($db);    # it is over, or rests
+                if ( my $at = $run->latest_step($db) ) { push @steps, $at->id }
+                elsif ( $next->next_step($db) ) { push @workflows, $run->workflow_id }
+            }
+            catch ($e) {
+                die $e if !$failed;
+                $failed->( $run, $e );
+            }
+        }
+        return [ $db->query( <<~"SQL", $person_id, \@steps, \@workflows, $limit )->expand->hashes->map( sub { $class->new( $_->%* ) } )->each ];
+            SELECT r.* FROM workflow_runs r
+             WHERE $OF_PERSON
+               AND ( r.latest_step_id = ANY(?::uuid[])
+                     OR r.latest_step_id IS NULL AND r.workflow_id = ANY(?::uuid[])
+                        AND EXISTS ( SELECT 1 FROM workflow_run_steps d WHERE d.run_id = r.id AND d.client_id IS NOT NULL ) )
+             ORDER BY r.created_at DESC, r.id
+             LIMIT ?
+            SQL
+    }
+
     method latest_step ($db) {
         Registry::DAO::WorkflowStep->find( $db, { id => $latest_step_id } );
     }
@@ -158,7 +210,7 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
     # the workflow state. An agreement (terms_accepted) counts for the step it was sent to and no other.
     my @TRANSIENT_KEYS = qw(
         next_step errors field_errors data template_data _validation_errors stay redirect
-        retry retry_count retry_delay retry_exceeded should_retry step_outcome terms_accepted
+        retry retry_count retry_delay retry_exceeded should_retry step_outcome terms_accepted registry_says
     );
 
     # How $step says that it ended, refused or stayed, or undef when what it gave says neither: with step_outcome, or
@@ -349,6 +401,9 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
                 if ($step_result->{template_data} || $step_result->{data});
             $stay_result{errors} = $step_result->{errors}
                 if $step_result->{errors};
+            # Sentences of Registry's own about what the page shows from template_data, for a caller that has no page.
+            $stay_result{registry_says} = $step_result->{registry_says}
+                if $step_result->{registry_says};
             # Whoever called sees to it: the driver's attempt fails, the controller queues a driver.
             $stay_result{retry} = $step_result->{retry}
                 if $step_result->{retry};
@@ -424,6 +479,41 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
 
     sub release_driver_lock ( $class, $db, $run_id ) {
         $db->query( sprintf( $DRIVER_LOCK, 'pg_advisory_unlock' ), $run_id );
+    }
+
+    # Gives $code this run, as it is now, while no other call of alone has it, and returns what $code returns: a promise
+    # is at work until it settles. When another call has the run, returns undef at once and does not run $code, so $code
+    # itself answers with something defined. It never waits: this process may be the one that has to finish that call.
+    #
+    # The lock has a connection of its own for as long, because a connection that has it would get it again, and because
+    # $code may leave a failed transaction on $db. It is not the lock of a driver, and neither keeps the other out.
+    #
+    # There is no limit in time. Letting go of a step that is still at work would let a second call do the work twice, so
+    # what a step waits for has to have a limit itself, as a request to Stripe has. A promise that nobody holds any more
+    # is freed, and the lock with it.
+    #
+    # Never call it in a transaction: the lock goes when $code ends and not when the caller commits, so the next call
+    # would read what was there before. And when its connection is lost during the work, a second call can get in: what
+    # must not happen twice needs a check of its own in $code, as the count of processed steps is.
+    my $ALONE_LOCK = q{SELECT %s(hashtextextended('workflow_run_alone:' || ?, 0))};
+
+    method alone ( $db, $code ) {
+        $db = $db->db if $db isa Registry::DAO;
+        my $own = $db->pg->db;
+        return undef unless $own->query( sprintf( $ALONE_LOCK, 'pg_try_advisory_lock' ), $id )->array->[0];
+
+        my $pid  = $$;
+        my $lock = scope_guard sub {
+            # A process that $code started has a copy of this, and shares the connection. One that ends closes it anyway.
+            return if $$ != $pid || ${^GLOBAL_PHASE} eq 'DESTRUCT';
+            try { $own->query( sprintf( $ALONE_LOCK, 'pg_advisory_unlock' ), $id ) }
+            # Never back to the pool with the lock. What $code did stands, so this is no error of the call.
+            catch ($e) { $own->disconnect }
+        };
+
+        my $now    = Registry::DAO::WorkflowRun->find( $db, { id => $id } ) // croak "WorkflowRun id=$id is no longer there";
+        my $result = $code->($now);
+        return $result isa Mojo::Promise ? $result->finally( sub { undef $lock } ) : $result;
     }
 
     method has_continuation { defined $continuation_id }

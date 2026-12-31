@@ -4,7 +4,7 @@
 % title 'Refund a booking';
 % stash description => 'Ask for a refund of a booking.';
 % my $bookings = stash('bookings') // [];
-%= include 'entitlement-refund/_errors'
+%= include 'errors/_of_step'
 
 <form method="POST" action="<%= $action %>">
   % if (@$bookings) {

@@ -7,6 +7,7 @@ package Test::Registry::Connector;
 
 use Digest::SHA qw( sha256 sha256_hex );
 use MIME::Base64 qw( encode_base64url );
+use Mojo::JSON qw( decode_json );
 use Mojo::URL;
 use DateTime;
 use Registry::MCP;
@@ -70,35 +71,37 @@ sub connector_tenant ( $dao, $slug ) {
 
 sub s256 ($verifier) { encode_base64url( sha256($verifier) ) }
 
-# Approves a connection on the consent screen as the person $t is signed in as, for $scope when it is given; returns the code
-# from the redirect.
-sub authorize_code ( $t, $host, $client_id, $redirect_uri, $verifier, $scope = undef ) {
+# Approves a connection on the consent screen as the person $t is signed in as, for $scope when it is given, and with the choice
+# $access, read or write, when that is; returns the code from the redirect.
+sub authorize_code ( $t, $host, $client_id, $redirect_uri, $verifier, $scope = undef, $access = undef ) {
     $t->ua->max_redirects(0);
     $t->post_ok( '/oauth/authorize' => { Host => $host } => form => {
         response_type => 'code', client_id => $client_id, redirect_uri => $redirect_uri,
         code_challenge => s256($verifier), code_challenge_method => 'S256', decision => 'approve',
-        defined $scope ? ( scope => $scope ) : (),
+        defined $scope  ? ( scope  => $scope )  : (),
+        defined $access ? ( access => $access ) : (),
     } )->status_is(302);
     return Mojo::URL->new( $t->tx->res->headers->location )->query->param('code');
 }
 
 # Registers a client at $host, signs $user in on $t, approves and exchanges, all through the real endpoints. Without
-# $scope the app asks for none, as those did that connected when there was one.
-sub connected_client ( $t, $host, $user, $scope = undef ) {
+# $scope the app asks for none, as those did that connected when there was one. An admin may choose $access, read or write.
+sub connected_client ( $t, $host, $user, $scope = undef, $access = undef ) {
     my $cb = 'https://claude.ai/api/mcp/auth_callback';
     $t->post_ok( '/oauth/register' => { Host => $host } => json => { client_name => 'Claude', redirect_uris => [$cb] } )->status_is(201);
     my $client_id = $t->tx->res->json('/client_id');
     authenticate_as( $t, $user );
     my $verifier = 'v' x 43;
-    my $code     = authorize_code( $t, $host, $client_id, $cb, $verifier, $scope );
+    my $code     = authorize_code( $t, $host, $client_id, $cb, $verifier, $scope, $access );
     $t->post_ok( '/oauth/token' => { Host => $host } => form => {
         grant_type => 'authorization_code', code => $code, redirect_uri => $cb, client_id => $client_id, code_verifier => $verifier,
     } )->status_is(200);
-    return { client_id => $client_id, redirect_uri => $cb, map { $_ => $t->tx->res->json("/$_") } qw( access_token refresh_token ) };
+    return { client_id => $client_id, redirect_uri => $cb, map { $_ => $t->tx->res->json("/$_") } qw( access_token refresh_token scope ) };
 }
 
 # One current-revision JSON-RPC request to /mcp on $host with $token, as the SDK's routing headers and _meta require.
-# Returns the decoded body whatever the status; the caller reads $t->tx->res->code.
+# Returns the decoded body whatever the status, or what was sent as an event, as an answer that comes later is; the caller
+# reads $t->tx->res->code.
 sub mcp ( $t, $host, $token, $method, $params = {}, $extra = {} ) {
     my %headers = (
         Host => $host, 'MCP-Protocol-Version' => PROTOCOL_VERSION, 'Mcp-Method' => $method,
@@ -109,8 +112,11 @@ sub mcp ( $t, $host, $token, $method, $params = {}, $extra = {} ) {
         jsonrpc => '2.0', id => 1, method => $method,
         params => { %$params, _meta => { META_PROTOCOL_VERSION() => PROTOCOL_VERSION, META_CLIENT_CAPABILITIES() => {} } },
     };
+    my $event;
+    my $listen = $t->ua->on( start => sub ( $ua, $tx ) { $tx->res->content->on( sse => sub ( $content, $sent = undef ) { $event = $sent->{text} if $sent } ) } );
     $t->post_ok( '/mcp' => \%headers => json => $body );
-    return $t->tx->res->json;
+    $t->ua->unsubscribe( start => $listen );
+    return defined $event ? decode_json($event) : $t->tx->res->json;
 }
 
 # The name of every tool that a connection with registry:read alone may use, so a tool of figures added later is covered by the

@@ -5,7 +5,7 @@ use warnings;
 
 package Registry::MCP::PageText;
 
-use List::Util   qw(any first);
+use List::Util   qw(any first uniq);
 use Scalar::Util qw(refaddr);
 use Mojo::DOM;
 use Registry::MCP::Stops;
@@ -34,7 +34,8 @@ my %BLOCK   = map { $_ => 1 } qw(
     address article aside blockquote body br caption dd details dialog div dl dt fieldset figcaption figure footer
     form header hr html label legend li main ol p pre section summary table tbody tfoot thead ul
 );
-my %TYPE = ( ( map { $_ => $_ } qw( number date time email ) ), range => 'number' );    # every other is text
+my $TIME    = qr/\A(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,3})?)?\z/;
+my %TYPE = ( ( map { $_ => $_ } qw( number date time email ) ), range => 'number', 'datetime-local' => 'datetime' );    # every other is text
 
 sub read ( $class, $html, $opt ) {
     my $dom  = Mojo::DOM->new( $html // '' );    # holds the tree, whose own links up are weak
@@ -79,12 +80,16 @@ sub read ( $class, $html, $opt ) {
     }
     _name_options( $page, @steps ) if @steps > 1;
 
+    # What sends the only form for the step. Of several each has it in its name, and a button with a name is a field.
+    my $button = @steps == 1 && !$steps[0][1]{buttons} ? _button_text( $page, $steps[0][0] ) : '';
+
     return {
         text       => join( "\n", _lines( $page, $from ) ),
         forms      => \@forms,
         filters    => \@filters,
         panels     => $page->{panels},
         follow_ups => \@follow_ups,
+        length $button ? ( button => $button ) : (),
     };
 }
 
@@ -235,7 +240,8 @@ sub _control ( $page, $node, $in ) {
 
 sub _is_for_browser ($form) { return any { $_->{kind} eq 'file' } @{ $form->{controls} } }
 
-# What a form holds, as { fields, hidden }. What the person cannot see or change is
+# What a form holds, as { fields, hidden }, with the names of the fields that are buttons, and of those that take several
+# lines, where there are any: a field itself is given to Claude and does not say so. What the person cannot see or change is
 # sent as it is: it is among the hidden, by name and value, and is no field. A form
 # that held something private is withheld: submitted without it, it could lose what
 # is stored.
@@ -260,11 +266,21 @@ sub _fields ( $page, $form ) {
     my %alike;
     $alike{ $_->{label} // '' }++ for @fields;
     for my $i ( 0 .. $#fields ) {
-        my $legend = _group_label( $page, $groups[$i][0]{group} );
         my $label  = $fields[$i]{label} // next;
+        my $group  = $groups[$i][0]{group};
+        my $legend = _group_label( $page, $group );
+        # The legend of radio buttons is their label, so it is the group around that tells them from the next.
+        $legend = _group_label( $page, $group = $group->{around} ) while $group && defined $legend && $legend eq $label;
         $fields[$i]{label} = "$legend: $label" if $alike{$label} > 1 && defined $legend && $legend ne $label;
     }
-    return { fields => \@fields, hidden => \@hidden, $page->{withheld}{ refaddr $form->{node} } ? ( withheld => 1 ) : () };
+    my $names_of = sub ( $key, $kind ) {
+        my @names = uniq map { $_->[0]{attr}{name} } grep { $_->[0]{kind} eq $kind } @groups;
+        return @names ? ( $key => \@names ) : ();
+    };
+    return {
+        fields => \@fields, hidden => \@hidden, $names_of->( buttons => 'button' ), $names_of->( multiline => 'textarea' ),
+        $page->{withheld}{ refaddr $form->{node} } ? ( withheld => 1 ) : (),
+    };
 }
 
 # One field, of one control or of several radios, checkboxes or buttons with one name.
@@ -285,7 +301,10 @@ sub _field ( $page, $controls, $has_plain_button ) {
         $field{type} = 'text' if $kind eq 'textarea';
     }
     else {
-        $field{choices} = [ map { { value => _value($_), label => _label( $page, $_ ) // _value($_) } } @$controls ];
+        $field{choices} = [ map { {
+            value => _value($_), label => _label( $page, $_ ) // _value($_),
+            $kind eq 'button' && exists $_->{attr}{formnovalidate} ? ( skips_required => 1 ) : (),    # it sends the form as it is
+        } } @$controls ];
         @field{qw( type value )} = $kind eq 'checkbox' ? ( 'choices', \@sent ) : ( 'choice', $sent[-1] );
         $field{required} = $has_plain_button ? 0 : 1 if $kind eq 'button';
         @field{qw( type value )} = ( 'yes_no', $sent[0] )
@@ -314,7 +333,7 @@ sub _sent ( $page, $control ) {
     return () if $kind eq 'button';
     return $control->{is_checked} ? _value($control) : () if $kind eq 'radio' || $kind eq 'checkbox';
     return join( '', map { $_->[1] } grep { $_->[0] eq 'text' } _children( $control->{node} ) ) =~ s/\A\r?\n//r if $kind eq 'textarea';
-    return ( $attr->{value} // '' ) =~ s/[\r\n]+//gr if $kind eq 'text';
+    return _kept( lc( $attr->{type} // '' ), ( $attr->{value} // '' ) =~ s/[\r\n]+//gr ) if $kind eq 'text';
     return $attr->{value} // '' if $kind ne 'select';
 
     my $options = _options( $page, $control->{node} );
@@ -324,6 +343,26 @@ sub _sent ( $page, $control ) {
         @chosen = @chosen ? $chosen[-1] : $is_list ? () : first { !$_->{is_disabled} } @$options;
     }
     return map { $_->{value} } grep { defined && !$_->{is_disabled} } @chosen;
+}
+
+# What a browser keeps of the value of an input: it empties a number, a date or a time that is written in another way
+# than those inputs write it, and does not say so. No page of Registry has a range, a colour, a month or a week.
+sub _kept ( $type, $value ) {
+    return $value =~ s/\A[ \t\f]+|[ \t\f]+\z//gr if $type eq 'email' || $type eq 'url';
+    return $value =~ /\A-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?\z/ && abs $value < 9**9**9 ? $value : '' if $type eq 'number';
+    return _is_date($value) ? $value : '' if $type eq 'date';
+    return $value =~ $TIME ? $value : '' if $type eq 'time';
+    return $value if $type ne 'datetime-local';
+
+    my ( $date, $time ) = split /[T ]/, $value, 2;
+    return _is_date($date) && ( $time // '' ) =~ $TIME ? "${date}T" . $time =~ s/(\.[0-9]*?)0+\z/$1 eq '.' ? '' : $1/er =~ s/\A(.{5}):00\z/$1/r : '';
+}
+
+sub _is_date ($text) {
+    my ( $year, $month, $day ) = ( $text // '' ) =~ /\A([0-9]{4,6})-([0-9]{2})-([0-9]{2})\z/ or return 0;
+    return 0 if $year < 1 || $month < 1 || $month > 12 || $day < 1;
+    my $is_leap = $year % 4 == 0 && ( $year % 100 != 0 || $year % 400 == 0 );
+    return $day <= ( 31, $is_leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 )[ $month - 1 ];
 }
 
 sub _options ( $page, $node, $is_disabled = 0 ) {
@@ -507,6 +546,13 @@ sub _write ( $out, $node ) {
             _write( $out, $child );
             _end_line($out);
             delete $out->{mark} if defined $mark;
+        }
+        elsif ( $out->{is_plain} && $out->{is_flat} && ( $tag eq 'small' || ( $attr->{class} // '' ) =~ /(?<!\S)item-meta(?!\S)/ ) ) {
+            # What a choice says of itself stands under its name on the screen, and after a dash in a label.
+            my $said = { %$out, buffer => '' };
+            _write( $said, $child );
+            $out->{buffer} .= ' - ' if $out->{buffer} =~ /\S/ && $said->{buffer} =~ /\S/;
+            $out->{buffer} .= $said->{buffer};
         }
         else { _write( $out, $child ) }
     }

@@ -9,9 +9,10 @@ use List::Util qw(any uniq);
 
 my $FIGURES = 'registry:read';     # the ten tools of counts and figures
 my $PAGES   = 'registry:pages';    # list_workflows and read_page
+my $WRITE   = 'registry:write';    # making changes, which an admin chooses
 
 # Every scope there is, in order.
-sub all ($class) { return $PAGES, $FIGURES }
+sub all ($class) { return $PAGES, $FIGURES, $WRITE }
 
 # The scopes that an app asks for with the OAuth parameter scope, names with spaces between, as a list. It is undef when
 # one is unknown, and that of figures when there is none.
@@ -22,16 +23,20 @@ sub asked ( $class, $parameter ) {
     return @names ? \@names : [$FIGURES];
 }
 
-# Those of @$asked that $who, { role }, may be given: all, for an admin or a member of the staff. Pages are never given
-# without figures. An app that was refused a page may ask for the scope of pages alone, and would lose the ten tools.
+# Those of @$asked that $who, { role, write }, may be given: the two of reading for an admin or a member of the staff, and
+# that of making changes for an admin who chose it, which is what write says. Making changes brings pages with it, also when
+# it is not given, and pages bring figures. An app that was refused a page or a change may ask for that scope alone, and would
+# lose its other tools.
 sub granted ( $class, $asked, $who ) {
     return [] unless ( $who->{role} // '' ) =~ /\A(?:admin|staff)\z/;
     my %is_given = map { $_ => 1 } @$asked;
+    $is_given{$PAGES}   ||= $is_given{$WRITE};
     $is_given{$FIGURES} ||= $is_given{$PAGES};
+    delete $is_given{$WRITE} unless $who->{write} && $who->{role} eq 'admin';
     return [ grep { $is_given{$_} } $class->all ];
 }
 
-# What each of @$scopes lets an app do, in sentences, for a person who may see the tenant's finances or may not.
+# What each of @$scopes lets an app read, in sentences, for a person who may see the tenant's finances or may not.
 sub words ( $class, $scopes, $finances ) {
     my %has = map { $_ => 1 } @$scopes;
     return (
@@ -48,5 +53,8 @@ sub words ( $class, $scopes, $finances ) {
 
 # Whether a connection with @$scopes reads pages.
 sub has_pages ( $class, $scopes ) { return any { $_ eq $PAGES } @$scopes }
+
+# Whether one makes changes.
+sub has_write ( $class, $scopes ) { return any { $_ eq $WRITE } @$scopes }
 
 1;

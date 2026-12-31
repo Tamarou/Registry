@@ -4,7 +4,7 @@
 % title 'Hold your seats';
 % stash description => 'Once you continue, each child\'s seat is held for a few minutes while you pay.';
 % my $lines = stash('lines') // [];
-%= include 'in-studio-booking/_errors'
+%= include 'errors/_of_step'
 
 <section class="card">
   <h2>Your cart</h2>

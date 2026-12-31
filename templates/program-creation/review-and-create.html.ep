@@ -1,6 +1,8 @@
 % layout 'workflow';
 % title 'Review and Create';
 
+%= include 'errors/_of_step'
+
 <h2>Review Program Details</h2>
 
 <section>

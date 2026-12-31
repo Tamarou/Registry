@@ -111,6 +111,15 @@ class Registry::DAO::OAuthClient :isa(Registry::DAO::Object) {
         return $port == 443 ? $host : "$host:" . ( $port + 0 );
     }
 
+    # Whether $grant, one of OAuthToken->grants_for_user, is of the app that asks for an answer to $uri: of this client, or of
+    # one with its name whose answers go to the same place, because an app may register again each time it connects.
+    method has_grant ( $grant, $uri ) {
+        return 1 if $grant->{client_id} eq $id;
+        return 0 if $grant->{client_name} ne $client_name;
+        my $place = $self->answers_go_to($uri);
+        return ( grep { _trusted_redirect($_) && $self->answers_go_to($_) eq $place } $grant->{redirect_uris}->@* ) ? 1 : 0;
+    }
+
     method as_registration () {
         return {
             client_id                  => $id,

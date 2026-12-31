@@ -7,7 +7,7 @@
 %   : $is_free ? 'Nothing is held yet. Once you hold the seats, they are yours while you finish.'
 %   : 'This place cannot be had now, and nothing is held for you.';
 % my ($chosen) = grep { $_->{id} eq (stash('change_destination_id') // '') } @{ stash('change_targets') // [] };
-%= include 'entitlement-change/_errors'
+%= include 'errors/_of_step'
 
 <form method="POST" action="<%= $action %>">
   % if ($chosen) {

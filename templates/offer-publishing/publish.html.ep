@@ -11,7 +11,7 @@
 % my $percentage = stash('percentage_of_sales_payment') // {};
 % # Each answer by the name its step's screen gives it; an unknown one as stored.
 % my %named = (
-%     offered => 'Offered', declined => 'Not offered', none => 'None',
+%     offered => 'Offered', declined => 'Not offered', none => 'None', final => 'None: all sales are final',
 %     full_until_cutoff => 'Full refund until a cutoff',
 %     keep_fee_with_admin_exception => 'Keep the fee, unless an administrator makes an exception',
 %     window => 'A change window', optional_attendance => 'Optional attendance',
@@ -66,7 +66,7 @@
     <dt>Percentage of sales</dt>
     <dd><%= $name->( $percentage->{percentage_of_sales} ) %><%= stash('rate_display') ? ', at ' . stash('rate_display') . ' of each sale' : '' %></dd>
     <dt>Refund policy</dt>
-    <dd><%= $name->( $refund->{kind} ) %><%= defined $refund->{cutoff_hours} ? ", until $refund->{cutoff_hours} hours before the start" : '' %><%= $reviewed->($refund) %></dd>
+    <dd><%= $name->( ( $refund->{kind} // '' ) eq 'none' ? 'final' : $refund->{kind} ) %><%= defined $refund->{cutoff_hours} ? ", until $refund->{cutoff_hours} hours before the start" : '' %><%= $reviewed->($refund) %></dd>
     <dt>Change policy</dt>
     <dd><%= $name->( $change->{kind} ) %><%= defined $change->{window_hours} ? ", up to $change->{window_hours} hours before the start, for a fee of " . stash('change_fee_display') : '' %><%= $moves{ ref $change->{targets} ? 'offer_ids' : $change->{targets} // '' } // '' %><%= $difference{ $change->{price_difference} // '' } // '' %><%= $reviewed->($change) %></dd>
     <dt>Use policy</dt>
