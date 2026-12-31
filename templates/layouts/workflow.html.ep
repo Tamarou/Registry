@@ -47,6 +47,10 @@
     % }
 
     <section id="workflow-content" data-component="workflow-content">
+        %# Somebody went back to a step that did its work already, and sent it again.
+        % if (my $step = flash 'step_not_changed') {
+        <div class="alert alert-warning" role="status"><p>“<%= $step %>” was not changed. That step is done already, and what was saved there stays as it was.</p></div>
+        % }
         <%= content %>
     </section>
 

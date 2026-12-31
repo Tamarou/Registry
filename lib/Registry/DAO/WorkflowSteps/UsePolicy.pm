@@ -7,6 +7,7 @@ use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::UsePolicy :isa(Registry::DAO::WorkflowStep) {
     use constant CONNECTOR => 'open';
+    method only_keeps_answers () { 1 }
     use Registry::DAO::Offer;
     use Registry::DAO::WorkflowSteps::OfferBasics;
 

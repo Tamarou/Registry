@@ -28,6 +28,7 @@
     </div>
     % }
   </fieldset>
+  <input type="hidden" name="occurrence_shown" value="<%= $occurrence->{id} %>">
   <div class="form-group">
     <label class="form-label" for="count">How many</label>
     <input class="form-input" type="number" id="count" name="count" value="1" min="1" step="1" required>

@@ -7,6 +7,7 @@ use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::MissedPaymentPolicy :isa(Registry::DAO::WorkflowStep) {
     use constant CONNECTOR => 'open';
+    method only_keeps_answers () { 1 }
 
     # Why $policy is not one this step records, or nothing. Publish asks it
     # of the run's data too, which nothing but this step should have written.

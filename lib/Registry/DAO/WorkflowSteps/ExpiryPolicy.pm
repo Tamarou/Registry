@@ -7,6 +7,7 @@ use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::ExpiryPolicy :isa(Registry::DAO::WorkflowStep) {
     use constant CONNECTOR => 'open';
+    method only_keeps_answers () { 1 }
     use Registry::DAO::WorkflowSteps::OfferBasics;
 
     # Why $choice no longer fits the offer the run describes, or nothing; publish

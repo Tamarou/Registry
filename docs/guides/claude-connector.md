@@ -89,8 +89,9 @@ name and goes through its steps, one at a time.
 - What you do not mention keeps the value it has, or takes Registry's default.
 - When Registry refuses an answer, Claude tells you why, and you can answer
   again.
-- An answer that was taken cannot be changed from the conversation. To change
-  one, ask Claude to start the task again and leave the old one unfinished.
+- An answer that was taken cannot be changed from the conversation. Often you can
+  still change it yourself: Claude then gives you the link. Otherwise ask Claude
+  to start the task again and leave the old one unfinished.
 - Before a price is published, Claude should tell you the price, what is sold
   and the refund rule. A price that is published cannot be changed.
 

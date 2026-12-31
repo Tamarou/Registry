@@ -454,6 +454,14 @@ class Registry::DAO::WorkflowRun :isa(Registry::DAO::Object) {
         );
     }
 
+    # Whether $step was processed in the last ten seconds, so that its form comes from a double click and not from somebody
+    # who went back and changed it. shortcut: whoever does that within ten seconds is not told; compare the answers if it matters.
+    method has_just_processed ( $db, $step ) {
+        $db = $db->db if $db isa Registry::DAO;
+        return $db->query( q{SELECT 1 FROM workflow_run_steps WHERE run_id = ? AND step = ? AND processed_at > now() - interval '10 seconds' LIMIT 1},
+            $id, $step->slug )->rows;
+    }
+
     # Lets the run wait for step $slug again, which it has passed. False, and nothing is changed, when the run has moved
     # since it was read.
     method go_back_to ( $db, $slug ) {

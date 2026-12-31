@@ -7,6 +7,7 @@ use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::OneTimePaymentPlan :isa(Registry::DAO::WorkflowStep) {
     use constant CONNECTOR => 'open';
+    method only_keeps_answers () { 1 }
 
     method process ( $db, $form_data, $run = undef ) {
         my $choice = $form_data->{one_time} // '';

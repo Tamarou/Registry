@@ -508,7 +508,7 @@ Look at `not_taken` first. When it is filled, no step got the answers and nothin
 | `over` | The run is over |
 | `another_choice` | It is a choice from the list that the run began with. Each choice begins a run of its own |
 | `saved_before` | It is a form of a record from such a list, and that record is saved |
-| `elsewhere` | The run waits at another step. `revise` may still take the answers |
+| `elsewhere` | The run waits at another step, and the one that was answered cannot be answered again. `revise` may still take the answers |
 
 **When an app acts for the person**, the runner is made with its `client_id`. It then asks `Registry::MCP::Stops` before each
 step, also before one that is passed over, and so does the job that it queues. Three things differ from the browser:
@@ -565,6 +565,19 @@ So a step that must not do something twice has to see to it itself, as those tha
 **The last page.** In the browser a run stays on a page that only says what was done, until its button is pressed. For an app
 the runner closes such a run, because nobody is there to press it: the app gets the text of the page, `finished`, the tasks
 that may follow, and where the run stands that waited for this one.
+
+### Going back to an earlier step
+
+Somebody who uses the Back button, or a link in the progress bar, and sends an earlier step again gets one of these:
+
+- **The answer counts** when that step, and each one after it up to where the run waits, only keeps its answers in the run.
+  The run goes on from there, through the steps after it, which show what was answered before. A class says so with
+  `method only_keeps_answers () { 1 }`, and a plain step needs not say it. Its page has to show what was answered before. Do not say it for a step that makes, holds or charges for something.
+- **The step where the run waits revises it** (`revises`). The answer is saved, and the run stays where it is.
+- **Nothing is changed**, and the page says so. A form that comes within ten seconds of the last one for that step is taken
+  for a double click, and nothing is said.
+
+An app cannot go back. It is told whether the person can, with the link.
 
 ### Step Navigation
 

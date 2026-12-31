@@ -6,6 +6,7 @@ use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::ProgramTypeSelection :isa(Registry::DAO::WorkflowStep) {
 use constant CONNECTOR => 'open';
+method only_keeps_answers () { 1 }
 
 use Registry::DAO::ProgramType;
 
@@ -36,6 +37,7 @@ method prepare_template_data ($db, $run, $params = {}) {
     my $program_types = Registry::DAO::ProgramType->list($db);
     return {
         program_types => $program_types,
+        chosen => $run->data->{program_type_slug},
     };
 }
 

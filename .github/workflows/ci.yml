@@ -101,10 +101,15 @@ jobs:
         if-no-files-found: error
         retention-days: 1
 
-  test:
+  test-perl:
+    name: test-perl (${{ matrix.part }} of 3)
     runs-on: ubuntu-24.04
     needs: install
     if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
 
     services:
       postgres:
@@ -260,7 +265,27 @@ jobs:
         #
         # -j$(nproc) rather than a literal, because each worker runs a Postgres
         # of its own: the right width is the runner's, not a workstation's.
-        timeout 75m carton exec prove -lr -j"$(nproc)" t/ --formatter=TAP::Formatter::Console
+        #
+        # In three jobs, each with every third file: one job took 40 to 65
+        # minutes, and on a slow runner (#622) it met its 75.
+        find t -name '*.t' | LC_ALL=C sort | awk 'NR % 3 == ${{ matrix.part }} - 1' > "$RUNNER_TEMP/files"
+        echo "$(wc -l < "$RUNNER_TEMP/files") of $(find t -name '*.t' | wc -l) files"
+        test -s "$RUNNER_TEMP/files"
+        timeout 60m carton exec prove -l -j"$(nproc)" --formatter=TAP::Formatter::Console - < "$RUNNER_TEMP/files"
+
+  test:
+    # The check branch protection requires. Passes only when every part above
+    # passed; a failed, cancelled or skipped one fails it.
+    runs-on: ubuntu-24.04
+    needs: [test-perl]
+    if: always() && (github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'schedule')
+    steps:
+    - name: Every part passed
+      env:
+        PARTS: ${{ needs.test-perl.result }}
+      run: |
+        echo "test-perl: $PARTS"
+        [ "$PARTS" = "success" ]
 
   lint:
     runs-on: ubuntu-24.04

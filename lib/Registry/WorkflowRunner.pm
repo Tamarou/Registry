@@ -102,7 +102,7 @@ class Registry::WorkflowRunner :strict(params) {
         check_options( submit => $opt, ['page'], ['is_return'] );
         $self->_needs_admitted($run);
         my $is_return = $opt->{is_return} && $step && $step->can('handle_payment_callback');
-        my $not_taken = $is_return ? undef : $self->_not_taken( $run, $step );
+        my $not_taken = $is_return ? undef : $self->_not_taken( $run, $step, $opt->{is_return} );
         return $self->_result( $run, 'stayed', {}, not_taken => $not_taken ) if $not_taken;
 
         # Before anything is stored: _ready writes the person into the run.
@@ -151,9 +151,18 @@ class Registry::WorkflowRunner :strict(params) {
     # Steps that talk to Stripe give a promise, and the others what came of them.
     method _once_given ( $given, $code ) { return $given isa Mojo::Promise ? $given->then($code) : $code->($given) }
 
+    # Whether a person may still answer $step again, which comes before $at, where the run waits: nothing but answers was
+    # kept since. The run then goes on from $step, through the steps after it, which may depend on what is changed.
+    # Where $at says itself what may still be changed (revises), that alone counts.
+    method may_go_back ( $at, $step ) {
+        return 0 if $at->can('revises');
+        my @since = $step->steps_before( $dao->db, $at );
+        return @since && !grep { !$_->only_keeps_answers } @since;
+    }
+
     # Why answers to $step are given to no step, as Registry::WorkflowRunner::Result->not_taken has it, or undef when the
-    # run waits for them. An earlier step that is answered again would take the run back, or change what it is about.
-    method _not_taken ( $run, $step ) {
+    # run takes them: it waits for them, or a person goes back (may_go_back), which neither an app nor a return from paying does.
+    method _not_taken ( $run, $step, $is_return = 0 ) {
         my $db      = $dao->db;
         my $last    = $run->completed($db) && $run->latest_step($db);
         my $at      = $last || $run->next_step($db) || die 'No step found';
@@ -165,6 +174,7 @@ class Registry::WorkflowRunner :strict(params) {
         return undef if $is_here;
         return 'another_choice' if $step && $step->is_list;
         return 'saved_before' if ( $last || $run->rests($db) ) && $run->workflow($db)->first_step($db)->is_list;
+        return undef if $step && !$last && !$is_return && !defined $client_id && $self->may_go_back( $at, $step );
         return 'elsewhere';
     }
 

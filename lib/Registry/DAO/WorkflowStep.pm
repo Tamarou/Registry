@@ -67,6 +67,21 @@ class Registry::DAO::WorkflowStep :isa(Registry::DAO::Object) {
     # time each keep the record they were opened for.
     method is_list () { 0 }
 
+    # Whether the step only keeps its answers in the run. Then somebody who goes back to it may answer it again, as long
+    # as all steps between it and the one where the run waits say so too. One that makes, holds or charges for something
+    # does not say it, because that is done already. A plain step can do nothing else.
+    method only_keeps_answers () { ref $self eq __PACKAGE__ }
+
+    # This step and those after it that come before $at, or none when it does not come before $at.
+    method steps_before ( $db, $at ) {
+        my @steps;
+        for ( my $step = $self; $step; $step = $step->next_step($db) ) {
+            return @steps if $step->id eq $at->id;
+            push @steps, $step;
+        }
+        return;
+    }
+
     # What is wrong with the answers $data to the step $slug, which comes before this one and is a plain
     # step, which knows nothing of what it asks. Said there, where they were typed.
     method refuse_answers ( $slug, $data ) { return }

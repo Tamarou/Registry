@@ -7,6 +7,7 @@ use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::ChooseOfferAndUnits :isa(Registry::DAO::WorkflowStep) {
     use constant CONNECTOR => 'people';
+    method only_keeps_answers () { 1 }
     use Registry::DAO::Event;
     use Registry::DAO::Offer;
     use Registry::DAO::OfferVersion;
@@ -20,6 +21,10 @@ class Registry::DAO::WorkflowSteps::ChooseOfferAndUnits :isa(Registry::DAO::Work
             if Registry::DAO::WorkflowSteps::ChooseOccurrence->is_being_paid( $db, $run );
         my ( $version, $count ) = $form_data->@{qw( offer_version_id count )};
         my $occurrence_id = $run && $run->data->{booking_occurrence_id};
+        # Its page may be open twice, and another class chosen meanwhile.
+        my $shown = $form_data->{occurrence_shown};
+        return { stay => 1, errors => ['Another class was chosen since you opened this page. This is the one you book now.'] }
+            if defined $shown && $shown ne ( $occurrence_id // '' );
         if ( my $refusal = __PACKAGE__->refusal( $db, $occurrence_id, $version, $count ) ) {
             return { stay => 1, errors => [$refusal] };
         }
@@ -122,6 +127,7 @@ class Registry::DAO::WorkflowSteps::ChooseOfferAndUnits :isa(Registry::DAO::Work
         return {
             offers     => \@offers,
             occurrence => $resource ? {
+                id    => $resource->id,
                 class => $db->query( 'SELECT p.name FROM events e JOIN projects p ON p.id = e.project_id WHERE e.id = ?',
                     $resource->event_id )->array->[0],
                 start => Registry::DAO::Event->find( $db, { id => $resource->event_id } )->local_start($db),

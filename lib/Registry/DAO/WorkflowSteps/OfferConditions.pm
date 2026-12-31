@@ -7,6 +7,7 @@ use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::OfferConditions :isa(Registry::DAO::WorkflowStep) {
     use constant CONNECTOR => 'open';
+    method only_keeps_answers () { 1 }
     use DateTime;
     use Registry::DAO::Offer;
     use Registry::DAO::WorkflowSteps::GenerateOccurrences;

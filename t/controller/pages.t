@@ -1179,7 +1179,7 @@ subtest 'two tabs on one step' => sub {
     ok( Registry::DAO::Location->find( $db, { name => "First tab $places" } ), 'and it is saved' );
     $t->post_ok( $address => form => { %$tab, name => 'Second tab', capacity => '1e2' } )->status_is( 200, 'after the end, too, it is no error' )->content_unlike(qr/Second tab/);
 
-    # A step that does not is replayed: back to where the run is.
+    # A step that only keeps its answers is answered again, or refuses, with what was typed.
     make_workflow( 'tabbed', { two => 'agree', three => 'more' } );    # the last one is answered too
     use_theme( forms_theme( 'tabbed', ['first'] ) );
     $address = at_two('tabbed');
@@ -1188,9 +1188,12 @@ subtest 'two tabs on one step' => sub {
     for my $headers ( {}, \%HTMX ) {
         delete $tab->{agree};
         $t->post_ok( $address => $headers => form => { %$tab, word => 'Second' } )->status_is(200);
-        is $t->tx->req->url->path, $address =~ s/two\z/three/r, 'a late form goes to where the run is';
-        is_deeply [ step_of($address), run_at($address)->data->{word}, listed() ], [ 'three', 'First', [] ], 'and changes nothing';
+        is $t->tx->req->url->path, $address, 'a late form that lacks an answer is shown again';
+        is_deeply [ step_of($address), run_at($address)->data->{word}, listed() ], [ 'three', 'First', ['Field is required'] ], 'says so, and changes nothing';
     }
+    $t->post_ok( $address => form => { %$tab, word => 'Second', agree => 1 } )->status_is(200);
+    is $t->tx->req->url->path, $address =~ s/two\z/three/r, 'a whole one goes on to the next step';
+    is_deeply [ step_of($address), run_at($address)->data->{word} ], [ 'three', 'Second' ], 'and is what the run has';
     use_theme($PROBE);
 };
 

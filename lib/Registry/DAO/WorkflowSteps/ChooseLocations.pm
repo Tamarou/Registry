@@ -4,6 +4,7 @@ use Object::Pad;
 
 class Registry::DAO::WorkflowSteps::ChooseLocations :isa(Registry::DAO::WorkflowStep) {
 use constant CONNECTOR => 'open';
+method only_keeps_answers () { 1 }
 
 use Registry::DAO::Location;
 
@@ -66,6 +67,7 @@ method prepare_data ($db, $run) {
     
     return {
         locations => $locations,
+        chosen => { map { $_->{id} => 1 } @{ $run->data->{selected_locations} // [] } },
         project_name => $run->data->{project_name}
     };
 }
